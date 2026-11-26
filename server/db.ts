@@ -596,6 +596,14 @@ CREATE INDEX IF NOT EXISTS idx_kb_topic_merges_decision ON kb_topic_merges(decis
 `)
     },
   },
+  {
+    version: 6,
+    note: 'knowledge points carry a kind so the picker can lead with drillable topics',
+    up: (db) => {
+      addColumnIfMissing(db, 'kb_topics', 'kind', "kind TEXT NOT NULL DEFAULT 'technical'")
+      db.exec('CREATE INDEX IF NOT EXISTS idx_kb_topics_kind ON kb_topics(kind, status)')
+    },
+  },
 ]
 
 export function schemaVersion(db: DB): number {

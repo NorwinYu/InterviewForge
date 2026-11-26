@@ -223,7 +223,8 @@ export const api = {
   pricing: () => request<any>('/settings/pricing'),
   savePricing: (body: { ttsPer1kChars?: number; asrPerMinute?: number }) =>
     request<any>('/settings/pricing', { method: 'PUT', body: JSON.stringify(body) }),
-  kbTopics: (collections?: string[]) => request<any>(`/kb/topics${collections?.length ? `?collections=${collections.join(',')}` : ''}`),
+  kbTopics: (collections?: string[], kind: 'technical' | 'project' | 'all' = 'all') =>
+    request<any>(`/kb/topics?kind=${kind}${collections?.length ? `&collections=${collections.join(',')}` : ''}`),
   rebuildKbTopics: () => request<any>('/kb/topics/rebuild', { method: 'POST', body: '{}' }),
   kbTopicMerges: (limit = 50) => request<any>(`/kb/topics/merges?limit=${limit}`),
   decideKbTopicMerge: (id: string, accept: boolean) =>

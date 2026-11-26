@@ -2787,4 +2787,6 @@ export const enExtra: Record<string, string> = {
   '批量合并失败': 'Batch merge failed',
   '已撤销合并': 'Merge undone',
   '撤销失败': 'Undo failed',
+
+  '包含项目叙事类（{n} 个）': 'Include project-story headings ({n})',
 }

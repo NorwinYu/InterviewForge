@@ -2208,6 +2208,17 @@ test('kb topics: near-duplicate headings are merged into one knowledge point', (
   assert.equal(sameTopic('MVCC', 'mvcc'), true)
   assert.equal(sameTopic('HashMap 扩容', 'Redis 持久化'), false)
   assert.equal(normalizeTopic('第 3 章 · 索引机制'), '索引')
+  // Two shapes of knowledge point: a drillable term and a piece of your own story.
+  assert.equal(kbTopics.topicKind('HashMap 扩容', 'Java'), 'technical')
+  assert.equal(kbTopics.topicKind('MVCC 与事务隔离', 'Java'), 'technical')
+  assert.equal(kbTopics.topicKind('我的角色与决策', '经历'), 'project')
+  assert.equal(kbTopics.topicKind('面试怎么讲', '经历'), 'project')
+  assert.equal(kbTopics.topicKind('第二层：SDK 路径为什么不出错', '经历'), 'project')
+  assert.equal(kbTopics.topicKind('任意标题', '复盘'), 'project')
+  // Headline-shaped strings are not topics at all.
+  assert.equal(looksLikeTopic('AI Agent项目冲进简历，大厂面试官刮目相看'), false)
+  // Code fragments are filtered as junk (structure), not by the topic-shape test.
+  assert.equal(isJunkTopic('保留 ${final.toFixed(1)}'), true)
   // Code folders take the collection's name instead of "src".
   assert.equal(themeFor('src/data/qa-extra.js', 'java'), 'Java')
   assert.equal(themeFor('03_经历/01_店铺域/详解.md', 'projects'), '经历')

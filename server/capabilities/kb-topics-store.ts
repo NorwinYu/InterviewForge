@@ -1,6 +1,6 @@
 import type { ProfileStore } from '../store/profile-store'
 import { nowIso, shortId } from '../config'
-import { extractTopics, isJunkTopic, looksLikeTopic, normalizeTopic, sameTopic, themeFor, type KbTopic } from './kb-topics'
+import { extractTopics, isJunkTopic, looksLikeTopic, normalizeTopic, sameTopic, themeFor, topicKind, type KbTopic } from './kb-topics'
 
 /**
  * Knowledge points as stored entities rather than a query result.
@@ -20,6 +20,8 @@ export interface StoredTopic {
   /** Name the user chose; falls back to `name`. */
   displayName: string
   status: 'active' | 'ignored'
+  /** `technical` is a drillable knowledge point; `project` is a piece of your own story. */
+  kind: 'technical' | 'project'
   importance: number
   chunks: number
   sources: { heading: string; path: string | null; documentId: string | null; chunks: number }[]
@@ -90,6 +92,7 @@ function hydrate(store: ProfileStore) {
     name: row.name,
     displayName: row.canonical_name || row.name,
     status: row.status === 'ignored' ? 'ignored' : 'active',
+    kind: row.kind === 'project' ? 'project' : 'technical',
     importance: Number(row.importance ?? 0.6),
     chunks: Number(row.chunks ?? 0),
     sources: store.db
@@ -152,18 +155,14 @@ export function rebuildTopics(store: ProfileStore, opts: { collectionIds?: strin
       const id = row?.id ?? shortId('kp')
       if (row) {
         merged += 1
-        store.db.prepare('UPDATE kb_topics SET theme = ?, chunks = ?, merged_from = ?, updated_at = ? WHERE id = ?').run(
-          topic.theme,
-          topic.chunks,
-          JSON.stringify(topic.aliases ?? []),
-          now,
-          id,
-        )
+        store.db
+          .prepare('UPDATE kb_topics SET theme = ?, kind = ?, chunks = ?, merged_from = ?, updated_at = ? WHERE id = ?')
+          .run(topic.theme, topicKind(topic.name, topic.theme), topic.chunks, JSON.stringify(topic.aliases ?? []), now, id)
         updated += 1
       } else {
         store.db.prepare(
-          'INSERT INTO kb_topics(id, collection_id, theme, name, canonical_name, status, importance, chunks, merged_from, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)',
-        ).run(id, topic.collectionId, topic.theme, topic.name, null, 'active', 0.6, topic.chunks, JSON.stringify(topic.aliases ?? []), now, now)
+          'INSERT INTO kb_topics(id, collection_id, theme, name, canonical_name, status, kind, importance, chunks, merged_from, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)',
+        ).run(id, topic.collectionId, topic.theme, topic.name, null, 'active', topicKind(topic.name, topic.theme), 0.6, topic.chunks, JSON.stringify(topic.aliases ?? []), now, now)
         created += 1
       }
       // Sources: the headings that fed this topic, so a topic can always point back at the text.
@@ -376,8 +375,16 @@ export function listMergeSuggestions(store: ProfileStore, limit = 50): MergeSugg
  * Topics for the interview picker. Uses the stored tree when the KB has been indexed, and
  * falls back to a live extraction so a fresh import still offers something to choose from.
  */
-export function topicTree(store: ProfileStore, opts: { collectionIds?: string[] } = {}): { themes: { theme: string; total: number; topics: StoredTopic[] }[]; total: number; pending: number; stored: boolean } {
+export function topicTree(
+  store: ProfileStore,
+  opts: { collectionIds?: string[]; kind?: 'technical' | 'project' | 'all' } = {},
+): { themes: { theme: string; total: number; topics: StoredTopic[] }[]; total: number; pending: number; stored: boolean; counts: { technical: number; project: number } } {
   let topics = listStoredTopics(store, { collectionIds: opts.collectionIds })
+  const counts = {
+    technical: topics.filter((t) => t.kind === 'technical').length,
+    project: topics.filter((t) => t.kind === 'project').length,
+  }
+  if (opts.kind && opts.kind !== 'all') topics = topics.filter((t) => t.kind === opts.kind)
   let stored = true
   if (!topics.length) {
     stored = false
@@ -389,6 +396,7 @@ export function topicTree(store: ProfileStore, opts: { collectionIds?: string[] 
       name: t.name,
       displayName: t.name,
       status: 'active' as const,
+      kind: topicKind(t.name, t.theme),
       importance: 0.6,
       chunks: t.chunks,
       sources: [{ heading: t.name, path: t.path, documentId: null, chunks: t.chunks }],
@@ -398,7 +406,7 @@ export function topicTree(store: ProfileStore, opts: { collectionIds?: string[] 
     }))
   }
   const pending = Number((store.db.prepare("SELECT COUNT(*) AS n FROM kb_topic_merges WHERE decision = 'pending'").get() as any)?.n ?? 0)
-  return { themes: topicsByThemeFromStore(topics), total: topics.length, pending, stored }
+  return { themes: topicsByThemeFromStore(topics), total: topics.length, pending, stored, counts }
 }
 
 export { isJunkTopic, looksLikeTopic, themeFor }

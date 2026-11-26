@@ -103,7 +103,9 @@ app.get('/api/v1/kb/topics', (c) => {
   const p = profileOf(c)
   const collections = c.req.query('collections')?.split(',').filter(Boolean)
   // Stored topics (with merge state and user corrections) when the KB has been indexed.
-  const tree = topicTree(p.store, { collectionIds: collections })
+  const kindParam = c.req.query('kind')
+  const kind = kindParam === 'technical' || kindParam === 'project' || kindParam === 'all' ? kindParam : 'all'
+  const tree = topicTree(p.store, { collectionIds: collections, kind })
   const { raw, merged } = extractTopicStats(p.store, { collectionIds: collections })
   return c.json({
     topics: tree.themes.flatMap((g) => g.topics),
@@ -113,6 +115,8 @@ app.get('/api/v1/kb/topics', (c) => {
     total: tree.total,
     pending: tree.pending,
     stored: tree.stored,
+    counts: tree.counts,
+    kind,
     raw,
     merged,
   })

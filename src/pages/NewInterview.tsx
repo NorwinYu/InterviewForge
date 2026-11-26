@@ -96,7 +96,10 @@ export default function NewInterview() {
   // 八股专项：从知识库抽出的考点，选中的会作为出题依据
   const [focusKps, setFocusKps] = useState<string[]>([])
   const [topicGroups, setTopicGroups] = useState<{ theme: string; total?: number; topics: { id: string; name: string; displayName?: string; chunks: number; merged?: number; path: string; sources?: { heading: string }[] }[] }[]>([])
-  const [topicStats, setTopicStats] = useState<{ total: number; merged: number }>({ total: 0, merged: 0 })
+  const [topicStats, setTopicStats] = useState<{ total: number; merged: number; counts?: { technical: number; project: number } }>({ total: 0, merged: 0 })
+  // Project-story headings ("我的角色与决策") are useful but they are not drillable knowledge
+  // points; the picker leads with technical ones and folds the rest behind a toggle.
+  const [showStoryTopics, setShowStoryTopics] = useState(false)
   const [topicQuery, setTopicQuery] = useState('')
   const [topicLoading, setTopicLoading] = useState(false)
   const [duration, setDuration] = useState(45)
@@ -111,18 +114,18 @@ export default function NewInterview() {
     let alive = true
     setTopicLoading(true)
     api
-      .kbTopics(selCollections)
+      .kbTopics(selCollections, showStoryTopics ? 'all' : 'technical')
       .then((d) => {
         if (!alive) return
         setTopicGroups(d.groups ?? [])
-        setTopicStats({ total: Number(d.total ?? 0), merged: Number(d.merged ?? 0) })
+        setTopicStats({ total: Number(d.total ?? 0), merged: Number(d.merged ?? 0), counts: d.counts })
       })
       .catch(() => alive && setTopicGroups([]))
       .finally(() => alive && setTopicLoading(false))
     return () => {
       alive = false
     }
-  }, [selCollections])
+  }, [selCollections, showStoryTopics])
 
   const [resume, setResume] = useState('')
   const [resumeOptions, setResumeOptions] = useState<{ id: string; name: string; active?: boolean }[]>([])
@@ -510,8 +513,12 @@ export default function NewInterview() {
                     placeholder={__t('搜索考点，例如 MVCC、AOF、线程池')}
                     value={topicQuery}
                     onChange={(e) => setTopicQuery(e.target.value)}
-                    style={{ marginBottom: 10 }}
+                    style={{ marginBottom: 8 }}
                   />
+                  <label className="row gap-2 tiny" style={{ marginBottom: 8, color: 'var(--ink-3)', cursor: 'pointer' }}>
+                    <input type="checkbox" checked={showStoryTopics} onChange={(e) => setShowStoryTopics(e.target.checked)} />
+                    {__tf('包含项目叙事类（{n} 个）', { n: topicStats.counts?.project ?? 0 })}
+                  </label>
                   {topicLoading && <div className="tiny">{__t('正在从知识库抽取考点…')}</div>}
                   {!topicLoading && !topicGroups.length && <div className="tiny">{__t('当前集合里没有可用的考点。')}</div>}
                   <div className="col gap-3" style={{ maxHeight: 260, overflow: 'auto' }}>

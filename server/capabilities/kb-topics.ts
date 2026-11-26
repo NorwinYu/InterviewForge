@@ -39,6 +39,9 @@ const JUNK = [
   /^(一|二|三|四|五|六|七|八|九|十)[、.．]/,
   /^[（(][一二三四五六七八九十\d]+[)）]/,
   /面经|复盘|全量正文|原始素材|kb-text|IMG\s?\d|batch\/|\.jpe?g|\.png|\.svg/i,
+  // Code fragments and extraction artefacts that masquerade as headings.
+  /\$\{|=>|\bfunction\b|\bconst\b|\breturn\b|^[\w.]+\.[a-z]{2,4}\(/,
+  /OCR (原文|文本)|未校对|待校对/,
 ]
 
 /** True when a heading is scaffolding rather than a topic worth drilling. */
@@ -120,6 +123,19 @@ const TECH_TERMS = [
 ]
 const LATIN_STOP = new Set(['the', 'and', 'for', 'with', 'from', 'this', 'that', 'you', 'we', 'it', 'is', 'are', 'be', 'to', 'of', 'in', 'on', 'at', 'as', 'by', 'or', 'an', 'a', 'my', 'our', 'your'])
 
+/**
+ * Interview topics come in two shapes: a thing you can be asked about ("HashMap 扩容") and a
+ * paragraph of your own project story ("我的角色与决策"). Both are useful — the second is what
+ * project questions drill — but mixing them in one list of 700 makes the picker unusable, so
+ * each point carries a kind and the UI leads with the technical ones.
+ */
+const NARRATIVE = /(我的|我们|面试怎么讲|怎么讲|为什么|如何|第[一二三四五六七八九十\d]+层|复盘|踩坑|结论|取舍|决策|背景|目标|方案|收益|成本|时间线|故事|证据|经验|教训|亮点|一致么|吗$)/
+
+export function topicKind(name: string, theme: string): 'technical' | 'project' {
+  if (/(复盘|求职材料|面试)$/.test(theme)) return 'project'
+  return NARRATIVE.test(name) ? 'project' : 'technical'
+}
+
 /** True when a heading names something you could actually be asked about. */
 export function looksLikeTopic(name: string): boolean {
   const text = name.trim()
@@ -131,6 +147,11 @@ export function looksLikeTopic(name: string): boolean {
   if (/^[^\w\u4e00-\u9fa5]/.test(text)) return false
   // A date prefix marks a log entry, not a topic.
   if (/^\d{4}[-/.年]/.test(text)) return false
+  // A topic is a term, not a sentence or an article title: those carry list separators and run
+  // long. "AI Agent项目冲进简历，大厂面试官刮目相看" is a headline.
+  if (/[，,、；;]/.test(text)) return false
+  if (text.replace(/[^\u4e00-\u9fa5]/g, '').length > 16) return false
+  if (text.length > 26) return false
   // "第一层：SDK 为什么失败" explains something; it is not something you drill.
   if (/[：:]/.test(text) && /(为什么|怎么|如何|吗|呢)/.test(text.split(/[：:]/).pop() ?? '')) return false
   const lower = text.toLowerCase()
