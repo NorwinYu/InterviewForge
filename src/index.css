@@ -1,0 +1,96 @@
+@import './styles/base.css';
+@import './styles/ui.css';
+@import './styles/dashboard.css';
+@import './styles/wizard.css';
+@import './styles/interview.css';
+@import './styles/review.css';
+@import './styles/knowledge.css';
+@import './styles/insights.css';
+@import './styles/system.css';
+
+html {
+  scroll-behavior: smooth;
+}
+
+@media print {
+  .sidebar,
+  .topbar,
+  .report-side,
+  .tabs,
+  .page-actions,
+  .side-list,
+  .toast-stack {
+    display: none !important;
+  }
+  .shell,
+  .main,
+  .page,
+  .report-layout,
+  .report-main {
+    display: block !important;
+    width: 100% !important;
+    max-width: none !important;
+    margin: 0 !important;
+    padding: 0 !important;
+  }
+  body {
+    background: #fff !important;
+  }
+  .card,
+  .q-card {
+    break-inside: avoid;
+    box-shadow: none !important;
+  }
+}
+
+
+.print-only {
+  display: none;
+}
+
+@media print {
+  .print-only {
+    display: block !important;
+  }
+  .print-report-head {
+    border-bottom: 1px solid #bbb;
+    padding-bottom: 8px;
+    margin-bottom: 14px;
+  }
+}
+
+.print-report-foot {
+  margin-top: 18px;
+  padding-top: 8px;
+  border-top: 1px solid #bbb;
+  font-size: 9px;
+  color: #333;
+  display: none;
+}
+@media print {
+  .print-report-foot {
+    display: flex !important;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 6px 16px;
+  }
+}
+
+/* First-run escape hatch: restoring an exported bundle when no Profile exists yet. */
+.gate-restore {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  margin-top: 4px;
+  padding: 6px 8px;
+  border: 0;
+  background: none;
+  color: var(--ink-3);
+  font-size: 12px;
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.gate-restore:hover { color: var(--ink-1); }
+.gate-restore:disabled { opacity: 0.6; cursor: default; }

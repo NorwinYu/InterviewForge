@@ -1,0 +1,7 @@
+# Native modules that need their install script to run.
+# `better-sqlite3` ships prebuilt binaries and its postinstall is our own FTS5 check,
+# so it stays false; onnxruntime-node must build to give real ONNX embeddings.
+allowBuilds:
+  esbuild: true
+  better-sqlite3: false
+  onnxruntime-node: true

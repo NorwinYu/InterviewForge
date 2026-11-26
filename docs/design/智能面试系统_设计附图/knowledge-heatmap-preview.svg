@@ -1,0 +1,431 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1680" height="960" viewBox="0 0 1680 960" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, sans-serif">
+<rect width="1680" height="960" fill="#f6f8fa"/>
+<text x="40" y="52" font-size="28" font-weight="700" fill="#1f2328">知识热点图（预览，示例数据）</text>
+<text x="40" y="84" font-size="15" fill="#59636e">面积 = 考点重要度　颜色 = 掌握度　深浅 = 考察充分度（被考次数与追问深度）　灰色 = 尚未考察　蓝框 = 本场新点亮</text>
+<g>
+<rect x="40" y="120" width="516" height="510" rx="10" fill="#ffffff" stroke="#d0d7de"/>
+<text x="56" y="150" font-size="18" font-weight="700" fill="#1f2328">第 1 场之后</text>
+<text x="540" y="150" font-size="13" text-anchor="end" fill="#59636e">覆盖率 7%　平均掌握度 42%　新点亮 4</text>
+<rect x="53" y="167" width="173.3262302870027" height="151.3688951843259" fill="#ffffff" stroke="#8c959f" stroke-width="1"/>
+<rect x="53" y="167" width="173.3262302870027" height="17" fill="#2b3137"/>
+<text x="58" y="180" font-size="11.5" font-weight="600" fill="#ffffff">算法</text>
+<rect x="56.0" y="187.0" width="87.5" height="72.5" rx="2" fill="#e6e8eb" fill-opacity="1"/>
+<text x="60.0" y="201.0" font-size="11" fill="#1f2328">动态规划</text>
+<rect x="56.0" y="261.5" width="87.5" height="53.9" rx="2" fill="#e6e8eb" fill-opacity="1"/>
+<text x="60.0" y="275.5" font-size="11" fill="#1f2328">二分查找</text>
+<rect x="145.5" y="187.0" width="77.9" height="57.9" rx="2" fill="#e6e8eb" fill-opacity="1"/>
+<text x="149.5" y="201.0" font-size="11" fill="#1f2328">双指针</text>
+<rect x="145.5" y="246.9" width="57.5" height="68.4" rx="2" fill="#e6e8eb" fill-opacity="1"/>
+<text x="149.5" y="260.9" font-size="11" fill="#1f2328">图搜索</text>
+<rect x="205.0" y="246.9" width="18.3" height="68.4" rx="2" fill="#e6e8eb" fill-opacity="1"/>
+<rect x="53" y="320.3688951843259" width="173.3262302870027" height="148.5176658310159" fill="#ffffff" stroke="#8c959f" stroke-width="1"/>
+<rect x="53" y="320.3688951843259" width="173.3262302870027" height="17" fill="#2b3137"/>
+<text x="58" y="333.3688951843259" font-size="11.5" font-weight="600" fill="#ffffff">Java 基础</text>
+<rect x="56.0" y="340.4" width="81.3" height="73.2" rx="2" fill="#e6e8eb" fill-opacity="1"/>
+<text x="60.0" y="354.4" font-size="11" fill="#1f2328">字符串</text>
+<rect x="56.0" y="415.5" width="81.3" height="50.4" rx="2" fill="#e6e8eb" fill-opacity="1"/>
+<text x="60.0" y="429.5" font-size="11" fill="#1f2328">泛型</text>
+<rect x="139.3" y="340.4" width="84.0" height="47.4" rx="2" fill="#e6e8eb" fill-opacity="1"/>
+<text x="143.3" y="354.4" font-size="11" fill="#1f2328">IO 与 N…</text>
+<rect x="139.3" y="389.8" width="61.8" height="43.7" rx="2" fill="#e6e8eb" fill-opacity="1"/>
+<text x="143.3" y="403.8" font-size="11" fill="#1f2328">异常体系</text>
+<rect x="139.3" y="435.5" width="61.8" height="30.4" rx="2" fill="#e6e8eb" fill-opacity="1"/>
+<text x="143.3" y="449.5" font-size="11" fill="#1f2328">集合框架</text>
+<rect x="203.1" y="389.8" width="20.2" height="76.1" rx="2" fill="#e6e8eb" fill-opacity="1"/>
+<rect x="53" y="470.8865610153418" width="173.3262302870027" height="134.1134389846582" fill="#ffffff" stroke="#8c959f" stroke-width="1"/>
+<rect x="53" y="470.8865610153418" width="173.3262302870027" height="17" fill="#2b3137"/>
+<text x="58" y="483.8865610153418" font-size="11.5" font-weight="600" fill="#ffffff">JVM</text>
+<rect x="56.0" y="490.9" width="92.8" height="61.7" rx="2" fill="#e6e8eb" fill-opacity="1"/>
+<text x="60.0" y="504.9" font-size="11" fill="#1f2328">内存区域</text>
+<rect x="56.0" y="554.6" width="92.8" height="47.4" rx="2" fill="#e6e8eb" fill-opacity="1"/>
+<text x="60.0" y="568.6" font-size="11" fill="#1f2328">JIT 与调优</text>
+<rect x="150.8" y="490.9" width="72.5" height="58.8" rx="2" fill="#e6e8eb" fill-opacity="1"/>
+<text x="154.8" y="504.9" font-size="11" fill="#1f2328">垃圾回收</text>
+<rect x="150.8" y="551.7" width="47.8" height="50.3" rx="2" fill="#e6e8eb" fill-opacity="1"/>
+<text x="154.8" y="565.7" font-size="11" fill="#1f2328">内存…</text>
+<rect x="200.6" y="551.7" width="22.7" height="50.3" rx="2" fill="#e6e8eb" fill-opacity="1"/>
+<rect x="228.3262302870027" y="167" width="164.61834948182323" height="132.61336486992556" fill="#ffffff" stroke="#8c959f" stroke-width="1"/>
+<rect x="228.3262302870027" y="167" width="164.61834948182323" height="17" fill="#2b3137"/>
+<text x="233.3262302870027" y="180" font-size="11.5" font-weight="600" fill="#ffffff">分布式系统</text>
+<rect x="231.3" y="187.0" width="74.7" height="61.5" rx="2" fill="#e6e8eb" fill-opacity="1"/>
+<text x="235.3" y="201.0" font-size="11" fill="#1f2328">CAP 与…</text>
+<rect x="231.3" y="250.5" width="74.7" height="46.1" rx="2" fill="#e6e8eb" fill-opacity="1"/>
+<text x="235.3" y="264.5" font-size="11" fill="#1f2328">一致性协议</text>
+<rect x="308.0" y="187.0" width="40.7" height="75.9" rx="2" fill="#e6e8eb" fill-opacity="1"/>
+<text x="312.0" y="201.0" font-size="11" fill="#1f2328">分布…</text>
+<rect x="350.7" y="187.0" width="39.2" height="75.9" rx="2" fill="#e6e8eb" fill-opacity="1"/>
+<text x="354.7" y="201.0" font-size="11" fill="#1f2328">限流…</text>
+<rect x="308.0" y="264.9" width="81.9" height="31.7" rx="2" fill="#e6e8eb" fill-opacity="1"/>
+<text x="312.0" y="278.9" font-size="11" fill="#1f2328">服务发现</text>
+<rect x="394.9445797688259" y="167" width="148.0554202311741" height="132.61336486992556" fill="#ffffff" stroke="#8c959f" stroke-width="1"/>
+<rect x="394.9445797688259" y="167" width="148.0554202311741" height="17" fill="#2b3137"/>
+<text x="399.9445797688259" y="180" font-size="11.5" font-weight="600" fill="#ffffff">并发编程</text>
+<rect x="397.9" y="187.0" width="81.4" height="59.4" rx="2" fill="#e6e8eb" fill-opacity="1"/>
+<text x="401.9" y="201.0" font-size="11" fill="#1f2328">线程池</text>
+<rect x="397.9" y="248.4" width="81.4" height="48.3" rx="2" fill="#e6e8eb" fill-opacity="1"/>
+<text x="401.9" y="262.4" font-size="11" fill="#1f2328">并发容器</text>
+<rect x="481.3" y="187.0" width="58.7" height="32.9" rx="2" fill="#e6e8eb" fill-opacity="1"/>
+<text x="485.3" y="201.0" font-size="11" fill="#1f2328">CAS</text>
+<rect x="481.3" y="221.9" width="30.2" height="50.9" rx="2" fill="#e6e8eb" fill-opacity="1"/>
+<rect x="513.6" y="221.9" width="26.4" height="50.9" rx="2" fill="#e6e8eb" fill-opacity="1"/>
+<rect x="481.3" y="274.8" width="58.7" height="21.8" rx="2" fill="#e6e8eb" fill-opacity="1"/>
+<text x="485.3" y="288.8" font-size="11" fill="#1f2328">锁与 …</text>
+<rect x="228.3262302870027" y="301.6133648699256" width="122.87714231830867" height="154.1777409378767" fill="#ffffff" stroke="#8c959f" stroke-width="1"/>
+<rect x="228.3262302870027" y="301.6133648699256" width="122.87714231830867" height="17" fill="#2b3137"/>
+<text x="233.3262302870027" y="314.6133648699256" font-size="11.5" font-weight="600" fill="#ffffff">Redis</text>
+<rect x="231.3" y="321.6" width="72.4" height="89.3" rx="2" fill="#e6e8eb" fill-opacity="1"/>
+<text x="235.3" y="335.6" font-size="11" fill="#1f2328">数据结构</text>
+<rect x="305.7" y="321.6" width="42.5" height="89.3" rx="2" fill="#e6e8eb" fill-opacity="1"/>
+<text x="309.7" y="335.6" font-size="11" fill="#1f2328">缓存…</text>
+<rect x="231.3" y="412.9" width="46.0" height="39.9" rx="2" fill="#e6e8eb" fill-opacity="1"/>
+<text x="235.3" y="426.9" font-size="11" fill="#1f2328">分布…</text>
+<rect x="279.3" y="412.9" width="35.9" height="39.9" rx="2" fill="#e6e8eb" fill-opacity="1"/>
+<text x="283.3" y="426.9" font-size="11" fill="#1f2328">持…</text>
+<rect x="317.2" y="412.9" width="31.0" height="39.9" rx="2" fill="#e6e8eb" fill-opacity="1"/>
+<rect x="228.3262302870027" y="457.7911058078023" width="122.87714231830867" height="147.2088941921977" fill="#ffffff" stroke="#8c959f" stroke-width="1"/>
+<rect x="228.3262302870027" y="457.7911058078023" width="122.87714231830867" height="17" fill="#2b3137"/>
+<text x="233.3262302870027" y="470.7911058078023" font-size="11.5" font-weight="600" fill="#ffffff">计算机网络</text>
+<rect x="231.3" y="477.8" width="59.1" height="68.6" rx="2" fill="#e6e8eb" fill-opacity="1"/>
+<text x="235.3" y="491.8" font-size="11" fill="#1f2328">DNS</text>
+<rect x="292.5" y="477.8" width="55.7" height="68.6" rx="2" fill="#e6e8eb" fill-opacity="1"/>
+<text x="296.5" y="491.8" font-size="11" fill="#1f2328">HTT…</text>
+<rect x="231.3" y="548.4" width="47.5" height="53.6" rx="2" fill="#e6e8eb" fill-opacity="1"/>
+<text x="235.3" y="562.4" font-size="11" fill="#1f2328">IO…</text>
+<rect x="280.8" y="548.4" width="38.5" height="53.6" rx="2" fill="#e6e8eb" fill-opacity="1"/>
+<text x="284.8" y="562.4" font-size="11" fill="#1f2328">拥…</text>
+<rect x="321.3" y="548.4" width="26.9" height="53.6" rx="2" fill="#e6e8eb" fill-opacity="1"/>
+<rect x="353.20337260531136" y="301.6133648699256" width="189.79662739468867" height="94.47382435843824" fill="#ffffff" stroke="#8c959f" stroke-width="1"/>
+<rect x="353.20337260531136" y="301.6133648699256" width="189.79662739468867" height="17" fill="#2b3137"/>
+<text x="358.20337260531136" y="314.6133648699256" font-size="11.5" font-weight="600" fill="#ffffff">MySQL</text>
+<rect x="356.2" y="321.6" width="53.6" height="71.5" rx="2" fill="#e6e8eb" fill-opacity="1"/>
+<text x="360.2" y="335.6" font-size="11" fill="#1f2328">锁机制</text>
+<rect x="411.8" y="321.6" width="51.3" height="71.5" rx="2" fill="#d49d2c" fill-opacity="0.53"/>
+<text x="415.8" y="335.6" font-size="11" fill="#1f2328">事务隔离</text>
+<rect x="465.1" y="321.6" width="39.0" height="35.6" rx="2" fill="#d49d2c" fill-opacity="0.53"/>
+<text x="469.1" y="335.6" font-size="11" fill="#1f2328">慢查…</text>
+<rect x="465.1" y="359.2" width="39.0" height="33.9" rx="2" fill="#d3922c" fill-opacity="0.53"/>
+<text x="469.1" y="373.2" font-size="11" fill="#1f2328">MV…</text>
+<rect x="506.2" y="321.6" width="33.8" height="35.7" rx="2" fill="#e6e8eb" fill-opacity="1"/>
+<text x="510.2" y="335.6" font-size="11" fill="#1f2328">索…</text>
+<rect x="506.2" y="359.3" width="33.8" height="33.8" rx="2" fill="#e6e8eb" fill-opacity="1"/>
+<text x="510.2" y="373.3" font-size="11" fill="#1f2328">主…</text>
+<rect x="353.20337260531136" y="398.08718922836385" width="95.61956417962482" height="156.06230471724874" fill="#ffffff" stroke="#8c959f" stroke-width="1"/>
+<rect x="353.20337260531136" y="398.08718922836385" width="95.61956417962482" height="17" fill="#2b3137"/>
+<text x="358.20337260531136" y="411.08718922836385" font-size="11.5" font-weight="600" fill="#ffffff">操作系统</text>
+<rect x="356.2" y="418.1" width="89.6" height="70.5" rx="2" fill="#e6e8eb" fill-opacity="1"/>
+<text x="360.2" y="432.1" font-size="11" fill="#1f2328">虚拟内存</text>
+<rect x="356.2" y="490.6" width="39.2" height="60.6" rx="2" fill="#e6e8eb" fill-opacity="1"/>
+<text x="360.2" y="504.6" font-size="11" fill="#1f2328">零拷贝</text>
+<rect x="397.4" y="490.6" width="48.4" height="34.8" rx="2" fill="#e6e8eb" fill-opacity="1"/>
+<text x="401.4" y="504.6" font-size="11" fill="#1f2328">调度…</text>
+<rect x="397.4" y="527.4" width="48.4" height="23.8" rx="2" fill="#e6e8eb" fill-opacity="1"/>
+<text x="401.4" y="541.4" font-size="11" fill="#1f2328">进程…</text>
+<rect x="450.8229367849362" y="398.08718922836385" width="92.17706321506384" height="156.06230471724874" fill="#ffffff" stroke="#8c959f" stroke-width="1"/>
+<rect x="450.8229367849362" y="398.08718922836385" width="92.17706321506384" height="17" fill="#2b3137"/>
+<text x="455.8229367849362" y="411.08718922836385" font-size="11.5" font-weight="600" fill="#ffffff">项目经历</text>
+<rect x="453.8" y="418.1" width="86.2" height="45.9" rx="2" fill="#d27b2d" fill-opacity="0.53"/>
+<text x="457.8" y="432.1" font-size="11" fill="#1f2328">技术选型</text>
+<rect x="453.8" y="466.0" width="45.9" height="85.1" rx="2" fill="#e6e8eb" fill-opacity="1"/>
+<text x="457.8" y="480.0" font-size="11" fill="#1f2328">故障…</text>
+<rect x="501.7" y="466.0" width="38.3" height="52.3" rx="2" fill="#e6e8eb" fill-opacity="1"/>
+<text x="505.7" y="480.0" font-size="11" fill="#1f2328">架…</text>
+<rect x="501.7" y="520.3" width="38.3" height="30.8" rx="2" fill="#e6e8eb" fill-opacity="1"/>
+<text x="505.7" y="534.3" font-size="11" fill="#1f2328">性…</text>
+<rect x="353.20337260531136" y="556.1494939456126" width="189.79662739468878" height="48.85050605438744" fill="#ffffff" stroke="#8c959f" stroke-width="1"/>
+<rect x="353.20337260531136" y="556.1494939456126" width="189.79662739468878" height="17" fill="#2b3137"/>
+<text x="358.20337260531136" y="569.1494939456126" font-size="11.5" font-weight="600" fill="#ffffff">消息队列</text>
+<rect x="356.2" y="576.1" width="71.1" height="25.9" rx="2" fill="#e6e8eb" fill-opacity="1"/>
+<text x="360.2" y="590.1" font-size="11" fill="#1f2328">积压处理</text>
+<rect x="429.3" y="576.1" width="67.9" height="25.9" rx="2" fill="#e6e8eb" fill-opacity="1"/>
+<text x="433.3" y="590.1" font-size="11" fill="#1f2328">顺序消息</text>
+<rect x="499.2" y="576.1" width="40.8" height="25.9" rx="2" fill="#e6e8eb" fill-opacity="1"/>
+<text x="503.2" y="590.1" font-size="11" fill="#1f2328">可靠…</text>
+</g>
+<g>
+<rect x="582" y="120" width="516" height="510" rx="10" fill="#ffffff" stroke="#d0d7de"/>
+<text x="598" y="150" font-size="18" font-weight="700" fill="#1f2328">第 6 场之后</text>
+<text x="1082" y="150" font-size="13" text-anchor="end" fill="#59636e">覆盖率 43%　平均掌握度 47%　新点亮 4</text>
+<rect x="595" y="167" width="173.3262302870027" height="151.3688951843259" fill="#ffffff" stroke="#8c959f" stroke-width="1"/>
+<rect x="595" y="167" width="173.3262302870027" height="17" fill="#2b3137"/>
+<text x="600" y="180" font-size="11.5" font-weight="600" fill="#ffffff">算法</text>
+<rect x="598.0" y="187.0" width="87.5" height="72.5" rx="2" fill="#e6e8eb" fill-opacity="1"/>
+<text x="602.0" y="201.0" font-size="11" fill="#1f2328">动态规划</text>
+<rect x="598.0" y="261.5" width="87.5" height="53.9" rx="2" fill="#b2a02e" fill-opacity="0.77"/>
+<text x="602.0" y="275.5" font-size="11" fill="#ffffff">二分查找</text>
+<rect x="687.5" y="187.0" width="77.9" height="57.9" rx="2" fill="#d27f2d" fill-opacity="0.53"/>
+<text x="691.5" y="201.0" font-size="11" fill="#1f2328">双指针</text>
+<rect x="687.5" y="246.9" width="57.5" height="68.4" rx="2" fill="#d49e2c" fill-opacity="0.53" stroke="#0969da" stroke-width="2.5"/>
+<text x="691.5" y="260.9" font-size="11" fill="#1f2328">图搜索</text>
+<rect x="747.0" y="246.9" width="18.3" height="68.4" rx="2" fill="#c0a32d" fill-opacity="0.77"/>
+<rect x="595" y="320.3688951843259" width="173.3262302870027" height="148.5176658310159" fill="#ffffff" stroke="#8c959f" stroke-width="1"/>
+<rect x="595" y="320.3688951843259" width="173.3262302870027" height="17" fill="#2b3137"/>
+<text x="600" y="333.3688951843259" font-size="11.5" font-weight="600" fill="#ffffff">Java 基础</text>
+<rect x="598.0" y="340.4" width="81.3" height="73.2" rx="2" fill="#638f33" fill-opacity="1.00"/>
+<text x="602.0" y="354.4" font-size="11" fill="#ffffff">字符串</text>
+<rect x="598.0" y="415.5" width="81.3" height="50.4" rx="2" fill="#d3952c" fill-opacity="0.53"/>
+<text x="602.0" y="429.5" font-size="11" fill="#1f2328">泛型</text>
+<rect x="681.3" y="340.4" width="84.0" height="47.4" rx="2" fill="#e6e8eb" fill-opacity="1"/>
+<text x="685.3" y="354.4" font-size="11" fill="#1f2328">IO 与 N…</text>
+<rect x="681.3" y="389.8" width="61.8" height="43.7" rx="2" fill="#d2752d" fill-opacity="0.53"/>
+<text x="685.3" y="403.8" font-size="11" fill="#1f2328">异常体系</text>
+<rect x="681.3" y="435.5" width="61.8" height="30.4" rx="2" fill="#d2682d" fill-opacity="0.53"/>
+<text x="685.3" y="449.5" font-size="11" fill="#1f2328">集合框架</text>
+<rect x="745.1" y="389.8" width="20.2" height="76.1" rx="2" fill="#d4a42c" fill-opacity="0.53"/>
+<rect x="595" y="470.8865610153418" width="173.3262302870027" height="134.1134389846582" fill="#ffffff" stroke="#8c959f" stroke-width="1"/>
+<rect x="595" y="470.8865610153418" width="173.3262302870027" height="17" fill="#2b3137"/>
+<text x="600" y="483.8865610153418" font-size="11.5" font-weight="600" fill="#ffffff">JVM</text>
+<rect x="598.0" y="490.9" width="92.8" height="61.7" rx="2" fill="#e6e8eb" fill-opacity="1"/>
+<text x="602.0" y="504.9" font-size="11" fill="#1f2328">内存区域</text>
+<rect x="598.0" y="554.6" width="92.8" height="47.4" rx="2" fill="#e6e8eb" fill-opacity="1"/>
+<text x="602.0" y="568.6" font-size="11" fill="#1f2328">JIT 与调优</text>
+<rect x="692.8" y="490.9" width="72.5" height="58.8" rx="2" fill="#e6e8eb" fill-opacity="1"/>
+<text x="696.8" y="504.9" font-size="11" fill="#1f2328">垃圾回收</text>
+<rect x="692.8" y="551.7" width="47.8" height="50.3" rx="2" fill="#e6e8eb" fill-opacity="1"/>
+<text x="696.8" y="565.7" font-size="11" fill="#1f2328">内存…</text>
+<rect x="742.6" y="551.7" width="22.7" height="50.3" rx="2" fill="#e6e8eb" fill-opacity="1"/>
+<rect x="770.3262302870027" y="167" width="164.61834948182323" height="132.61336486992556" fill="#ffffff" stroke="#8c959f" stroke-width="1"/>
+<rect x="770.3262302870027" y="167" width="164.61834948182323" height="17" fill="#2b3137"/>
+<text x="775.3262302870027" y="180" font-size="11.5" font-weight="600" fill="#ffffff">分布式系统</text>
+<rect x="773.3" y="187.0" width="74.7" height="61.5" rx="2" fill="#e6e8eb" fill-opacity="1"/>
+<text x="777.3" y="201.0" font-size="11" fill="#1f2328">CAP 与…</text>
+<rect x="773.3" y="250.5" width="74.7" height="46.1" rx="2" fill="#e6e8eb" fill-opacity="1"/>
+<text x="777.3" y="264.5" font-size="11" fill="#1f2328">一致性协议</text>
+<rect x="850.0" y="187.0" width="40.7" height="75.9" rx="2" fill="#e6e8eb" fill-opacity="1"/>
+<text x="854.0" y="201.0" font-size="11" fill="#1f2328">分布…</text>
+<rect x="892.7" y="187.0" width="39.2" height="75.9" rx="2" fill="#e6e8eb" fill-opacity="1"/>
+<text x="896.7" y="201.0" font-size="11" fill="#1f2328">限流…</text>
+<rect x="850.0" y="264.9" width="81.9" height="31.7" rx="2" fill="#e6e8eb" fill-opacity="1"/>
+<text x="854.0" y="278.9" font-size="11" fill="#1f2328">服务发现</text>
+<rect x="936.9445797688259" y="167" width="148.0554202311741" height="132.61336486992556" fill="#ffffff" stroke="#8c959f" stroke-width="1"/>
+<rect x="936.9445797688259" y="167" width="148.0554202311741" height="17" fill="#2b3137"/>
+<text x="941.9445797688259" y="180" font-size="11.5" font-weight="600" fill="#ffffff">并发编程</text>
+<rect x="939.9" y="187.0" width="81.4" height="59.4" rx="2" fill="#d1632d" fill-opacity="0.53" stroke="#0969da" stroke-width="2.5"/>
+<text x="943.9" y="201.0" font-size="11" fill="#1f2328">线程池</text>
+<rect x="939.9" y="248.4" width="81.4" height="48.3" rx="2" fill="#d3872c" fill-opacity="0.77"/>
+<text x="943.9" y="262.4" font-size="11" fill="#ffffff">并发容器</text>
+<rect x="1023.3" y="187.0" width="58.7" height="32.9" rx="2" fill="#cca52c" fill-opacity="0.53"/>
+<text x="1027.3" y="201.0" font-size="11" fill="#1f2328">CAS</text>
+<rect x="1023.3" y="221.9" width="30.2" height="50.9" rx="2" fill="#e6e8eb" fill-opacity="1"/>
+<rect x="1055.6" y="221.9" width="26.4" height="50.9" rx="2" fill="#e6e8eb" fill-opacity="1"/>
+<rect x="1023.3" y="274.8" width="58.7" height="21.8" rx="2" fill="#e6e8eb" fill-opacity="1"/>
+<text x="1027.3" y="288.8" font-size="11" fill="#1f2328">锁与 …</text>
+<rect x="770.3262302870027" y="301.6133648699256" width="122.87714231830867" height="154.1777409378767" fill="#ffffff" stroke="#8c959f" stroke-width="1"/>
+<rect x="770.3262302870027" y="301.6133648699256" width="122.87714231830867" height="17" fill="#2b3137"/>
+<text x="775.3262302870027" y="314.6133648699256" font-size="11.5" font-weight="600" fill="#ffffff">Redis</text>
+<rect x="773.3" y="321.6" width="72.4" height="89.3" rx="2" fill="#bfa32d" fill-opacity="0.77"/>
+<text x="777.3" y="335.6" font-size="11" fill="#ffffff">数据结构</text>
+<rect x="847.7" y="321.6" width="42.5" height="89.3" rx="2" fill="#e6e8eb" fill-opacity="1"/>
+<text x="851.7" y="335.6" font-size="11" fill="#1f2328">缓存…</text>
+<rect x="773.3" y="412.9" width="46.0" height="39.9" rx="2" fill="#c6a42d" fill-opacity="0.53" stroke="#0969da" stroke-width="2.5"/>
+<text x="777.3" y="426.9" font-size="11" fill="#1f2328">分布…</text>
+<rect x="821.3" y="412.9" width="35.9" height="39.9" rx="2" fill="#e6e8eb" fill-opacity="1"/>
+<text x="825.3" y="426.9" font-size="11" fill="#1f2328">持…</text>
+<rect x="859.2" y="412.9" width="31.0" height="39.9" rx="2" fill="#d49d2c" fill-opacity="0.77"/>
+<rect x="770.3262302870027" y="457.7911058078023" width="122.87714231830867" height="147.2088941921977" fill="#ffffff" stroke="#8c959f" stroke-width="1"/>
+<rect x="770.3262302870027" y="457.7911058078023" width="122.87714231830867" height="17" fill="#2b3137"/>
+<text x="775.3262302870027" y="470.7911058078023" font-size="11.5" font-weight="600" fill="#ffffff">计算机网络</text>
+<rect x="773.3" y="477.8" width="59.1" height="68.6" rx="2" fill="#e6e8eb" fill-opacity="1"/>
+<text x="777.3" y="491.8" font-size="11" fill="#1f2328">DNS</text>
+<rect x="834.5" y="477.8" width="55.7" height="68.6" rx="2" fill="#e6e8eb" fill-opacity="1"/>
+<text x="838.5" y="491.8" font-size="11" fill="#1f2328">HTT…</text>
+<rect x="773.3" y="548.4" width="47.5" height="53.6" rx="2" fill="#e6e8eb" fill-opacity="1"/>
+<text x="777.3" y="562.4" font-size="11" fill="#1f2328">IO…</text>
+<rect x="822.8" y="548.4" width="38.5" height="53.6" rx="2" fill="#d27a2d" fill-opacity="0.53" stroke="#0969da" stroke-width="2.5"/>
+<text x="826.8" y="562.4" font-size="11" fill="#1f2328">拥…</text>
+<rect x="863.3" y="548.4" width="26.9" height="53.6" rx="2" fill="#e6e8eb" fill-opacity="1"/>
+<rect x="895.2033726053113" y="301.6133648699256" width="189.79662739468867" height="94.47382435843824" fill="#ffffff" stroke="#8c959f" stroke-width="1"/>
+<rect x="895.2033726053113" y="301.6133648699256" width="189.79662739468867" height="17" fill="#2b3137"/>
+<text x="900.2033726053113" y="314.6133648699256" font-size="11.5" font-weight="600" fill="#ffffff">MySQL</text>
+<rect x="898.2" y="321.6" width="53.6" height="71.5" rx="2" fill="#e6e8eb" fill-opacity="1"/>
+<text x="902.2" y="335.6" font-size="11" fill="#1f2328">锁机制</text>
+<rect x="953.8" y="321.6" width="51.3" height="71.5" rx="2" fill="#b09f2e" fill-opacity="0.77"/>
+<text x="957.8" y="335.6" font-size="11" fill="#ffffff">事务隔离</text>
+<rect x="1007.1" y="321.6" width="39.0" height="35.6" rx="2" fill="#a59d2f" fill-opacity="0.77"/>
+<text x="1011.1" y="335.6" font-size="11" fill="#ffffff">慢查…</text>
+<rect x="1007.1" y="359.2" width="39.0" height="33.9" rx="2" fill="#6e9132" fill-opacity="1.00"/>
+<text x="1011.1" y="373.2" font-size="11" fill="#ffffff">MV…</text>
+<rect x="1048.2" y="321.6" width="33.8" height="35.7" rx="2" fill="#d38e2c" fill-opacity="0.53"/>
+<text x="1052.2" y="335.6" font-size="11" fill="#1f2328">索…</text>
+<rect x="1048.2" y="359.3" width="33.8" height="33.8" rx="2" fill="#e6e8eb" fill-opacity="1"/>
+<text x="1052.2" y="373.3" font-size="11" fill="#1f2328">主…</text>
+<rect x="895.2033726053113" y="398.08718922836385" width="95.61956417962482" height="156.06230471724874" fill="#ffffff" stroke="#8c959f" stroke-width="1"/>
+<rect x="895.2033726053113" y="398.08718922836385" width="95.61956417962482" height="17" fill="#2b3137"/>
+<text x="900.2033726053113" y="411.08718922836385" font-size="11.5" font-weight="600" fill="#ffffff">操作系统</text>
+<rect x="898.2" y="418.1" width="89.6" height="70.5" rx="2" fill="#e6e8eb" fill-opacity="1"/>
+<text x="902.2" y="432.1" font-size="11" fill="#1f2328">虚拟内存</text>
+<rect x="898.2" y="490.6" width="39.2" height="60.6" rx="2" fill="#e6e8eb" fill-opacity="1"/>
+<text x="902.2" y="504.6" font-size="11" fill="#1f2328">零拷贝</text>
+<rect x="939.4" y="490.6" width="48.4" height="34.8" rx="2" fill="#e6e8eb" fill-opacity="1"/>
+<text x="943.4" y="504.6" font-size="11" fill="#1f2328">调度…</text>
+<rect x="939.4" y="527.4" width="48.4" height="23.8" rx="2" fill="#e6e8eb" fill-opacity="1"/>
+<text x="943.4" y="541.4" font-size="11" fill="#1f2328">进程…</text>
+<rect x="992.8229367849361" y="398.08718922836385" width="92.17706321506384" height="156.06230471724874" fill="#ffffff" stroke="#8c959f" stroke-width="1"/>
+<rect x="992.8229367849361" y="398.08718922836385" width="92.17706321506384" height="17" fill="#2b3137"/>
+<text x="997.8229367849361" y="411.08718922836385" font-size="11.5" font-weight="600" fill="#ffffff">项目经历</text>
+<rect x="995.8" y="418.1" width="86.2" height="45.9" rx="2" fill="#d27b2d" fill-opacity="0.53"/>
+<text x="999.8" y="432.1" font-size="11" fill="#1f2328">技术选型</text>
+<rect x="995.8" y="466.0" width="45.9" height="85.1" rx="2" fill="#d2762d" fill-opacity="0.53"/>
+<text x="999.8" y="480.0" font-size="11" fill="#1f2328">故障…</text>
+<rect x="1043.7" y="466.0" width="38.3" height="52.3" rx="2" fill="#e6e8eb" fill-opacity="1"/>
+<text x="1047.7" y="480.0" font-size="11" fill="#1f2328">架…</text>
+<rect x="1043.7" y="520.3" width="38.3" height="30.8" rx="2" fill="#bfa22d" fill-opacity="1.00"/>
+<text x="1047.7" y="534.3" font-size="11" fill="#ffffff">性…</text>
+<rect x="895.2033726053113" y="556.1494939456126" width="189.79662739468878" height="48.85050605438744" fill="#ffffff" stroke="#8c959f" stroke-width="1"/>
+<rect x="895.2033726053113" y="556.1494939456126" width="189.79662739468878" height="17" fill="#2b3137"/>
+<text x="900.2033726053113" y="569.1494939456126" font-size="11.5" font-weight="600" fill="#ffffff">消息队列</text>
+<rect x="898.2" y="576.1" width="71.1" height="25.9" rx="2" fill="#e6e8eb" fill-opacity="1"/>
+<text x="902.2" y="590.1" font-size="11" fill="#1f2328">积压处理</text>
+<rect x="971.3" y="576.1" width="67.9" height="25.9" rx="2" fill="#e6e8eb" fill-opacity="1"/>
+<text x="975.3" y="590.1" font-size="11" fill="#1f2328">顺序消息</text>
+<rect x="1041.2" y="576.1" width="40.8" height="25.9" rx="2" fill="#e6e8eb" fill-opacity="1"/>
+<text x="1045.2" y="590.1" font-size="11" fill="#1f2328">可靠…</text>
+</g>
+<g>
+<rect x="1124" y="120" width="516" height="510" rx="10" fill="#ffffff" stroke="#d0d7de"/>
+<text x="1140" y="150" font-size="18" font-weight="700" fill="#1f2328">第 15 场之后</text>
+<text x="1624" y="150" font-size="13" text-anchor="end" fill="#59636e">覆盖率 85%　平均掌握度 60%　新点亮 1</text>
+<rect x="1137" y="167" width="173.3262302870027" height="151.3688951843259" fill="#ffffff" stroke="#8c959f" stroke-width="1"/>
+<rect x="1137" y="167" width="173.3262302870027" height="17" fill="#2b3137"/>
+<text x="1142" y="180" font-size="11.5" font-weight="600" fill="#ffffff">算法</text>
+<rect x="1140.0" y="187.0" width="87.5" height="72.5" rx="2" fill="#9f9c2f" fill-opacity="0.77"/>
+<text x="1144.0" y="201.0" font-size="11" fill="#ffffff">动态规划</text>
+<rect x="1140.0" y="261.5" width="87.5" height="53.9" rx="2" fill="#4d8a34" fill-opacity="1.00"/>
+<text x="1144.0" y="275.5" font-size="11" fill="#ffffff">二分查找</text>
+<rect x="1229.5" y="187.0" width="77.9" height="57.9" rx="2" fill="#d27f2d" fill-opacity="0.53"/>
+<text x="1233.5" y="201.0" font-size="11" fill="#1f2328">双指针</text>
+<rect x="1229.5" y="246.9" width="57.5" height="68.4" rx="2" fill="#5d8e33" fill-opacity="1.00"/>
+<text x="1233.5" y="260.9" font-size="11" fill="#ffffff">图搜索</text>
+<rect x="1289.0" y="246.9" width="18.3" height="68.4" rx="2" fill="#608e33" fill-opacity="1.00"/>
+<rect x="1137" y="320.3688951843259" width="173.3262302870027" height="148.5176658310159" fill="#ffffff" stroke="#8c959f" stroke-width="1"/>
+<rect x="1137" y="320.3688951843259" width="173.3262302870027" height="17" fill="#2b3137"/>
+<text x="1142" y="333.3688951843259" font-size="11.5" font-weight="600" fill="#ffffff">Java 基础</text>
+<rect x="1140.0" y="340.4" width="81.3" height="73.2" rx="2" fill="#2d8336" fill-opacity="1.00"/>
+<text x="1144.0" y="354.4" font-size="11" fill="#ffffff">字符串</text>
+<rect x="1140.0" y="415.5" width="81.3" height="50.4" rx="2" fill="#d3952c" fill-opacity="0.53"/>
+<text x="1144.0" y="429.5" font-size="11" fill="#1f2328">泛型</text>
+<rect x="1223.3" y="340.4" width="84.0" height="47.4" rx="2" fill="#e6e8eb" fill-opacity="1"/>
+<text x="1227.3" y="354.4" font-size="11" fill="#1f2328">IO 与 N…</text>
+<rect x="1223.3" y="389.8" width="61.8" height="43.7" rx="2" fill="#518b34" fill-opacity="1.00"/>
+<text x="1227.3" y="403.8" font-size="11" fill="#ffffff">异常体系</text>
+<rect x="1223.3" y="435.5" width="61.8" height="30.4" rx="2" fill="#d38a2c" fill-opacity="0.77"/>
+<text x="1227.3" y="449.5" font-size="11" fill="#ffffff">集合框架</text>
+<rect x="1287.1" y="389.8" width="20.2" height="76.1" rx="2" fill="#a39c2f" fill-opacity="1.00"/>
+<rect x="1137" y="470.8865610153418" width="173.3262302870027" height="134.1134389846582" fill="#ffffff" stroke="#8c959f" stroke-width="1"/>
+<rect x="1137" y="470.8865610153418" width="173.3262302870027" height="17" fill="#2b3137"/>
+<text x="1142" y="483.8865610153418" font-size="11.5" font-weight="600" fill="#ffffff">JVM</text>
+<rect x="1140.0" y="490.9" width="92.8" height="61.7" rx="2" fill="#d3902c" fill-opacity="0.77"/>
+<text x="1144.0" y="504.9" font-size="11" fill="#ffffff">内存区域</text>
+<rect x="1140.0" y="554.6" width="92.8" height="47.4" rx="2" fill="#a09c2f" fill-opacity="0.77"/>
+<text x="1144.0" y="568.6" font-size="11" fill="#ffffff">JIT 与调优</text>
+<rect x="1234.8" y="490.9" width="72.5" height="58.8" rx="2" fill="#d3932c" fill-opacity="0.77"/>
+<text x="1238.8" y="504.9" font-size="11" fill="#ffffff">垃圾回收</text>
+<rect x="1234.8" y="551.7" width="47.8" height="50.3" rx="2" fill="#c3a32d" fill-opacity="1.00"/>
+<text x="1238.8" y="565.7" font-size="11" fill="#ffffff">内存…</text>
+<rect x="1284.6" y="551.7" width="22.7" height="50.3" rx="2" fill="#c0a32d" fill-opacity="0.77"/>
+<rect x="1312.3262302870028" y="167" width="164.61834948182323" height="132.61336486992556" fill="#ffffff" stroke="#8c959f" stroke-width="1"/>
+<rect x="1312.3262302870028" y="167" width="164.61834948182323" height="17" fill="#2b3137"/>
+<text x="1317.3262302870028" y="180" font-size="11.5" font-weight="600" fill="#ffffff">分布式系统</text>
+<rect x="1315.3" y="187.0" width="74.7" height="61.5" rx="2" fill="#d4a42c" fill-opacity="1.00"/>
+<text x="1319.3" y="201.0" font-size="11" fill="#ffffff">CAP 与…</text>
+<rect x="1315.3" y="250.5" width="74.7" height="46.1" rx="2" fill="#d0a62c" fill-opacity="0.53"/>
+<text x="1319.3" y="264.5" font-size="11" fill="#1f2328">一致性协议</text>
+<rect x="1392.0" y="187.0" width="40.7" height="75.9" rx="2" fill="#d2652d" fill-opacity="0.53"/>
+<text x="1396.0" y="201.0" font-size="11" fill="#1f2328">分布…</text>
+<rect x="1434.7" y="187.0" width="39.2" height="75.9" rx="2" fill="#e6e8eb" fill-opacity="1"/>
+<text x="1438.7" y="201.0" font-size="11" fill="#1f2328">限流…</text>
+<rect x="1392.0" y="264.9" width="81.9" height="31.7" rx="2" fill="#d4a52c" fill-opacity="0.53"/>
+<text x="1396.0" y="278.9" font-size="11" fill="#1f2328">服务发现</text>
+<rect x="1478.944579768826" y="167" width="148.0554202311741" height="132.61336486992556" fill="#ffffff" stroke="#8c959f" stroke-width="1"/>
+<rect x="1478.944579768826" y="167" width="148.0554202311741" height="17" fill="#2b3137"/>
+<text x="1483.944579768826" y="180" font-size="11.5" font-weight="600" fill="#ffffff">并发编程</text>
+<rect x="1481.9" y="187.0" width="81.4" height="59.4" rx="2" fill="#d1632d" fill-opacity="0.53"/>
+<text x="1485.9" y="201.0" font-size="11" fill="#1f2328">线程池</text>
+<rect x="1481.9" y="248.4" width="81.4" height="48.3" rx="2" fill="#d4a02c" fill-opacity="1.00"/>
+<text x="1485.9" y="262.4" font-size="11" fill="#ffffff">并发容器</text>
+<rect x="1565.3" y="187.0" width="58.7" height="32.9" rx="2" fill="#628e33" fill-opacity="1.00"/>
+<text x="1569.3" y="201.0" font-size="11" fill="#ffffff">CAS</text>
+<rect x="1565.3" y="221.9" width="30.2" height="50.9" rx="2" fill="#a49d2f" fill-opacity="1.00"/>
+<rect x="1597.6" y="221.9" width="26.4" height="50.9" rx="2" fill="#e6e8eb" fill-opacity="1"/>
+<rect x="1565.3" y="274.8" width="58.7" height="21.8" rx="2" fill="#d4a02c" fill-opacity="0.77"/>
+<text x="1569.3" y="288.8" font-size="11" fill="#ffffff">锁与 …</text>
+<rect x="1312.3262302870028" y="301.6133648699256" width="122.87714231830867" height="154.1777409378767" fill="#ffffff" stroke="#8c959f" stroke-width="1"/>
+<rect x="1312.3262302870028" y="301.6133648699256" width="122.87714231830867" height="17" fill="#2b3137"/>
+<text x="1317.3262302870028" y="314.6133648699256" font-size="11.5" font-weight="600" fill="#ffffff">Redis</text>
+<rect x="1315.3" y="321.6" width="72.4" height="89.3" rx="2" fill="#8a9730" fill-opacity="1.00"/>
+<text x="1319.3" y="335.6" font-size="11" fill="#ffffff">数据结构</text>
+<rect x="1389.7" y="321.6" width="42.5" height="89.3" rx="2" fill="#e6e8eb" fill-opacity="1"/>
+<text x="1393.7" y="335.6" font-size="11" fill="#1f2328">缓存…</text>
+<rect x="1315.3" y="412.9" width="46.0" height="39.9" rx="2" fill="#939930" fill-opacity="0.77"/>
+<text x="1319.3" y="426.9" font-size="11" fill="#ffffff">分布…</text>
+<rect x="1363.3" y="412.9" width="35.9" height="39.9" rx="2" fill="#e6e8eb" fill-opacity="1"/>
+<text x="1367.3" y="426.9" font-size="11" fill="#1f2328">持…</text>
+<rect x="1401.2" y="412.9" width="31.0" height="39.9" rx="2" fill="#c2a32d" fill-opacity="1.00"/>
+<rect x="1312.3262302870028" y="457.7911058078023" width="122.87714231830867" height="147.2088941921977" fill="#ffffff" stroke="#8c959f" stroke-width="1"/>
+<rect x="1312.3262302870028" y="457.7911058078023" width="122.87714231830867" height="17" fill="#2b3137"/>
+<text x="1317.3262302870028" y="470.7911058078023" font-size="11.5" font-weight="600" fill="#ffffff">计算机网络</text>
+<rect x="1315.3" y="477.8" width="59.1" height="68.6" rx="2" fill="#d49e2c" fill-opacity="0.77"/>
+<text x="1319.3" y="491.8" font-size="11" fill="#ffffff">DNS</text>
+<rect x="1376.5" y="477.8" width="55.7" height="68.6" rx="2" fill="#879631" fill-opacity="1.00"/>
+<text x="1380.5" y="491.8" font-size="11" fill="#ffffff">HTT…</text>
+<rect x="1315.3" y="548.4" width="47.5" height="53.6" rx="2" fill="#d4a02c" fill-opacity="0.53"/>
+<text x="1319.3" y="562.4" font-size="11" fill="#1f2328">IO…</text>
+<rect x="1364.8" y="548.4" width="38.5" height="53.6" rx="2" fill="#d3932c" fill-opacity="0.77"/>
+<text x="1368.8" y="562.4" font-size="11" fill="#ffffff">拥…</text>
+<rect x="1405.3" y="548.4" width="26.9" height="53.6" rx="2" fill="#719232" fill-opacity="1.00"/>
+<rect x="1437.2033726053114" y="301.6133648699256" width="189.79662739468867" height="94.47382435843824" fill="#ffffff" stroke="#8c959f" stroke-width="1"/>
+<rect x="1437.2033726053114" y="301.6133648699256" width="189.79662739468867" height="17" fill="#2b3137"/>
+<text x="1442.2033726053114" y="314.6133648699256" font-size="11.5" font-weight="600" fill="#ffffff">MySQL</text>
+<rect x="1440.2" y="321.6" width="53.6" height="71.5" rx="2" fill="#699032" fill-opacity="1.00"/>
+<text x="1444.2" y="335.6" font-size="11" fill="#ffffff">锁机制</text>
+<rect x="1495.8" y="321.6" width="51.3" height="71.5" rx="2" fill="#7f9531" fill-opacity="1.00"/>
+<text x="1499.8" y="335.6" font-size="11" fill="#ffffff">事务隔离</text>
+<rect x="1549.1" y="321.6" width="39.0" height="35.6" rx="2" fill="#2d8336" fill-opacity="1.00"/>
+<text x="1553.1" y="335.6" font-size="11" fill="#ffffff">慢查…</text>
+<rect x="1549.1" y="359.2" width="39.0" height="33.9" rx="2" fill="#2d8336" fill-opacity="1.00"/>
+<text x="1553.1" y="373.2" font-size="11" fill="#ffffff">MV…</text>
+<rect x="1590.2" y="321.6" width="33.8" height="35.7" rx="2" fill="#709232" fill-opacity="1.00"/>
+<text x="1594.2" y="335.6" font-size="11" fill="#ffffff">索…</text>
+<rect x="1590.2" y="359.3" width="33.8" height="33.8" rx="2" fill="#358535" fill-opacity="1.00"/>
+<text x="1594.2" y="373.3" font-size="11" fill="#ffffff">主…</text>
+<rect x="1437.2033726053114" y="398.08718922836385" width="95.61956417962482" height="156.06230471724874" fill="#ffffff" stroke="#8c959f" stroke-width="1"/>
+<rect x="1437.2033726053114" y="398.08718922836385" width="95.61956417962482" height="17" fill="#2b3137"/>
+<text x="1442.2033726053114" y="411.08718922836385" font-size="11.5" font-weight="600" fill="#ffffff">操作系统</text>
+<rect x="1440.2" y="418.1" width="89.6" height="70.5" rx="2" fill="#e6e8eb" fill-opacity="1"/>
+<text x="1444.2" y="432.1" font-size="11" fill="#1f2328">虚拟内存</text>
+<rect x="1440.2" y="490.6" width="39.2" height="60.6" rx="2" fill="#e6e8eb" fill-opacity="1"/>
+<text x="1444.2" y="504.6" font-size="11" fill="#1f2328">零拷贝</text>
+<rect x="1481.4" y="490.6" width="48.4" height="34.8" rx="2" fill="#c6a42d" fill-opacity="0.53"/>
+<text x="1485.4" y="504.6" font-size="11" fill="#1f2328">调度…</text>
+<rect x="1481.4" y="527.4" width="48.4" height="23.8" rx="2" fill="#d4a12c" fill-opacity="0.77"/>
+<text x="1485.4" y="541.4" font-size="11" fill="#ffffff">进程…</text>
+<rect x="1534.8229367849362" y="398.08718922836385" width="92.17706321506384" height="156.06230471724874" fill="#ffffff" stroke="#8c959f" stroke-width="1"/>
+<rect x="1534.8229367849362" y="398.08718922836385" width="92.17706321506384" height="17" fill="#2b3137"/>
+<text x="1539.8229367849362" y="411.08718922836385" font-size="11.5" font-weight="600" fill="#ffffff">项目经历</text>
+<rect x="1537.8" y="418.1" width="86.2" height="45.9" rx="2" fill="#959930" fill-opacity="1.00"/>
+<text x="1541.8" y="432.1" font-size="11" fill="#ffffff">技术选型</text>
+<rect x="1537.8" y="466.0" width="45.9" height="85.1" rx="2" fill="#d0a62c" fill-opacity="0.77"/>
+<text x="1541.8" y="480.0" font-size="11" fill="#ffffff">故障…</text>
+<rect x="1585.7" y="466.0" width="38.3" height="52.3" rx="2" fill="#e6e8eb" fill-opacity="1"/>
+<text x="1589.7" y="480.0" font-size="11" fill="#1f2328">架…</text>
+<rect x="1585.7" y="520.3" width="38.3" height="30.8" rx="2" fill="#bfa22d" fill-opacity="1.00"/>
+<text x="1589.7" y="534.3" font-size="11" fill="#ffffff">性…</text>
+<rect x="1437.2033726053114" y="556.1494939456126" width="189.79662739468878" height="48.85050605438744" fill="#ffffff" stroke="#8c959f" stroke-width="1"/>
+<rect x="1437.2033726053114" y="556.1494939456126" width="189.79662739468878" height="17" fill="#2b3137"/>
+<text x="1442.2033726053114" y="569.1494939456126" font-size="11.5" font-weight="600" fill="#ffffff">消息队列</text>
+<rect x="1440.2" y="576.1" width="71.1" height="25.9" rx="2" fill="#c2a32d" fill-opacity="0.53"/>
+<text x="1444.2" y="590.1" font-size="11" fill="#1f2328">积压处理</text>
+<rect x="1513.3" y="576.1" width="67.9" height="25.9" rx="2" fill="#d2702d" fill-opacity="0.53"/>
+<text x="1517.3" y="590.1" font-size="11" fill="#1f2328">顺序消息</text>
+<rect x="1583.2" y="576.1" width="40.8" height="25.9" rx="2" fill="#d3902c" fill-opacity="0.53" stroke="#0969da" stroke-width="2.5"/>
+<text x="1587.2" y="590.1" font-size="11" fill="#1f2328">可靠…</text>
+</g>
+<rect x="40" y="652" width="1600" height="278" rx="10" fill="#ffffff" stroke="#d0d7de"/>
+<text x="64" y="686" font-size="15" font-weight="700" fill="#1f2328">图例</text>
+<defs><linearGradient id="mg" x1="0" x2="1"><stop offset="0" stop-color="#cf222e"/><stop offset="0.5" stop-color="#d4a72c"/><stop offset="1" stop-color="#1a7f37"/></linearGradient></defs>
+<text x="64" y="718" font-size="13" fill="#59636e">掌握度</text><rect x="130" y="706" width="220" height="16" rx="3" fill="url(#mg)"/><text x="130" y="740" font-size="12" fill="#59636e">0%</text><text x="350" y="740" font-size="12" text-anchor="end" fill="#59636e">100%</text>
+<text x="64" y="770" font-size="13" fill="#59636e">考察充分度</text><rect x="150" y="756" width="40" height="18" rx="2" fill="#648f33" fill-opacity="0.53"/><rect x="200" y="756" width="40" height="18" rx="2" fill="#648f33" fill-opacity="0.76"/><rect x="250" y="756" width="40" height="18" rx="2" fill="#648f33" fill-opacity="1.00"/><text x="150" y="792" font-size="12" fill="#59636e">考过 1 次　　　　　多次且追问深入</text>
+<rect x="64" y="808" width="40" height="18" rx="2" fill="#e6e8eb"/><text x="112" y="822" font-size="12" fill="#59636e">尚未考察</text><rect x="200" y="808" width="40" height="18" rx="2" fill="#af9f2e" fill-opacity="0.6" stroke="#0969da" stroke-width="2.5"/><text x="248" y="822" font-size="12" fill="#59636e">本场新点亮</text>
+<text x="470" y="686" font-size="15" font-weight="700" fill="#1f2328">逐场趋势</text>
+<text x="560" y="686" font-size="12" fill="#0969da">● 覆盖率（知识面）</text><text x="700" y="686" font-size="12" fill="#1a7f37">● 平均掌握度</text><text x="820" y="686" font-size="12" fill="#8c959f">▮ 本场新点亮考点数</text>
+<line x1="500" x2="1590" y1="880" y2="880" stroke="#eaeef2"/><text x="494" y="884" font-size="11" text-anchor="end" fill="#8c959f">0%</text><line x1="500" x2="1590" y1="835.5" y2="835.5" stroke="#eaeef2"/><text x="494" y="839.5" font-size="11" text-anchor="end" fill="#8c959f">25%</text><line x1="500" x2="1590" y1="791" y2="791" stroke="#eaeef2"/><text x="494" y="795" font-size="11" text-anchor="end" fill="#8c959f">50%</text><line x1="500" x2="1590" y1="746.5" y2="746.5" stroke="#eaeef2"/><text x="494" y="750.5" font-size="11" text-anchor="end" fill="#8c959f">75%</text><line x1="500" x2="1590" y1="702" y2="702" stroke="#eaeef2"/><text x="494" y="706" font-size="11" text-anchor="end" fill="#8c959f">100%</text><rect x="493" y="815.92" width="14" height="64.08" fill="#d0d7de"/><text x="500" y="896" font-size="11" text-anchor="middle" fill="#8c959f">1</text><rect x="570.8571428571429" y="815.92" width="14" height="64.08" fill="#d0d7de"/><text x="577.8571428571429" y="896" font-size="11" text-anchor="middle" fill="#8c959f">2</text><rect x="648.7142857142857" y="831.94" width="14" height="48.06" fill="#d0d7de"/><text x="655.7142857142857" y="896" font-size="11" text-anchor="middle" fill="#8c959f">3</text><rect x="726.5714285714286" y="815.92" width="14" height="64.08" fill="#d0d7de"/><text x="733.5714285714286" y="896" font-size="11" text-anchor="middle" fill="#8c959f">4</text><rect x="804.4285714285713" y="815.92" width="14" height="64.08" fill="#d0d7de"/><text x="811.4285714285713" y="896" font-size="11" text-anchor="middle" fill="#8c959f">5</text><rect x="882.2857142857142" y="815.92" width="14" height="64.08" fill="#d0d7de"/><text x="889.2857142857142" y="896" font-size="11" text-anchor="middle" fill="#8c959f">6</text><rect x="960.1428571428571" y="815.92" width="14" height="64.08" fill="#d0d7de"/><text x="967.1428571428571" y="896" font-size="11" text-anchor="middle" fill="#8c959f">7</text><rect x="1038" y="815.92" width="14" height="64.08" fill="#d0d7de"/><text x="1045" y="896" font-size="11" text-anchor="middle" fill="#8c959f">8</text><rect x="1115.8571428571427" y="799.9" width="14" height="80.10000000000001" fill="#d0d7de"/><text x="1122.8571428571427" y="896" font-size="11" text-anchor="middle" fill="#8c959f">9</text><rect x="1193.7142857142858" y="847.96" width="14" height="32.04" fill="#d0d7de"/><text x="1200.7142857142858" y="896" font-size="11" text-anchor="middle" fill="#8c959f">10</text><rect x="1271.5714285714284" y="815.92" width="14" height="64.08" fill="#d0d7de"/><text x="1278.5714285714284" y="896" font-size="11" text-anchor="middle" fill="#8c959f">11</text><rect x="1349.4285714285716" y="847.96" width="14" height="32.04" fill="#d0d7de"/><text x="1356.4285714285716" y="896" font-size="11" text-anchor="middle" fill="#8c959f">12</text><rect x="1427.2857142857142" y="880" width="14" height="0" fill="#d0d7de"/><text x="1434.2857142857142" y="896" font-size="11" text-anchor="middle" fill="#8c959f">13</text><rect x="1505.1428571428573" y="863.98" width="14" height="16.02" fill="#d0d7de"/><text x="1512.1428571428573" y="896" font-size="11" text-anchor="middle" fill="#8c959f">14</text><rect x="1583" y="863.98" width="14" height="16.02" fill="#d0d7de"/><text x="1590" y="896" font-size="11" text-anchor="middle" fill="#8c959f">15</text><polyline points="500.0,866.8 577.9,853.6 655.7,843.7 733.6,830.6 811.4,817.4 889.3,804.2 967.1,791.0 1045.0,777.8 1122.9,761.3 1200.7,754.7 1278.6,741.6 1356.4,735.0 1434.3,735.0 1512.1,731.7 1590.0,728.4" fill="none" stroke="#0969da" stroke-width="2.5"/><circle cx="500.0" cy="866.8" r="3" fill="#0969da"/><circle cx="577.9" cy="853.6" r="3" fill="#0969da"/><circle cx="655.7" cy="843.7" r="3" fill="#0969da"/><circle cx="733.6" cy="830.6" r="3" fill="#0969da"/><circle cx="811.4" cy="817.4" r="3" fill="#0969da"/><circle cx="889.3" cy="804.2" r="3" fill="#0969da"/><circle cx="967.1" cy="791.0" r="3" fill="#0969da"/><circle cx="1045.0" cy="777.8" r="3" fill="#0969da"/><circle cx="1122.9" cy="761.3" r="3" fill="#0969da"/><circle cx="1200.7" cy="754.7" r="3" fill="#0969da"/><circle cx="1278.6" cy="741.6" r="3" fill="#0969da"/><circle cx="1356.4" cy="735.0" r="3" fill="#0969da"/><circle cx="1434.3" cy="735.0" r="3" fill="#0969da"/><circle cx="1512.1" cy="731.7" r="3" fill="#0969da"/><circle cx="1590.0" cy="728.4" r="3" fill="#0969da"/><polyline points="500.0,805.3 577.9,801.7 655.7,804.9 733.6,803.3 811.4,799.1 889.3,795.7 967.1,794.8 1045.0,794.0 1122.9,790.6 1200.7,788.6 1278.6,785.7 1356.4,782.6 1434.3,778.5 1512.1,776.7 1590.0,773.3" fill="none" stroke="#1a7f37" stroke-width="2.5"/><circle cx="500.0" cy="805.3" r="3" fill="#1a7f37"/><circle cx="577.9" cy="801.7" r="3" fill="#1a7f37"/><circle cx="655.7" cy="804.9" r="3" fill="#1a7f37"/><circle cx="733.6" cy="803.3" r="3" fill="#1a7f37"/><circle cx="811.4" cy="799.1" r="3" fill="#1a7f37"/><circle cx="889.3" cy="795.7" r="3" fill="#1a7f37"/><circle cx="967.1" cy="794.8" r="3" fill="#1a7f37"/><circle cx="1045.0" cy="794.0" r="3" fill="#1a7f37"/><circle cx="1122.9" cy="790.6" r="3" fill="#1a7f37"/><circle cx="1200.7" cy="788.6" r="3" fill="#1a7f37"/><circle cx="1278.6" cy="785.7" r="3" fill="#1a7f37"/><circle cx="1356.4" cy="782.6" r="3" fill="#1a7f37"/><circle cx="1434.3" cy="778.5" r="3" fill="#1a7f37"/><circle cx="1512.1" cy="776.7" r="3" fill="#1a7f37"/><circle cx="1590.0" cy="773.3" r="3" fill="#1a7f37"/><text x="1590" y="912" font-size="11" text-anchor="end" fill="#8c959f">面试场次</text>
+</svg>

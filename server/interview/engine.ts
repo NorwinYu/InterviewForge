@@ -1,0 +1,1171 @@
+import type { ProfileStore } from '../store/profile-store'
+import type { ProviderGateway } from '../providers/gateway'
+import type { AgentKernel } from '../kernel/kernel'
+import type { ProvenanceLedger } from '../kernel/provenance'
+import type {
+  AnswerRecord,
+  InterviewPlan,
+  Question,
+  QuestionScore,
+  SessionConfig,
+  SessionReport,
+  SessionState,
+  SourceRef,
+} from '../kernel/types'
+import { nowIso, shortId } from '../config'
+
+/** Run async tasks with a bounded number in flight, preserving result order. */
+async function runPool<T>(tasks: (() => Promise<T>)[], concurrency: number): Promise<T[]> {
+  const results = new Array<T>(tasks.length)
+  let next = 0
+  const workers = Array.from({ length: Math.min(Math.max(1, concurrency), tasks.length) }, async () => {
+    for (;;) {
+      const i = next++
+      if (i >= tasks.length) return
+      results[i] = await tasks[i]()
+    }
+  })
+  await Promise.all(workers)
+  return results
+}
+
+import { json } from '../db'
+import { searchKb, kbRef } from '../capabilities/kb'
+import { consolidateSession, snapshotLearner, updateLearnerModel } from '../capabilities/memory'
+import { runPython } from '../capabilities/code'
+import { defaultTimeLimitMs, languageAvailability } from '../capabilities/code-multi'
+import { analyzeJd } from '../capabilities/jd'
+import { persistCitationCoverage, verifySessionCitations } from '../capabilities/citation'
+import { pickCodingQuestion } from '../providers/mock-data'
+import { transition } from './graph'
+import { judgeQuestion, medianScore } from './scoring'
+import { softError } from '../log'
+import { reportHash } from './report-hash'
+import { signReportHash } from './report-signature'
+import {
+  assertPlan,
+  assertQuestion,
+  normalizeQuestion,
+  normalizeAnalystOutput,
+  normalizeCoachReport,
+  normalizeCuratorOutput,
+  validateCoachReport,
+  validateCuratorOutput,
+  validatePlan,
+  validateQuestion } from './validate'
+import type { SharedKbService } from '../capabilities/shared-kb'
+import { assembleAndSave, degradedStepCount } from './report-builder'
+
+const DEFAULT_CONFIG: SessionConfig = {
+  type: 'mixed',
+  mode: 'practice',
+  durationMin: 45,
+  difficulty: 3,
+  basis: 'kb_first',
+  webTiming: 'off',
+  locale: 'zh-CN',
+  jd: '',
+  focusKp: '',
+  collections: ['backend', 'projects'],
+  resumeId: 'R3',
+  counts: { fundamentals: 2, project: 1, coding: 1 },
+  services: {
+    chatFast: 'mock-fast',
+    chatStrong: 'mock-strong',
+    asr: 'localsensevoice',
+    embedding: 'local',
+    record: false,
+    debug: true,
+    verifyCitations: true,
+    judgePanel: 1,
+    reasoningEffort: 'auto',
+  },
+}
+
+export function normalizeConfig(partial: Partial<SessionConfig> = {}): SessionConfig {
+  const type = partial.type ?? DEFAULT_CONFIG.type
+  const counts =
+    partial.counts ??
+    (type === 'project'
+      ? { fundamentals: 0, project: 3, coding: 0 }
+      : type === 'coding'
+        ? { fundamentals: 0, project: 0, coding: 2 }
+        : type === 'fundamentals'
+          ? { fundamentals: 4, project: 0, coding: 0 }
+          : DEFAULT_CONFIG.counts)
+  return {
+    ...DEFAULT_CONFIG,
+    ...partial,
+    type,
+    counts,
+    services: { ...DEFAULT_CONFIG.services, ...(partial.services ?? {}) },
+  }
+}
+
+export interface StartInterviewInput {
+  config?: Partial<SessionConfig>
+  title?: string
+  company?: string
+  role?: string
+}
+
+
+export function withJdImprovements(store: ProfileStore, config: SessionConfig, improvements: string[]) {
+  const jd = config.jd ? analyzeJd(store, config.jd, config.resumeId) : null
+  return [...new Set([...(improvements ?? []), ...(jd?.suggestions ?? [])])].slice(0, 8)
+}
+
+export { medianScore }
+
+export class InterviewEngine {
+  /**
+   * One long-running action per session at a time. Two tabs submitting an answer
+   * concurrently used to both return 200 while only one answer was stored — the other
+   * was silently lost, and the question index never advanced.
+   */
+  private busy = new Set<string>()
+
+  /** Run `fn` under the session lock, or fail fast with 409 when another action holds it. */
+  private async exclusive<T>(sessionId: string, label: string, fn: () => Promise<T>): Promise<T> {
+    if (this.busy.has(sessionId)) {
+      // The client may have already given up (answer timeout) while this run keeps going.
+      // Saying "wait a few seconds" then is misleading; say the work is still finishing.
+      const since = this.busySince.get(sessionId)
+      const waited = since ? Math.round((Date.now() - since) / 1000) : 0
+      const message =
+        waited > 20
+          ? `上一条作答仍在后台评分（已 ${waited} 秒），完成后会出现在记录里；请稍候再试。`
+          : `这场面试正在${label}，请等几秒再操作`
+      throw Object.assign(new Error(message), { status: 409, code: 'session_busy', waitedSec: waited })
+    }
+    this.busy.add(sessionId)
+    this.busySince.set(sessionId, Date.now())
+    try {
+      return await fn()
+    } finally {
+      this.busy.delete(sessionId)
+      this.busySince.delete(sessionId)
+    }
+  }
+
+  /** When the current exclusive task started, so a 409 can say how long it has been running. */
+  private busySince = new Map<string, number>()
+
+  constructor(
+    private store: ProfileStore,
+    private kernel: AgentKernel,
+    private gateway: ProviderGateway,
+    private ledger: ProvenanceLedger,
+    private sharedKb?: SharedKbService,
+  ) {}
+
+
+  /** Re-run the same questions from a previous session in a fresh session. */
+  async retry(sourceSessionId: string, opts: { sameQuestions?: boolean } = {}) {
+    const source = this.store.getSession(sourceSessionId)
+    if (!source) throw Object.assign(new Error('session not found'), { status: 404, code: 'not_found' })
+    const sourceState = JSON.parse(source.state) as SessionState
+    if (!sourceState.questions?.length) throw new Error('source session has no questions')
+    const config = normalizeConfig({ ...sourceState.config, jd: sourceState.config.jd })
+    const explicit = opts.sameQuestions !== false
+    const questions: Question[] = explicit
+      ? JSON.parse(JSON.stringify(sourceState.questions))
+      : []
+    const state: SessionState = {
+      phase: explicit ? 'round' : 'planning',
+      config,
+      questions,
+      index: 0,
+      followUps: 0,
+      answers: [],
+      hints: [],
+      codeRuns: [],
+      notes: [],
+      scores: [],
+      plan: explicit && sourceState.plan ? JSON.parse(JSON.stringify(sourceState.plan)) : undefined,
+      startedAt: nowIso(),
+      updatedAt: nowIso(),
+      counters: { steps: 0, toolCalls: 0, tokens: 0, costUsd: 0 },
+    }
+    const title = `${source.title} · 同题重答`
+    const sessionId = this.store.createSession({
+      title,
+      role: source.role ?? undefined,
+      type: source.type ?? config.type,
+      config,
+      state,
+      retryOf: sourceSessionId,
+    })
+    this.store.appendEvent({ sessionId, audience: 'candidate', type: 'SessionConfigured', data: { sessionId, title, config, retryOf: sourceSessionId } })
+    if (!explicit) {
+      // Same as creating a fresh session: generate in the background so the request returns
+      // immediately and the UI can show the preparation panel.
+      this.prepareInBackground(sessionId, state, config, title, { config, title }, [])
+      return { sessionId, state, firstQuestion: undefined, retryOf: sourceSessionId }
+    }
+    await this.askCurrent(sessionId, state, { first: true })
+    state.updatedAt = nowIso()
+    this.store.setSessionState(sessionId, state)
+    return { sessionId, state, firstQuestion: state.questions[0], retryOf: sourceSessionId }
+  }
+
+  /** Blocking variant used by the CLI, evals and tests: create, prepare, then return the first question. */
+  async start(input: StartInterviewInput = {}) {
+    const { sessionId, state, config, title, jdFocus } = this.createSession(input)
+    await this.prepare(sessionId, state, config, title, input, jdFocus)
+    return { sessionId, state, firstQuestion: state.questions[state.index], plan: state.plan }
+  }
+
+  /**
+   * Reconcile sessions that were mid-flight when the host stopped.
+   *
+   * Question preparation and judging run in the background; if the process dies the row
+   * stays in `planning` / `judging` forever and the UI waits on a panel that will never
+   * finish. Called once at boot, before any request can start a new run.
+   */
+  reconcileInterrupted(): { paused: number; finished: number } {
+    const rows = this.store.db
+      .prepare("SELECT id, status, phase, state FROM sessions WHERE status IN ('preparing','active','paused')")
+      .all() as any[]
+    let paused = 0
+    let finished = 0
+    for (const row of rows) {
+      const state = json<SessionState>(row.state, {} as SessionState)
+      const phase = String(state.phase ?? row.phase ?? '')
+      // Only phases that depend on a background run that no longer exists.
+      if (!['planning', 'warmup', 'judging', 'coaching', 'consolidating'].includes(phase)) continue
+      // Only skip sessions that still have a live run; one unrelated run must not disable
+      // reconciliation for every other stuck session.
+      if (this.kernel.activeRunSessions().includes(row.id)) continue
+      if (phase === 'planning' || phase === 'warmup') {
+        state.phase = 'paused'
+        state.notes = [...(state.notes ?? []), 'host restarted during preparation']
+        this.store.setSessionState(row.id, state)
+        this.store.updateSession(row.id, { status: 'paused' })
+        this.store.appendEvent({
+          sessionId: row.id,
+          audience: 'candidate',
+          type: 'PrepareInterrupted',
+          data: { message: 'Host 在准备阶段重启，本场已暂停，可以重新开始。' },
+        })
+        paused += 1
+        continue
+      }
+      // Judging / coaching / consolidating: the scores are already stored, so the report can
+      // be rebuilt from them. Ending again would re-run the judge, so just settle the phase.
+      state.phase = 'ended'
+      this.store.setSessionState(row.id, state)
+      this.store.updateSession(row.id, { status: 'completed' })
+      this.store.appendEvent({
+        sessionId: row.id,
+        audience: 'debug',
+        type: 'SessionRecovered',
+        data: { from: phase, message: 'Host 在收尾阶段重启，已按已有评分收尾。' },
+      })
+      finished += 1
+    }
+    return { paused, finished }
+  }
+
+  /**
+   * Detect answers that were recorded but never scored because the host stopped mid-turn.
+   *
+   * `answerUnlocked` appends the answer in memory and only persists the state after the
+   * analyst and judge finish, so a crash in that window loses the score but keeps the
+   * `AnswerSubmitted` event. Surface it instead of silently dropping a round.
+   */
+  reconcileUnscoredAnswers(): { interrupted: number } {
+    const rows = this.store.db
+      .prepare("SELECT id, state FROM sessions WHERE status IN ('active','paused')")
+      .all() as any[]
+    let interrupted = 0
+    for (const row of rows) {
+      const state = json<SessionState>(row.state, {} as SessionState)
+      const events = this.store.eventsSince(row.id, 0, ['candidate', 'debug']) as any[]
+      const submitted = [...events].reverse().find((e) => e.type === 'AnswerSubmitted')
+      if (!submitted) continue
+      const questionId = String((submitted as any).questionId ?? '')
+      const scoredAfter = events.some(
+        (e) => e.type === 'ScoreSubmitted' && String((e as any).questionId ?? '') === questionId && e.seq > submitted.seq,
+      )
+      if (scoredAfter) continue
+      if (events.some((e) => e.type === 'AnswerInterrupted' && e.seq > submitted.seq)) continue
+      state.notes = [...(state.notes ?? []), `answer interrupted: ${questionId}`]
+      this.store.setSessionState(row.id, state)
+      this.store.appendEvent({
+        sessionId: row.id,
+        audience: 'candidate',
+        type: 'AnswerInterrupted',
+        data: {
+          questionId,
+          message: '上一次作答已收到，但评分过程被中断，这一轮没有计入。可以重新作答。',
+        },
+      })
+      interrupted += 1
+    }
+    return { interrupted }
+  }
+
+  /** Create the session row and start preparing in the background, so the UI can show progress. */
+  async startAsync(input: StartInterviewInput = {}) {
+    const { sessionId, state, config, title, jdFocus } = this.createSession(input)
+    this.prepareInBackground(sessionId, state, config, title, input, jdFocus)
+    return { sessionId, state }
+  }
+
+  /** Kick off preparation without blocking the request; failures are recorded on the session. */
+  private prepareInBackground(
+    sessionId: string,
+    state: SessionState,
+    config: SessionState['config'],
+    title: string,
+    input: StartInterviewInput,
+    jdFocus: string[],
+  ) {
+    void this.prepare(sessionId, state, config, title, input, jdFocus).catch((err: any) => {
+      const message = String(err?.message ?? err).slice(0, 400)
+      console.error('[engine] prepare failed', sessionId, message)
+      try {
+        // Only a session that is still preparing should be paused. Shutdown aborts propagate
+        // here too, and a session already in `round` was fine — labelling it "prepare failed"
+        // and pausing it lost a live interview for no reason.
+        const current = this.store.getSession(sessionId)
+        const currentPhase = current ? (json<SessionState>(current.state, {} as SessionState).phase ?? '') : ''
+        const aborted = /abort/i.test(message)
+        if (aborted || !['planning', 'warmup', 'setup'].includes(String(currentPhase))) {
+          this.store.appendEvent({ sessionId, audience: 'debug', type: 'PrepareAborted', data: { message, phase: currentPhase } })
+          return
+        }
+        state.phase = 'paused'
+        state.notes = [...(state.notes ?? []), `prepare failed: ${message}`]
+        const saved = this.store.setSessionState(sessionId, state)
+        // The user may have deleted the session while it was preparing: nothing to record.
+        if (saved) this.store.appendEvent({ sessionId, audience: 'candidate', type: 'PrepareFailed', data: { message } })
+      } catch (inner: any) {
+        console.error('[engine] could not record prepare failure', sessionId, String(inner?.message ?? inner))
+      }
+    })
+  }
+
+  private createSession(input: StartInterviewInput) {
+    const config = normalizeConfig(input.config)
+    const title = input.title ?? `${input.company ?? '示例科技'} · ${input.role ?? '后端开发（P6）'}`
+    const state: SessionState = {
+      phase: 'planning',
+      config,
+      questions: [],
+      index: 0,
+      followUps: 0,
+      answers: [],
+      hints: [],
+      codeRuns: [],
+      notes: [],
+      scores: [],
+      startedAt: nowIso(),
+      updatedAt: nowIso(),
+      counters: { steps: 0, toolCalls: 0, tokens: 0, costUsd: 0 },
+    }
+    const jdAnalysis = config.jd ? analyzeJd(this.store, config.jd, config.resumeId) : null
+    const jdFocus = jdAnalysis?.missing.slice(0, 3) ?? []
+    const sessionId = this.store.createSession({ title, role: input.role, type: config.type, config, state })
+    this.store.appendEvent({
+      sessionId,
+      audience: 'candidate',
+      type: 'SessionConfigured',
+      data: { sessionId, title, config },
+    })
+    return { sessionId, state, config, title, jdFocus }
+  }
+
+  private async prepare(
+    sessionId: string,
+    state: SessionState,
+    config: SessionState['config'],
+    title: string,
+    input: StartInterviewInput,
+    jdFocus: string[],
+  ) {
+    /* Planning: Director-visible Planner with memory/retrieval tools. */
+    const planRun = await this.kernel.start({
+      agent: 'planner',
+      sessionId,
+      state,
+      input: {
+        task: { config: { ...config, title, recruiterRole: input.role, jdFocus, focusKps: config.focusKps ?? [] } },
+        taskLabel: '生成面试计划',
+      },
+    })
+    const planResult = await planRun.done
+    let plan: InterviewPlan
+    const planIssues = validatePlan(planResult.json)
+    this.noteValidation(sessionId, 'planner', planIssues)
+    try {
+      if (planIssues.length) throw new Error(planIssues.join(','))
+      plan = assertPlan(planResult.json) as InterviewPlan
+      if (!plan?.items?.length) throw new Error('empty plan')
+    } catch {
+      plan = {
+        title,
+        role: input.role ?? '后端工程师',
+        durationMin: config.durationMin,
+        items: [
+          ...Array.from({ length: config.counts.project }, () => ({
+            type: 'project' as const,
+            topic: '数据迁移',
+            knowledgePointId: '项目经历 · 数据迁移',
+            difficulty: 3,
+          })),
+          ...Array.from({ length: config.counts.fundamentals }, (_, i) => {
+            const chosen = config.focusKps?.length ? config.focusKps : config.focusKp ? [config.focusKp] : []
+            const topic = chosen.length
+              ? chosen[i % chosen.length]
+              : (jdFocus[i % Math.max(1, jdFocus.length)] ?? 'Redis AOF')
+            return {
+              type: 'fundamentals' as const,
+              topic,
+              knowledgePointId: jdFocus.length ? `JD · ${topic}` : 'Redis · AOF 重写',
+              difficulty: 3,
+            }
+          }),
+          ...Array.from({ length: config.counts.coding }, (_, i) => ({
+            type: 'coding' as const,
+            topic: ['两数之和', '区间求和', 'LRU 缓存', '排序输出'][i % 4],
+            knowledgePointId: ['算法 · 哈希表', '算法 · 前缀和', '算法 · LRU', '算法 · 排序'][i % 4],
+            difficulty: 3,
+          })),
+        ],
+        rationale: 'fallback plan',
+      }
+    }
+    state.plan = plan
+    transition(state, 'round')
+    this.store.appendEvent({ sessionId, audience: 'debug', type: 'PlanGenerated', data: { plan } })
+
+    /* Question Smith: one isolated generation per question, with KB tool access.
+       They are independent, but firing all nine at once made the provider stall and every
+       one of them time out (a real 9-question session sat in `planning` for 32 minutes).
+       Bounded concurrency plus a per-question deadline keeps preparation predictable. */
+    // Persist progress as questions land so the room can show "已完成 3 / 9 题" instead of
+    // sitting on 0 for the whole run.
+    state.prepare = { done: 0, total: plan.items.length, startedAt: nowIso() }
+    this.store.setSessionState(sessionId, state)
+    const bumpProgress = () => {
+      const p = state.prepare
+      if (!p) return
+      p.done += 1
+      try {
+        this.store.setSessionState(sessionId, state)
+      } catch (err) {
+        // Expected when the session was deleted mid-preparation; log it so a real write
+        // failure is not mistaken for that case.
+        softError('engine.prepareProgress', err)
+      }
+    }
+    const genConcurrency = Math.max(1, Number(process.env.IFG_PREPARE_CONCURRENCY ?? 3))
+    const perQuestionMs = Math.max(30_000, Number(process.env.IFG_PREPARE_QUESTION_TIMEOUT_MS ?? 240_000))
+    const generated = await runPool(
+      plan.items.map((item, i) => async () => {
+      const run = await this.kernel.start({
+        agent: 'question-smith',
+        sessionId,
+        state,
+        input: { task: { item, config, index: i, languages: languageAvailability() }, taskLabel: `出题 ${i + 1}` },
+      })
+      // One stalled or failed generation must not throw away the whole preparation: the
+      // fallback below already knows how to build a usable question from the plan item.
+      let result: Awaited<typeof run.done> | null = null
+      try {
+        result = await Promise.race([
+          run.done,
+          new Promise<never>((_resolve, reject) =>
+            setTimeout(() => reject(new Error(`question generation exceeded ${Math.round(perQuestionMs / 1000)}s`)), perQuestionMs),
+          ),
+        ])
+      } catch (err: any) {
+        this.store.appendEvent({ sessionId, audience: 'debug', type: 'error', data: { code: 'question_failed', message: String(err?.message ?? err).slice(0, 200), retryable: true } })
+      }
+      let q: Question
+      const normalizedQ = normalizeQuestion(result?.json, item)
+      const qIssues = validateQuestion(normalizedQ)
+      this.noteValidation(sessionId, 'question-smith', qIssues)
+      try {
+        if (qIssues.length) throw new Error(qIssues.join(','))
+        q = assertQuestion(normalizedQ)
+      } catch {
+        if (item.type === 'coding') {
+          // A coding question without a runnable spec is useless: fall back to a built-in
+          // problem that ships with signature/starter and test cases.
+          const bank = pickCodingQuestion(item.topic, i)
+          q = { ...bank, id: `q${i + 1}` } as Question
+        } else {
+          q = {
+            id: `q${i + 1}`,
+            type: item.type,
+            topic: item.topic,
+            knowledgePointIds: [item.knowledgePointId],
+            difficulty: (item.difficulty || 3) as any,
+            stem: `请谈谈 ${item.topic}。`,
+            keyPoints: [],
+            referenceAnswer: { text: '', sources: [] },
+            commonMistakes: [],
+            sources: [],
+          }
+        }
+      }
+      if (item.type === 'coding' && (!q.coding || !q.coding.tests?.length)) {
+        q = { ...pickCodingQuestion(item.topic, i), id: `q${i + 1}` } as Question
+      }
+      q.id = `q${i + 1}`
+      q.type = item.type
+      // When the candidate picked specific knowledge points, the plan item topic wins: the
+      // generator used to drift back to whatever the KB retrieval surfaced.
+      q.topic = config.focusKps?.length && item.type === 'fundamentals' ? item.topic : (q.topic ?? item.topic)
+      q.knowledgePointIds = q.knowledgePointIds?.length ? q.knowledgePointIds : [item.knowledgePointId]
+      q.difficulty = (Math.min(5, Math.max(1, q.difficulty ?? item.difficulty ?? 3)) as any) || 3
+      bumpProgress()
+      return { q, result }
+      }),
+      genConcurrency,
+    )
+
+    const questions: Question[] = []
+    for (const { q, result } of generated) {
+      // A generation that failed has no manifest/callIds; record the question without provenance
+      // rather than dropping it or crashing.
+      if (!result) {
+        questions.push(q)
+        continue
+      }
+      this.hydrateSources(q, q.topic ?? '', result.manifest.filter((m) => m.kind === 'kb').map((m) => ({ id: m.id, kind: 'kb' as const, label: m.label })))
+      const callId = result.callIds.at(-1)
+      if (callId) {
+        const artifactId = this.ledger.recordArtifact({
+          sessionId,
+          callId,
+          id: `question:${q.id}`,
+          type: 'Question',
+          label: q.stem.slice(0, 60),
+          meta: { topic: q.topic, type: q.type, difficulty: q.difficulty },
+        })
+        for (const kp of q.keyPoints) {
+          const { invalid } = this.ledger.validateSources(kp.sources, result.manifest)
+          this.ledger.recordClaim({
+            sessionId,
+            artifactId,
+            text: kp.point,
+            status: invalid.length ? 'invalid' : 'verified',
+            sources: kp.sources,
+            questionId: q.id,
+          })
+        }
+      }
+      questions.push(q)
+      this.store.appendEvent({
+        sessionId,
+        audience: 'debug',
+        type: 'QuestionPrepared',
+        data: { questionId: q.id, topic: q.topic, sources: q.sources },
+      })
+    }
+    state.questions = questions
+    delete state.prepare
+    state.updatedAt = nowIso()
+    this.store.setSessionState(sessionId, state)
+    this.store.updateSession(sessionId, { state, status: 'active', phase: 'round' })
+
+    const first = await this.askCurrent(sessionId, state, { first: true })
+    return { sessionId, state, firstQuestion: first.question, plan }
+  }
+
+  private hydrateSources(q: Question, topic: string, preferred: SourceRef[] = []) {
+    const query = `${topic} ${q.stem}`.slice(0, 120)
+    const hits = searchKb(this.store, query, { topK: 3, collectionIds: ['backend', 'projects'] })
+    const shared = this.sharedKb?.search(this.store.profileId, query, { topK: 2 }) ?? []
+    const merged = [...hits, ...shared].sort((a, b) => b.score - a.score)
+    const refs = preferred.length ? preferred : merged.map(kbRef)
+    if (!refs.length) return
+    q.sources = refs.slice(0, 2)
+    q.keyPoints = (q.keyPoints ?? []).map((kp) => ({
+      ...kp,
+      sources: kp.sources?.length ? kp.sources : refs.slice(0, 1),
+    }))
+    q.referenceAnswer = {
+      ...(q.referenceAnswer ?? { text: '', sources: [] }),
+      sources: q.referenceAnswer?.sources?.length ? q.referenceAnswer.sources : refs.slice(0, 2),
+    }
+  }
+
+  private async askCurrent(sessionId: string, state: SessionState, opts: { first?: boolean; followUp?: string } = {}) {
+    const q = state.questions[state.index]
+    if (!q) throw Object.assign(new Error('no current question'), { status: 409, code: 'no_question' })
+    const task = {
+      kind: opts.followUp ? 'followup' : 'question',
+      first: Boolean(opts.first),
+      followUps: state.followUps,
+      direction: opts.followUp,
+      question: {
+        id: q.id,
+        type: q.type,
+        topic: q.topic,
+        stem: q.stem,
+        difficulty: q.difficulty,
+        sources: q.sources,
+      },
+      allowTool: true,
+    }
+    const run = await this.kernel.start({
+      agent: 'interviewer',
+      sessionId,
+      state,
+      input: { task, taskLabel: opts.followUp ? '追问' : '提问' },
+    })
+    const result = await run.done
+    const eventType = opts.followUp ? 'FollowUpAsked' : 'QuestionAsked'
+    this.store.appendEvent({
+      sessionId,
+      runId: result.runId,
+      audience: 'candidate',
+      type: eventType,
+      data: { questionId: q.id, index: state.index, stem: q.stem, text: result.text, followUp: Boolean(opts.followUp), direction: opts.followUp ?? null },
+    })
+    state.updatedAt = nowIso()
+    state.pending = undefined
+    this.store.setSessionState(sessionId, state)
+    return { question: q, text: result.text, runId: result.runId }
+  }
+
+  /**
+   * All answers for one question, in order. Follow-ups continue the same question, so the
+   * judge must see the earlier turns — scoring only the last one dropped valid reasoning.
+   */
+  private answerThread(state: SessionState, questionId: string): string {
+    const rows = state.answers.filter((a) => a.questionId === questionId)
+    if (rows.length <= 1) return rows[0]?.text ?? ''
+    return rows.map((a, i) => `（第 ${i + 1} 轮）${a.text}`).join('\n\n')
+  }
+
+  async answer(sessionId: string, input: { text: string; inputMode?: 'text' | 'voice'; rawTranscript?: string; durationSec?: number; questionId?: string }) {
+    // Each step is bounded, but an answer runs several of them (analyst, judge, coach, follow-up).
+    // When the provider stalled, a single answer sat for 30+ minutes with the client waiting.
+    const deadlineMs = Math.max(20_000, Number(process.env.IFG_ANSWER_TIMEOUT_MS ?? 180_000))
+    let timer: NodeJS.Timeout | undefined
+    const deadline = new Promise<never>((_resolve, reject) => {
+      timer = setTimeout(
+        () => reject(Object.assign(new Error(`作答超时：${Math.round(deadlineMs / 1000)} 秒内没有完成评分，请重试。`), { status: 504, code: 'answer_timeout', retryable: true })),
+        deadlineMs,
+      )
+    })
+    try {
+      return await Promise.race([this.exclusive(sessionId, '处理上一条作答', () => this.answerUnlocked(sessionId, input)), deadline])
+    } finally {
+      if (timer) clearTimeout(timer)
+    }
+  }
+
+  private async answerUnlocked(sessionId: string, input: { text: string; inputMode?: 'text' | 'voice'; rawTranscript?: string; durationSec?: number; questionId?: string }) {
+    const session = this.store.getSession(sessionId)
+    if (!session) throw Object.assign(new Error('session not found'), { status: 404, code: 'not_found' })
+    const state = JSON.parse(session.state) as SessionState
+    // A stale tab submitting after the session ended used to get `done: true` with no report,
+    // so the room switched to "finished" and showed nothing. Hand back the stored report.
+    if (state.phase === 'ended') return { state, done: true, report: state.report }
+    const q = state.questions[state.index]
+    if (!q) throw Object.assign(new Error('no current question'), { status: 409, code: 'no_question' })
+    if (!input.text.trim()) throw Object.assign(new Error('answer is empty'), { status: 400, code: 'bad_request' })
+    // A stale tab replaying the previous question must not overwrite the current answer.
+    if (input.questionId && input.questionId !== q.id) {
+      throw Object.assign(new Error(`题目已切换（当前是 ${q.id}），请刷新后重试`), { status: 409, code: 'question_moved' })
+    }
+    const answer: AnswerRecord = {
+      questionId: q.id,
+      text: input.text.trim(),
+      rawTranscript: input.rawTranscript,
+      inputMode: input.inputMode ?? 'text',
+      at: nowIso(),
+      durationSec: input.durationSec,
+    }
+    state.answers.push(answer)
+    state.phase = 'round'
+    state.updatedAt = nowIso()
+    this.store.appendEvent({
+      sessionId,
+      audience: 'candidate',
+      type: 'AnswerSubmitted',
+      data: { questionId: q.id, text: answer.text, inputMode: answer.inputMode, rawTranscript: answer.rawTranscript ?? null },
+    })
+    const pending = this.store.pendingInterrupts(sessionId)
+    for (const p of pending) this.store.resolveInterrupt(p.id, { kind: 'answer', text: answer.text })
+
+    // Analysis and scoring are independent (both read the question and the answer only),
+    // so run them together: sequentially this took ~20 s per answer.
+    const [analysis, score] = await Promise.all([
+      this.kernel
+        .start({
+          agent: 'turn-analyst',
+          sessionId,
+          state,
+          input: {
+            task: {
+              question: { id: q.id, stem: q.stem, topic: q.topic, type: q.type, keyPoints: q.keyPoints },
+              answer: answer.text,
+              followUps: state.followUps,
+            },
+            taskLabel: '分析作答',
+            answer: answer.text,
+          },
+        })
+        .then((run) => run.done)
+        .catch((err: any) => ({ json: { action: 'followup', summary: `分析不可用：${String(err?.message ?? err).slice(0, 80)}` }, text: '' })),
+      this.judgeQuestion(sessionId, state, q, this.answerThread(state, q.id)),
+    ])
+    const a = normalizeAnalystOutput((analysis.json ?? {}) as any, q, state.followUps)
+    this.noteValidation(sessionId, 'turn-analyst', a.issues ?? [])
+    this.store.appendEvent({
+      sessionId,
+      audience: 'debug',
+      type: 'decision',
+      data: {
+        by: 'turn-analyst',
+        action: a.action ?? 'followup',
+        reason: a.summary ?? '',
+        coverage: a.coverage ?? 0,
+        direction: a.direction ?? '',
+      },
+    })
+
+    state.scores = state.scores.filter((s) => s.questionId !== q.id).concat(score)
+    this.store.appendEvent({
+      sessionId,
+      audience: 'debug',
+      type: 'ScoreSubmitted',
+      data: { questionId: q.id, score, evidenceCount: score.keyPoints.length },
+    })
+
+    const action = a.action === 'next' || (a.coverage ?? 0) >= 0.62 ? 'next' : state.followUps >= 2 ? 'next' : 'followup'
+    if (action === 'followup') {
+      state.followUps += 1
+      this.store.appendEvent({ sessionId, audience: 'debug', type: 'RoundDecision', data: { action: 'followup', reason: a.summary, followUps: state.followUps } })
+      await this.askCurrent(sessionId, state, { followUp: a.direction ?? '失败路径与对账闭环' })
+      state.updatedAt = nowIso()
+      this.store.setSessionState(sessionId, state)
+      return { state, done: false, followUp: true, analysis: a, score }
+    }
+
+    this.store.appendEvent({ sessionId, audience: 'debug', type: 'RoundClosed', data: { questionId: q.id, reason: 'coverage or follow-up limit', coverage: a.coverage } })
+    state.followUps = 0
+    if (state.index + 1 < state.questions.length) {
+      state.index += 1
+      this.store.setSessionState(sessionId, state)
+      await this.askCurrent(sessionId, state, { first: false })
+      state.updatedAt = nowIso()
+      this.store.setSessionState(sessionId, state)
+      return { state, done: false, followUp: false, analysis: a, score }
+    }
+
+    await this.finish(sessionId, state)
+    return { state, done: true, report: state.report, analysis: a, score }
+  }
+
+  private noteValidation(sessionId: string, agent: string, issues: string[]) {
+    if (!issues.length) return
+    this.store.appendEvent({ sessionId, audience: 'debug', type: 'agent.validation', data: { agent, issues } })
+  }
+
+  /**
+   * A report scored from 1 of 9 questions used to present "62 分，未达标" as if the session
+   * were complete. When questions were skipped the verdict must lead with that fact.
+   */
+  private markIncomplete<T extends { verdict: string; summary: string; progress: { planned: number; scored: number } }>(report: T): T {
+    const { planned, scored } = report.progress
+    if (scored >= planned || planned === 0) return report
+    const pct = Math.round((scored / planned) * 100)
+    return {
+      ...report,
+      verdict: `不完整（已完成 ${scored}/${planned} 题，${pct}%）：${report.verdict}`,
+      summary: `本场只评估了 ${scored}/${planned} 题，下面的分数与结论只覆盖这部分作答，不代表整场水平。${report.summary}`,
+    }
+  }
+
+  /**
+   * Scoring lives in scoring.ts; the engine only supplies the collaborators. Keeping the thin
+   * wrapper means call sites and tests do not change.
+   */
+  private judgeQuestion(sessionId: string, state: SessionState, q: Question, answer: string, artifactSuffix = ''): Promise<QuestionScore> {
+    return judgeQuestion(
+      {
+        kernel: this.kernel,
+        store: this.store,
+        ledger: this.ledger,
+        noteValidation: (sid, agent, issues) => this.noteValidation(sid, agent, issues),
+        updateSessionCost: (sid, st) => this.updateSessionCost(sid, st),
+      },
+      sessionId,
+      state,
+      q,
+      answer,
+      artifactSuffix,
+    )
+  }
+
+  private updateSessionCost(sessionId: string, state: SessionState) {
+    this.store.updateSession(sessionId, { state, cost: state.counters.costUsd, tokens: state.counters.tokens })
+  }
+
+  async hint(sessionId: string) {
+    return this.exclusive(sessionId, '生成提示', () => this.hintLocked(sessionId))
+  }
+
+  private async hintLocked(sessionId: string) {
+    const session = this.store.getSession(sessionId)
+    if (!session) throw Object.assign(new Error('session not found'), { status: 404, code: 'not_found' })
+    const state = JSON.parse(session.state) as SessionState
+    const q = state.questions[state.index]
+    if (!q) throw Object.assign(new Error('no current question'), { status: 409, code: 'no_question' })
+    const level = Math.min(3, state.hints.filter((h) => h.questionId === q.id).length + 1) as 1 | 2 | 3
+    const run = await this.kernel.start({
+      agent: 'interviewer',
+      sessionId,
+      state,
+      input: {
+        task: { kind: 'hint', level, question: { id: q.id, stem: q.stem, topic: q.topic } },
+        taskLabel: `提示 L${level}`,
+      },
+    })
+    const result = await run.done
+    state.hints.push({ questionId: q.id, level, text: result.text, at: nowIso() })
+    this.store.appendEvent({
+      sessionId,
+      runId: result.runId,
+      audience: 'candidate',
+      type: 'HintGiven',
+      data: { questionId: q.id, level, text: result.text },
+    })
+    this.store.setSessionState(sessionId, state)
+    this.updateSessionCost(sessionId, state)
+    return { level, text: result.text, state }
+  }
+
+  async runCode(sessionId: string, code: string, language?: 'python' | 'javascript' | 'cpp' | 'java') {
+    return this.exclusive(sessionId, '运行代码', () => this.runCodeLocked(sessionId, code, language))
+  }
+
+  private async runCodeLocked(sessionId: string, code: string, language?: 'python' | 'javascript' | 'cpp' | 'java') {
+    const session = this.store.getSession(sessionId)
+    if (!session) throw Object.assign(new Error('session not found'), { status: 404, code: 'not_found' })
+    const state = JSON.parse(session.state) as SessionState
+    const q = state.questions[state.index]
+    if (!q) throw Object.assign(new Error('no current question'), { status: 409, code: 'no_question' })
+    const spec = q.coding
+    const fnName = spec?.signature?.match(/(?:def|class)\s+(\w+)/)?.[1]
+    const report = await runPython({
+      code,
+      language: language ?? spec?.language ?? 'python',
+      mode: spec?.mode ?? (spec?.signature ? 'function' : 'stdin'),
+      functionName: fnName,
+      tests: spec?.tests?.map((t) => ({ id: t.id, args: t.args as any, ops: t.ops, arguments: t.arguments, input: t.input, expected: t.expected, hidden: t.hidden, perf: t.perf })),
+      limits: { timeMs: spec?.timeLimitMs ?? defaultTimeLimitMs(language ?? spec?.language ?? 'python') },
+      quotaKey: this.store.profileId,
+    })
+    const passed = report.cases.filter((c) => c.passed).length
+    const record = {
+      questionId: q.id,
+      code,
+      status: report.status,
+      passed,
+      total: report.cases.length,
+      cases: report.cases.map((c) => ({ id: c.id, passed: c.passed, timeMs: c.timeMs, error: c.error })),
+      at: nowIso(),
+    }
+    state.codeRuns.push(record)
+    this.store.appendEvent({ sessionId, audience: 'candidate', type: 'CodeRun', data: record })
+    this.store.setSessionState(sessionId, state)
+    return { ...report, passed, total: report.cases.length, record }
+  }
+
+  private nextReportVersion(sessionId: string): number {
+    const row = this.store.db.prepare('SELECT COALESCE(MAX(version),0) AS v FROM report_versions WHERE session_id = ?').get(sessionId) as any
+    return Number(row?.v ?? 0) + 1
+  }
+
+  private saveReportVersion(sessionId: string, report: SessionReport, model: string, note: string, extra: Record<string, unknown> = {}): number {
+    const version = this.nextReportVersion(sessionId)
+    this.store.db
+      .prepare('INSERT INTO report_versions(id,session_id,version,score,verdict,report,hash,signature,model,note,meta,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)')
+      .run(`rv_${sessionId}_${version}`, sessionId, version, report.score, report.verdict, JSON.stringify(report), reportHash(report), signReportHash(reportHash(report)), model, note, JSON.stringify(extra), nowIso())
+    this.store.db.prepare('UPDATE sessions SET active_report_version = ? WHERE id = ?').run(version, sessionId)
+    return version
+  }
+
+  /**
+   * Type scores must describe the questions that were actually asked. The coach returns a
+   * fixed 八股/项目/Coding triple, so a session with no project question still showed
+   * "项目 84" — a number with nothing behind it.
+   */
+  private typeScoresFrom(questions: { type: string; score: number }[]): { label: string; value: number }[] {
+    const labelOf = (t: string) => (t === 'coding' ? 'Coding' : t === 'project' ? '项目' : '八股文')
+    const buckets = new Map<string, number[]>()
+    for (const q of questions) {
+      const label = labelOf(q.type)
+      buckets.set(label, [...(buckets.get(label) ?? []), q.score])
+    }
+    const order = ['八股文', '项目', 'Coding']
+    return [...buckets.entries()]
+      .map(([label, scores]) => ({ label, value: Math.round(scores.reduce((a, b) => a + b, 0) / scores.length) }))
+      .sort((a, b) => order.indexOf(a.label) - order.indexOf(b.label))
+  }
+
+  async finish(sessionId: string, stateOr?: SessionState) {
+    const session = this.store.getSession(sessionId)
+    if (!session) throw Object.assign(new Error('session not found'), { status: 404, code: 'not_found' })
+    const state = stateOr ?? (JSON.parse(session.state) as SessionState)
+    if (state.phase === 'ended') return state
+    transition(state, 'judging')
+    this.store.setSessionState(sessionId, state)
+    const coachRun = await this.kernel.start({
+      agent: 'coach',
+      sessionId,
+      state,
+      input: {
+        task: {
+          plan: state.plan,
+          scores: state.scores.map((s) => {
+            const q = state.questions.find((x) => x.id === s.questionId)
+            return { questionId: s.questionId, topic: q?.topic, type: q?.type, score: s.score, keyPoints: s.keyPoints }
+          }),
+          answers: state.answers.map((a) => ({ questionId: a.questionId, text: a.text })),
+          skill:
+            state.config.type === 'coding'
+              ? 'coding-interview'
+              : state.config.type === 'project'
+                ? 'project-deep-dive'
+                : 'fundamentals-interview',
+        },
+        taskLabel: '生成总评',
+      },
+    })
+    const coach = await coachRun.done
+    const questionsDetail = state.scores.map((s) => {
+      const q = state.questions.find((x) => x.id === s.questionId)!
+      const answer = { text: this.answerThread(state, s.questionId) }
+      return {
+        questionId: s.questionId,
+        stem: q.stem,
+        type: q.type,
+        topic: q.topic,
+        score: s.score,
+        confidence: s.confidence,
+        answer: answer?.text ?? '',
+        keyPoints: s.keyPoints,
+        referenceAnswer: q.referenceAnswer,
+        improvements: s.keyPoints.filter((k) => k.verdict !== 'hit').map((k) => `补齐「${k.point}」并给出证据。`),
+        sources: q.sources,
+        meta: s.meta,
+        dimensions: s.dimensions,
+      }
+    })
+    const coachRaw = (coach.json ?? {}) as any
+    this.noteValidation(sessionId, 'coach', validateCoachReport(coachRaw))
+    const c = normalizeCoachReport(coachRaw, questionsDetail)
+    const citations = verifySessionCitations(this.store, this.ledger, sessionId)
+    persistCitationCoverage(this.store, sessionId, citations)
+    const report: SessionReport = assembleAndSave({
+      store: this.store,
+      sessionId,
+      state,
+      scores: state.scores,
+      questionsDetail,
+      coach: c,
+      typeScores: this.typeScoresFrom(questionsDetail),
+      improvements: withJdImprovements(this.store, state.config, c.improvements ?? []),
+      markIncomplete: this.markIncomplete.bind(this),
+      citations,
+      degradedSteps: degradedStepCount(this.store, sessionId),
+      save: (r) => this.saveReportVersion(sessionId, r, 'agent-kernel', 'initial report', { services: state.config.services, difficulty: state.config.difficulty }),
+    })
+    state.report = report
+    transition(state, 'coaching')
+    transition(state, 'consolidating')
+    this.store.updateSession(sessionId, { state, status: 'completed', score: report.score, report, endedAt: nowIso(), cost: report.costUsd, tokens: report.tokens })
+    this.store.appendEvent({ sessionId, audience: 'candidate', type: 'ScoreSubmitted', data: { score: report.score, verdict: report.verdict } })
+
+    const curatorRun = await this.kernel.start({
+      agent: 'memory-curator',
+      sessionId,
+      state,
+      input: { task: { report, sessionId }, taskLabel: '记忆沉淀' },
+    })
+    const curator = await curatorRun.done
+    const curatorRaw = (curator.json ?? {}) as any
+    this.noteValidation(sessionId, 'memory-curator', validateCuratorOutput(curatorRaw))
+    const cu = normalizeCuratorOutput(curatorRaw)
+    try {
+      for (const q of state.questions) {
+        const s = state.scores.find((x) => x.questionId === q.id)
+        if (s) updateLearnerModel(this.store, sessionId, q, s)
+      }
+      consolidateSession(this.store, sessionId, report, state.config.jd ? analyzeJd(this.store, state.config.jd, state.config.resumeId).missing.slice(0, 2) : [])
+      snapshotLearner(this.store, sessionId)
+      if (cu.episode) {
+        this.store.db
+          .prepare('INSERT INTO episodes(id,session_id,summary,importance,created_at) VALUES (?,?,?,?,?)')
+          .run(shortId('ep'), sessionId, String(cu.episode), Number(cu.importance ?? 0.6), nowIso())
+      }
+      if (cu.reflection) {
+        this.store.db
+          .prepare('INSERT INTO reflections(id,text,session_id,tags,created_at) VALUES (?,?,?,?,?)')
+          .run(shortId('refl'), String(cu.reflection), sessionId, JSON.stringify(['curator']), nowIso())
+      }
+      for (const f of cu.facts ?? []) {
+        this.store.db
+          .prepare('INSERT INTO facts(id,text,entity,valid_from,valid_to,confidence,source,created_at) VALUES (?,?,?,?,?,?,?,?)')
+          .run(shortId('f'), String(f.text), f.entity ?? null, nowIso(), null, Number(f.confidence ?? 0.7), sessionId, nowIso())
+      }
+    } catch (err) {
+      this.store.appendEvent({ sessionId, audience: 'debug', type: 'error', data: { code: 'consolidation', message: String(err), retryable: true } })
+    }
+    transition(state, 'ended')
+    this.store.updateSession(sessionId, { state, status: 'completed', phase: 'ended' })
+    this.store.appendEvent({ sessionId, audience: 'candidate', type: 'ReportReady', data: { report } })
+    this.store.appendEvent({ sessionId, audience: 'candidate', type: 'SessionEnded', data: { sessionId } })
+    return state
+  }
+
+
+  async rescore(sessionId: string, note = '重新评分') {
+    return this.exclusive(sessionId, '重新评分', () => this.rescoreLocked(sessionId, note))
+  }
+
+  private async rescoreLocked(sessionId: string, note = '重新评分') {
+    const session = this.store.getSession(sessionId)
+    if (!session) throw Object.assign(new Error('session not found'), { status: 404, code: 'not_found' })
+    const state = JSON.parse(session.state) as SessionState
+    if (!session.report) throw new Error('session has no completed report')
+    const previousReport = JSON.parse(session.report) as SessionReport
+    const answered = state.questions.filter((q) => state.answers.some((a) => a.questionId === q.id))
+    if (!answered.length) throw new Error('no answered questions')
+    if (this.nextReportVersion(sessionId) === 1) {
+      this.saveReportVersion(sessionId, JSON.parse(session.report) as SessionReport, 'agent-kernel', 'legacy report')
+    }
+    const version = this.nextReportVersion(sessionId)
+    const scores: QuestionScore[] = []
+    for (const q of answered) {
+      scores.push(await this.judgeQuestion(sessionId, state, q, this.answerThread(state, q.id), `:v${version}`))
+    }
+    const coachRun = await this.kernel.start({
+      agent: 'coach',
+      sessionId,
+      state,
+      input: {
+        task: {
+          plan: state.plan,
+          scores: scores.map((s) => {
+            const q = state.questions.find((x) => x.id === s.questionId)
+            return { questionId: s.questionId, topic: q?.topic, type: q?.type, score: s.score, keyPoints: s.keyPoints }
+          }),
+          answers: state.answers.map((a) => ({ questionId: a.questionId, text: a.text })),
+          skill:
+            state.config.type === 'coding'
+              ? 'coding-interview'
+              : state.config.type === 'project'
+                ? 'project-deep-dive'
+                : 'fundamentals-interview',
+        },
+        taskLabel: '重新生成总评',
+      },
+    })
+    const coach = await coachRun.done
+    const questionsDetail = scores.map((s) => {
+      const q = state.questions.find((x) => x.id === s.questionId)!
+      const answer = { text: this.answerThread(state, s.questionId) }
+      return {
+        questionId: s.questionId,
+        stem: q.stem,
+        type: q.type,
+        topic: q.topic,
+        score: s.score,
+        confidence: s.confidence,
+        answer: answer?.text ?? '',
+        keyPoints: s.keyPoints,
+        referenceAnswer: q.referenceAnswer,
+        improvements: s.keyPoints.filter((k) => k.verdict !== 'hit').map((k) => `补齐「${k.point}」并给出证据。`),
+        sources: q.sources,
+        meta: s.meta,
+        dimensions: s.dimensions,
+      }
+    })
+    const coachRaw = (coach.json ?? {}) as any
+    this.noteValidation(sessionId, 'coach', validateCoachReport(coachRaw))
+    const c = normalizeCoachReport(coachRaw, questionsDetail)
+    state.scores = scores
+    const citations = verifySessionCitations(this.store, this.ledger, sessionId)
+    persistCitationCoverage(this.store, sessionId, citations)
+    const report: SessionReport = assembleAndSave({
+      store: this.store,
+      sessionId,
+      state,
+      scores,
+      questionsDetail,
+      coach: c,
+      typeScores: this.typeScoresFrom(questionsDetail),
+      improvements: withJdImprovements(this.store, state.config, c.improvements ?? []),
+      previous: { citationCoverage: previousReport.citationCoverage, citationCounts: previousReport.citationCounts },
+      markIncomplete: this.markIncomplete.bind(this),
+      citations,
+      degradedSteps: degradedStepCount(this.store, sessionId),
+      save: (r) => this.saveReportVersion(sessionId, r, 'agent-kernel', note, { services: state.config.services, difficulty: state.config.difficulty, rescore: true }),
+    })
+    state.report = report
+    this.store.updateSession(sessionId, { state, score: report.score, report, cost: report.costUsd, tokens: report.tokens })
+    this.store.appendEvent({ sessionId, audience: 'candidate', type: 'ReportRescored', data: { version, score: report.score, verdict: report.verdict, note } })
+    return { version, report, state }
+  }
+
+  async pause(sessionId: string, reason = 'user') {
+    return this.exclusive(sessionId, '暂停', () => this.pauseLocked(sessionId, reason))
+  }
+
+  private async pauseLocked(sessionId: string, reason: string) {
+    const session = this.store.getSession(sessionId)
+    if (!session) throw Object.assign(new Error('session not found'), { status: 404, code: 'not_found' })
+    const state = JSON.parse(session.state) as SessionState
+    transition(state, 'paused')
+    state.pauseReason = reason
+    state.pausedAt = nowIso()
+    this.store.setSessionState(sessionId, state)
+    this.store.updateSession(sessionId, { state, status: 'paused', phase: 'paused' })
+    this.store.appendEvent({ sessionId, audience: 'candidate', type: 'SessionPaused', data: { reason } })
+    return state
+  }
+
+  async resume(sessionId: string) {
+    return this.exclusive(sessionId, '继续', () => this.resumeLocked(sessionId))
+  }
+
+  private async resumeLocked(sessionId: string) {
+    const session = this.store.getSession(sessionId)
+    if (!session) throw Object.assign(new Error('session not found'), { status: 404, code: 'not_found' })
+    const state = JSON.parse(session.state) as SessionState
+    // Accumulate the paused window so the timer and every duration report stay honest.
+    if (state.pausedAt) {
+      const pausedFor = Math.max(0, Date.now() - Date.parse(state.pausedAt))
+      state.pausedMs = Number(state.pausedMs ?? 0) + pausedFor
+      delete state.pausedAt
+    }
+    transition(state, 'round')
+    this.store.updateSession(sessionId, { state, status: 'active', phase: 'round' })
+    this.store.appendEvent({ sessionId, audience: 'candidate', type: 'SessionResumed', data: { pausedMs: state.pausedMs ?? 0 } })
+    return state
+  }
+
+  async end(sessionId: string) {
+    return this.exclusive(sessionId, '结束评分', () => this.endLocked(sessionId))
+  }
+
+  private async endLocked(sessionId: string) {
+    const session = this.store.getSession(sessionId)
+    if (!session) throw Object.assign(new Error('session not found'), { status: 404, code: 'not_found' })
+    const state = JSON.parse(session.state) as SessionState
+    await this.finish(sessionId, state)
+    return JSON.parse(this.store.getSession(sessionId)!.state)
+  }
+}

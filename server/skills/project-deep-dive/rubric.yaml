@@ -1,0 +1,19 @@
+name: project-deep-dive
+version: "1.2"
+dimensions:
+  - key: contribution
+    name: 个人贡献
+    name_en: Ownership
+    weight: 0.3
+  - key: depth
+    name: 技术深度
+    name_en: Technical depth
+    weight: 0.25
+  - key: tradeoffs
+    name: 权衡意识
+    name_en: Trade-offs
+    weight: 0.25
+  - key: impact
+    name: 结果量化
+    name_en: Measurable impact
+    weight: 0.2

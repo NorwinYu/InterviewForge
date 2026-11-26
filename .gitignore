@@ -1,0 +1,33 @@
+# dependencies
+node_modules/
+
+# build output
+dist/
+.vite/
+
+# local data (never commit user data or keys)
+.interviewforge/
+*.db
+*.db-wal
+*.db-shm
+.env
+.env.*
+!.env.example
+
+# exports / backups
+InterviewForge_*.tar.gz
+*.tar.gz
+
+# artifacts
+shots/
+scripts/_scratch/
+coverage/
+*.log
+
+# OS / editor
+.DS_Store
+.vscode/
+.idea/
+
+# 本地个人数据黑名单（只在本机生效，绝不入库）
+.privacy-denylist

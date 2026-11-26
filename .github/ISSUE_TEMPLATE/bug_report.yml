@@ -1,0 +1,58 @@
+name: Bug report
+description: Something behaves differently from what the docs say
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Before filing: run `pnpm ifg doctor --strict` and paste the output below. It rules
+        out most environment problems in one shot.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: Include the exact error text or a screenshot.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. pnpm dev
+        2. Open #/new
+        3. ...
+    validations:
+      required: true
+  - type: textarea
+    id: doctor
+    attributes:
+      label: Output of `pnpm ifg doctor --strict`
+      render: shell
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version / commit
+      description: From `package.json` or `git rev-parse --short HEAD`.
+    validations:
+      required: true
+  - type: dropdown
+    id: provider
+    attributes:
+      label: Which model route was in use?
+      options:
+        - mock (no key)
+        - DeepSeek
+        - Anthropic-compatible
+        - OpenAI-compatible
+        - not sure
+    validations:
+      required: true

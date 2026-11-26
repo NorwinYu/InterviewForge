@@ -1,0 +1,25 @@
+version: 2
+# Weekly PRs for direct dependencies only. Native modules (better-sqlite3,
+# onnxruntime-node) are excluded: their updates need a rebuild check, so they are
+# handled by hand with `pnpm audit` + `pnpm verify`.
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    groups:
+      dev-dependencies:
+        dependency-type: development
+    ignore:
+      - dependency-name: better-sqlite3
+      - dependency-name: onnxruntime-node
+      - dependency-name: pyodide
+    commit-message:
+      prefix: chore
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    commit-message:
+      prefix: ci

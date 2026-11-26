@@ -1,0 +1,19 @@
+name: backend-fundamentals
+version: "1.4"
+dimensions:
+  - key: correctness
+    name: 正确性
+    name_en: Correctness
+    weight: 0.35
+  - key: depth
+    name: 技术深度
+    name_en: Technical depth
+    weight: 0.25
+  - key: structure
+    name: 表达结构
+    name_en: Structure
+    weight: 0.2
+  - key: tradeoffs
+    name: 权衡意识
+    name_en: Trade-offs
+    weight: 0.2

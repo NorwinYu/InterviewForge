@@ -1,0 +1,234 @@
+import type { ProfileStore } from '../store/profile-store'
+import type { Question, QuestionScore, SessionReport } from '../kernel/types'
+import { nowIso, shortId } from '../config'
+
+export interface MemoryHit {
+  kind: 'episode' | 'fact' | 'reflection' | 'core'
+  id: string
+  text: string
+  score: number
+  source: string
+  at?: string
+}
+
+export function coreBlocks(store: ProfileStore) {
+  return store.db.prepare('SELECT * FROM memory_blocks ORDER BY pinned DESC, updated_at DESC').all() as any[]
+}
+
+export function memorySearch(store: ProfileStore, query: string, limit = 6): MemoryHit[] {
+  const words = new Set(query.toLowerCase().split(/[\s,，。；;]+/).filter((x) => x.length > 1))
+  const hits: MemoryHit[] = []
+  const scoreText = (text: string, importance: number, at?: string) => {
+    const lower = text.toLowerCase()
+    let rel = 0
+    for (const w of words) if (lower.includes(w)) rel += 1
+    rel = rel / Math.max(1, words.size)
+    const ageDays = at ? Math.max(0, (Date.now() - Date.parse(at)) / 86400000) : 30
+    const recency = Math.exp(-ageDays / 45)
+    return 0.55 * rel + 0.25 * importance + 0.2 * recency
+  }
+  for (const b of coreBlocks(store)) {
+    hits.push({ kind: 'core', id: b.id, text: `${b.title}：${b.body}`, score: 0.75, source: 'core memory' })
+  }
+  const facts = store.db.prepare('SELECT * FROM facts WHERE valid_to IS NULL').all() as any[]
+  for (const f of facts) {
+    hits.push({ kind: 'fact', id: f.id, text: f.text, score: scoreText(f.text, f.confidence ?? 0.6, f.created_at), source: f.source ?? 'fact', at: f.created_at })
+  }
+  const episodes = store.db.prepare('SELECT * FROM episodes ORDER BY created_at DESC LIMIT 40').all() as any[]
+  for (const e of episodes) {
+    hits.push({ kind: 'episode', id: e.id, text: e.summary, score: scoreText(e.summary, e.importance ?? 0.5, e.created_at), source: e.session_id ?? 'episode', at: e.created_at })
+  }
+  const reflections = store.db.prepare('SELECT * FROM reflections ORDER BY created_at DESC LIMIT 30').all() as any[]
+  for (const r of reflections) {
+    hits.push({ kind: 'reflection', id: r.id, text: r.text, score: scoreText(r.text, 0.9, r.created_at), source: r.session_id ?? 'reflection', at: r.created_at })
+  }
+  return hits.sort((a, b) => b.score - a.score).slice(0, limit)
+}
+
+export function updateLearnerModel(store: ProfileStore, sessionId: string, question: Question, score: QuestionScore) {
+  const hits = score.keyPoints.filter((k) => k.verdict === 'hit').length
+  const partials = score.keyPoints.filter((k) => k.verdict === 'partial').length
+  const total = Math.max(1, score.keyPoints.length)
+  const observed = Math.min(1, (hits + partials * 0.5) / total)
+  const at = nowIso()
+  for (const kpId of question.knowledgePointIds ?? []) {
+    const row = store.db.prepare('SELECT * FROM learner_kp WHERE kp_id = ?').get(kpId) as any
+    if (!row) {
+      const name = kpId.includes('·') ? kpId.split('·').pop()!.trim() : kpId
+      const theme = kpId.includes('·') ? kpId.split('·')[0].trim() : '其他'
+      store.db
+        .prepare('INSERT INTO learner_kp(kp_id,theme,name,importance,mastery,confidence,attempts,last_at) VALUES (?,?,?,?,?,?,?,?)')
+        .run(kpId, theme, name, 0.6, 0.5, 0.3, 0, at)
+    }
+    const current = store.db.prepare('SELECT * FROM learner_kp WHERE kp_id = ?').get(kpId) as any
+    // Bayesian knowledge tracing inspired update: prior, observation, learning rate.
+    const prior = current.mastery as number
+    const learn = 0.12
+    const slip = 0.1
+    const guess = 0.2
+    const pCorrect = prior * (1 - slip) + (1 - prior) * guess
+    const posterior = (prior * (1 - slip) * (observed >= 0.5 ? 1 : 0) + prior * slip * (observed < 0.5 ? 1 : 0)) / Math.max(0.001, pCorrect * (observed >= 0.5 ? 1 : 0) + (1 - pCorrect) * (observed < 0.5 ? 1 : 0))
+    const mastery = Math.max(0.05, Math.min(0.98, (Number.isFinite(posterior) ? posterior : prior) * (1 - learn) + observed * learn))
+    const confidence = Math.min(0.95, (current.confidence ?? 0.3) + 0.08)
+    store.db
+      .prepare('UPDATE learner_kp SET mastery = ?, confidence = ?, attempts = attempts + 1, last_at = ? WHERE kp_id = ?')
+      .run(mastery, confidence, at, kpId)
+    store.db
+      .prepare('INSERT OR REPLACE INTO kp_snapshots(session_id,kp_id,mastery,exams,created_at) VALUES (?,?,?,?,?)')
+      .run(sessionId, kpId, mastery, (current.attempts ?? 0) + 1, at)
+  }
+}
+
+export function consolidateSession(store: ProfileStore, sessionId: string, report: SessionReport, jdGaps: string[] = []) {
+  const at = nowIso()
+  const worst = [...report.questions].sort((a, b) => a.score - b.score)[0]
+  if (worst) {
+    // Rescoring the same session used to enqueue the same knowledge point again, so the
+    // review list filled up with identical rows for one topic.
+    const pending = store.db
+      .prepare('SELECT id FROM review_queue WHERE kp_id = ? AND due_at > ?')
+      .get(worst.topic, at) as any
+    if (!pending) {
+      store.db
+        .prepare('INSERT INTO review_queue(id,session_id,kp_id,due_at,reason,stability,difficulty,created_at) VALUES (?,?,?,?,?,?,?,?)')
+        .run(shortId('rq'), sessionId, worst.topic, new Date(Date.now() + 86400000).toISOString(), `本场 ${worst.score} 分，安排复习`, 1.2, 6, at)
+    }
+    if (worst.topic) {
+      const row = store.db.prepare('SELECT * FROM learner_kp WHERE name = ? OR kp_id LIKE ? LIMIT 1').get(worst.topic, `%${worst.topic}%`) as any
+      if (row) {
+        store.db
+          .prepare('UPDATE learner_kp SET mastery = MAX(0.05, mastery - 0.03), last_at = ? WHERE kp_id = ?')
+          .run(at, row.kp_id)
+      }
+    }
+  }
+  for (const gap of jdGaps.slice(0, 2)) {
+    const kp = `JD · ${gap}`
+    const existing = store.db.prepare('SELECT id FROM review_queue WHERE kp_id = ?').get(kp) as any
+    if (!existing) {
+      store.db
+        .prepare('INSERT INTO review_queue(id,session_id,kp_id,due_at,reason,stability,difficulty,created_at) VALUES (?,?,?,?,?,?,?,?)')
+        .run(shortId('rq'), sessionId, kp, new Date(Date.now() + 2 * 86400000).toISOString(), `JD 缺口：${gap}`, 1, 5, at)
+    }
+  }
+  return { ok: true }
+}
+
+export function completeReview(store: ProfileStore, id: string, rating: 'again' | 'hard' | 'good' | 'easy') {
+  const row = store.db.prepare('SELECT * FROM review_queue WHERE id = ?').get(id) as any
+  if (!row) return undefined
+  const factors = { again: 0.3, hard: 1.2, good: 2.2, easy: 3.2 }
+  const stability = Math.max(0.4, Number(row.stability ?? 1.2) * factors[rating])
+  const difficulty = Math.min(10, Math.max(1, Number(row.difficulty ?? 6) + (rating === 'again' ? 0.6 : rating === 'hard' ? 0.2 : rating === 'easy' ? -0.4 : 0)))
+  const days = rating === 'again' ? 0.2 : Math.max(1, Math.round(stability))
+  const due = new Date(Date.now() + days * 86400_000).toISOString()
+  store.db.prepare('UPDATE review_queue SET due_at = ?, stability = ?, difficulty = ? WHERE id = ?').run(due, stability, difficulty, id)
+  store.db
+    .prepare('INSERT INTO review_log(id,review_id,kp_id,rating,stability,difficulty,due_at,created_at) VALUES (?,?,?,?,?,?,?,?)')
+    .run(shortId('rl'), id, row.kp_id, rating, stability, difficulty, due, nowIso())
+
+  // A completed review is a fresh observation about the same knowledge point. The UI
+  // already told the user this updates mastery, so it has to actually happen.
+  const kp = store.db.prepare('SELECT * FROM learner_kp WHERE kp_id = ?').get(row.kp_id) as any
+  let mastery: number | null = null
+  if (kp) {
+    const observed = rating === 'again' ? 0.15 : rating === 'hard' ? 0.45 : rating === 'good' ? 0.8 : 0.95
+    const learn = 0.12
+    mastery = Math.max(0.05, Math.min(0.98, Number(kp.mastery ?? 0.5) * (1 - learn) + observed * learn))
+    const confidence = Math.min(0.95, Number(kp.confidence ?? 0.3) + 0.05)
+    store.db
+      .prepare('UPDATE learner_kp SET mastery = ?, confidence = ?, attempts = attempts + 1, last_at = ? WHERE kp_id = ?')
+      .run(mastery, confidence, nowIso(), row.kp_id)
+  }
+  return { id, kpId: row.kp_id, rating, stability, difficulty, dueAt: due, intervalDays: days, mastery }
+}
+
+export function snapshotLearner(store: ProfileStore, sessionId: string, at = nowIso()) {
+  const rows = store.db.prepare('SELECT kp_id, mastery, attempts FROM learner_kp').all() as any[]
+  const stmt = store.db.prepare(
+    'INSERT OR REPLACE INTO kp_snapshots(session_id,kp_id,mastery,exams,created_at) VALUES (?,?,?,?,?)',
+  )
+  const tx = store.db.transaction(() => {
+    for (const r of rows) stmt.run(sessionId, r.kp_id, r.mastery, r.attempts ?? 0, at)
+  })
+  tx()
+  return rows.length
+}
+
+export function heatmap(store: ProfileStore) {
+  const rows = store.db.prepare('SELECT * FROM learner_kp ORDER BY theme, importance DESC').all() as any[]
+  const themes = new Map<string, any[]>()
+  for (const r of rows) {
+    if (!themes.has(r.theme)) themes.set(r.theme, [])
+    themes.get(r.theme)!.push({
+      id: r.kp_id,
+      name: r.name,
+      theme: r.theme,
+      mastery: r.mastery,
+      confidence: r.confidence,
+      attempts: r.attempts,
+      importance: r.importance,
+      outside: Boolean(r.outside),
+      lastAt: r.last_at,
+    })
+  }
+  const all = rows.length
+  const practised = rows.filter((r) => r.attempts > 0)
+  const covered = practised.length
+  const weighted = (list: any[], field: string) => {
+    if (!list.length) return null
+    const denom = list.reduce((a, b) => a + (b.importance ?? 0.6), 0)
+    return denom ? list.reduce((a, b) => a + (b[field] ?? 0) * (b.importance ?? 0.6), 0) / denom : null
+  }
+  const mastery = weighted(practised, 'mastery')
+  const snapshotSessions = store.db
+    .prepare('SELECT session_id, MIN(created_at) AS at FROM kp_snapshots GROUP BY session_id ORDER BY at ASC')
+    .all() as any[]
+  const priorLit = new Set<string>()
+  const snapshots = snapshotSessions.map((sess, idx) => {
+    const pts = store.db
+      .prepare(
+        `SELECT s.kp_id, s.mastery, s.exams, k.theme, k.name, k.importance, k.outside
+         FROM kp_snapshots s JOIN learner_kp k ON k.kp_id = s.kp_id WHERE s.session_id = ?`,
+      )
+      .all(sess.session_id) as any[]
+    const lit = pts.filter((x) => (x.exams ?? 0) > 0)
+    const totalW = pts.reduce((a, b) => a + (b.importance ?? 1), 0)
+    const litW = lit.reduce((a, b) => a + (b.importance ?? 1), 0)
+    const newLit = lit.filter((x) => !priorLit.has(x.kp_id)).length
+    for (const x of lit) priorLit.add(x.kp_id)
+    return {
+      session: idx + 1,
+      sessionId: sess.session_id,
+      at: sess.at,
+      metrics: {
+        coverage: totalW ? litW / totalW : 0,
+        mastery: litW ? lit.reduce((a, b) => a + (b.mastery ?? 0) * (b.importance ?? 1), 0) / litW : 0,
+        breadth: new Set(lit.map((x) => x.theme)).size,
+        newLit,
+      },
+      points: pts.map((x) => ({
+        id: x.kp_id,
+        theme: x.theme,
+        name: x.name,
+        mastery: x.mastery,
+        exams: x.exams ?? 0,
+        importance: x.importance ?? 3,
+        outside: Boolean(x.outside),
+      })),
+    }
+  })
+  return {
+    themes: [...themes.entries()].map(([name, points]) => ({ name, points })),
+    metrics: {
+      coverage: all ? covered / all : 0,
+      // null means "not measured yet" — the UI can say so instead of printing 0 %.
+      mastery,
+      breadth: new Set(practised.map((r) => r.theme)).size,
+      practised: covered,
+      total: all,
+      highConfidence: practised.filter((r) => Number(r.confidence ?? 0) >= 0.7).length,
+    },
+    snapshots,
+  }
+}

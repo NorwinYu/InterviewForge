@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <rect width="64" height="64" rx="12" fill="#0a0b0d"/>
+  <rect x="8.5" y="8.5" width="47" height="47" rx="8" fill="none" stroke="#d3a066" stroke-opacity=".55"/>
+  <text x="32" y="41" text-anchor="middle" font-family="Iowan Old Style, Palatino, Songti SC, serif" font-size="26" fill="#e7b981">IF</text>
+</svg>

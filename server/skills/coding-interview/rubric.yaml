@@ -1,0 +1,23 @@
+name: coding-interview
+version: "1.1"
+dimensions:
+  - key: correctness
+    name: 正确性
+    name_en: Correctness
+    weight: 0.4
+  - key: complexity
+    name: 复杂度
+    name_en: Complexity
+    weight: 0.2
+  - key: quality
+    name: 代码质量
+    name_en: Code quality
+    weight: 0.15
+  - key: edges
+    name: 边界条件
+    name_en: Edge cases
+    weight: 0.15
+  - key: communication
+    name: 沟通
+    name_en: Communication
+    weight: 0.1
