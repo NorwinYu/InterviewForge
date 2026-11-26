@@ -106,7 +106,9 @@ export function normalizeQuestion(raw: any, item?: any): any {
     coding,
     stem: typeof stem === 'string' ? stem.trim() : stem,
     type,
-    topic: raw.topic ?? raw.title ?? item?.topic,
+    // `topic` is a label, not the question: a generator that puts the whole stem here turns
+    // the heatmap and the topic list into paragraphs. Keep it short and specific.
+    topic: shortenTopic(raw.topic ?? raw.title ?? item?.topic, raw.stem ?? item?.topic),
     difficulty: raw.difficulty ?? item?.difficulty ?? 3,
     keyPoints,
     referenceAnswer,
@@ -114,6 +116,27 @@ export function normalizeQuestion(raw: any, item?: any): any {
     sources: normalizeRefs(raw.sources),
     knowledgePointIds: raw.knowledgePointIds ?? (raw.knowledgePointId ? [raw.knowledgePointId] : item?.knowledgePointId ? [item.knowledgePointId] : []),
   }
+}
+
+/**
+ * A topic label reads well at 4–20 characters ("线程池任务提交"). When the generator returns the
+ * whole question instead, cut at a natural boundary so the label still means something.
+ */
+export function shortenTopic(value: unknown, stem?: unknown): string {
+  const text = String(value ?? '').trim()
+  if (!text) return String(stem ?? '').trim().slice(0, 24)
+  if (text.length <= 24) return text
+  // Prefer the part before a colon or the first clause: "A：B，C" → "A".
+  const head = text.split(/[：:]/)[0].trim()
+  if (head.length >= 4 && head.length <= 24) return head
+  const clause = text.split(/[，,；;（(]/)[0].trim()
+  if (clause.length >= 4 && clause.length <= 24) return clause
+  // Cut at a space when there is one, so "ThreadPoolExecutor 的四级判定…" does not end mid-word.
+  const limit = 20
+  const cut = text.slice(0, limit)
+  const space = cut.lastIndexOf(' ')
+  const base = space > 6 ? cut.slice(0, space) : cut
+  return `${base.replace(/[\s、：:·]+$/, '')}…`
 }
 
 export function validateQuestion(q: any): string[] {

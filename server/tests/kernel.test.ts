@@ -29,6 +29,7 @@ const { fetchWithRetry, isRetryable, RateLimiter } = await import('../providers/
 const { ocrDeepSeek, ocrPagesToText } = await import('../capabilities/ocr')
 const { asrBench, characterErrorRate, editDistance, termAccuracy } = await import('../capabilities/asr-bench')
 const kbTopics = await import('../capabilities/kb-topics')
+const { shortenTopic } = await import('../interview/validate')
 const topicStore = await import('../capabilities/kb-topics-store')
 const { collapseAcronyms, correctTranscript, glossaryTerms } = await import('../capabilities/asr-glossary')
 const { WordPieceTokenizer } = await import('../capabilities/tokenizer')
@@ -2274,4 +2275,15 @@ test('kb topics: stored points survive a rebuild and merges are auditable', () =
     assert.ok(restored >= beforeBatch - 1, 'undo brings the absorbed topic back')
   }
   for (const sug of topicStore.listMergeSuggestions(p.store, 5)) assert.ok(sug.intoTopic && sug.fromName)
+})
+
+test('question topics stay labels, not paragraphs', () => {
+  // A generator that returns the whole question as the topic used to fill the heatmap and the
+  // topic list with sentences.
+  assert.equal(shortenTopic('数据迁移'), '数据迁移')
+  assert.equal(shortenTopic('Redis AOF'), 'Redis AOF')
+  assert.equal(shortenTopic('JVM 垃圾回收：G1 Region 与 Mixed GC 的停顿来源'), 'JVM 垃圾回收')
+  const long = shortenTopic('ThreadPoolExecutor 任务提交的四级判定路径（core → 队列 → max → 拒绝）与 ctl 位打包')
+  assert.ok(long.length <= 22, `label kept short: ${long}`)
+  assert.ok(!long.includes('（'), 'label drops the parenthetical detail')
 })

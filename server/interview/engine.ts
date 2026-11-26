@@ -529,7 +529,31 @@ export class InterviewEngine {
     )
 
     const questions: Question[] = []
+    // Two generated questions on the same topic waste a slot and make the session repetitive:
+    // the previous run produced "Redis AOF 重写" twice. Demote a duplicate to a different topic
+    // from the plan, or drop it when everything else is already taken.
+    const seenTopics: string[] = []
+    const topicKey = (value: string) => String(value ?? '').toLowerCase().replace(/[\s\p{P}]/gu, '')
+    // "Redis AOF" and "Redis · AOF 重写" are the same topic; a prefix match catches the
+    // generator's habit of lengthening the label on a second attempt.
+    const isDuplicate = (key: string) =>
+      seenTopics.some((seen) => seen === key || (seen.length >= 4 && key.length >= 4 && (seen.startsWith(key) || key.startsWith(seen))))
     for (const { q, result } of generated) {
+      const key = topicKey(q.topic)
+      if (key && isDuplicate(key)) {
+        const spare = plan.items.find((item) => !isDuplicate(topicKey(item.topic)) && item.type === q.type)
+        if (spare) {
+          q.topic = spare.topic
+          q.knowledgePointIds = [spare.knowledgePointId]
+          seenTopics.push(topicKey(spare.topic))
+        } else {
+          // Nothing distinct left to ask: keep the question but make the repetition explicit
+          // instead of pretending it is a new topic.
+          q.topic = `${q.topic}（追问）`
+        }
+      } else if (key) {
+        seenTopics.push(key)
+      }
       // A generation that failed has no manifest/callIds; record the question without provenance
       // rather than dropping it or crashing.
       if (!result) {
