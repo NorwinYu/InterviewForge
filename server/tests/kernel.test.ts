@@ -144,8 +144,17 @@ test('agent kernel runs a full interview with tools, scoring and provenance', as
   const started = await p.engine.start({
     config: { type: 'mixed', mode: 'practice', counts: { fundamentals: 1, project: 1, coding: 0 }, durationMin: 30 },
   })
-  assert.ok(started.state.questions.length >= 2)
+  // Preparation is progressive now: the first question must be usable immediately, the rest
+  // arrive in the background. Waiting for them is the test's job, not the candidate's.
+  assert.ok(started.state.questions.length >= 1, 'the first question is ready as soon as start() returns')
   assert.ok(started.firstQuestion.stem.length > 10)
+  let prepared = started.state.questions.length
+  for (let i = 0; i < 50 && prepared < 2; i += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 100))
+    const snapshot = p.store.getSession(started.sessionId)
+    if (snapshot) prepared = (JSON.parse(snapshot.state) as any).questions?.length ?? prepared
+  }
+  assert.ok(prepared >= 2, 'the remaining questions arrive without blocking the first')
   const sid = started.sessionId
   let done = false
   for (let i = 0; i < 6 && !done; i += 1) {
@@ -1997,11 +2006,18 @@ test('analyst output: a misspelled action keeps the analysis', () => {
     assert.equal(out.action, 'next', `${variant} should map to next`)
     assert.equal(out.coverage, 0.72)
   }
-  // Unknown wording still falls back, and never asks for a third follow-up.
+  // Unknown wording keeps the analysis: the coverage estimate is still the model's judgement,
+  // so the step is derived from it instead of discarding everything and asking another round.
   const unknown = normalizeAnalystOutput({ ...base, action: 'sideways' }, q, 5)
-  assert.equal(unknown.action, 'next')
-  assert.equal(unknown.coverage, 0.3)
-  assert.ok(unknown.issues.length > 0)
+  assert.equal(unknown.action, 'next', 'good coverage moves on even with an unknown action word')
+  assert.equal(unknown.coverage, 0.72, 'the coverage estimate survives')
+  assert.ok(unknown.issues.length > 0, 'the misspelling is still recorded')
+  // A thin answer with unknown wording asks for a follow-up, but never a third one.
+  const thin = normalizeAnalystOutput({ ...base, coverage: 0.2, action: 'sideways' }, q, 0)
+  assert.equal(thin.action, 'followup')
+  assert.equal(thin.coverage, 0.2)
+  const thinLate = normalizeAnalystOutput({ ...base, coverage: 0.2, action: 'sideways' }, q, 2)
+  assert.equal(thinLate.action, 'next', 'two follow-ups are the limit')
   // Missing hits is a real problem, not a spelling issue.
   const noHits = normalizeAnalystOutput({ action: 'follow_up', coverage: 0.5 }, q, 0)
   assert.equal(noHits.coverage, 0.3)

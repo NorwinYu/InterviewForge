@@ -142,6 +142,7 @@ export class Runtime {
     this.jobs?.close()
     if (this.projector) clearInterval(this.projector)
     for (const [, rt] of this.profiles) {
+      rt.engine.dispose()
       rt.ledger.flush()
       closeDbs(rt.store.db, rt.store.lineage)
     }

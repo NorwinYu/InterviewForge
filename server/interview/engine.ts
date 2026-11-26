@@ -38,6 +38,7 @@ import { analyzeJd } from '../capabilities/jd'
 import { persistCitationCoverage, verifySessionCitations } from '../capabilities/citation'
 import { pickCodingQuestion } from '../providers/mock-data'
 import { transition } from './graph'
+import { shortenTopic } from './validate'
 import { judgeQuestion, medianScore } from './scoring'
 import { softError } from '../log'
 import { reportHash } from './report-hash'
@@ -124,6 +125,17 @@ export class InterviewEngine {
    * was silently lost, and the question index never advanced.
    */
   private busy = new Set<string>()
+
+  /**
+   * Background question generation keeps running after the session is answered. When the host
+   * shuts down (tests, `ifg doctor`) it must stop touching the closed databases, otherwise the
+   * process never exits.
+   */
+  private disposed = false
+
+  dispose() {
+    this.disposed = true
+  }
 
   /** Run `fn` under the session lock, or fail fast with 409 when another action holds it. */
   private async exclusive<T>(sessionId: string, label: string, fn: () => Promise<T>): Promise<T> {
@@ -395,7 +407,34 @@ export class InterviewEngine {
         taskLabel: '生成面试计划',
       },
     })
-    const planResult = await planRun.done
+    // Time to the first question is what the candidate feels. The planner is one long
+    // round-trip (~30 s with a real provider) and its output rarely changes a session whose
+    // topics were chosen by hand, so that case skips it entirely; otherwise it gets a deadline
+    // and the deterministic plan below takes over.
+    const curated = Boolean(config.focusKps?.length)
+    const planDeadlineMs = Math.max(4_000, Number(process.env.IFG_PLAN_DEADLINE_MS ?? 12_000))
+    let planResult: { json?: unknown } = { json: null }
+    if (curated) {
+      this.kernel.cancel(planRun.runId)
+      this.store.appendEvent({ sessionId, audience: 'debug', type: 'PlanSkipped', data: { reason: 'focusKps 已指定考点' } })
+    } else {
+      try {
+        planResult = await Promise.race([
+          planRun.done,
+          new Promise<never>((_resolve, reject) =>
+            setTimeout(() => reject(new Error(`planner exceeded ${Math.round(planDeadlineMs / 1000)}s`)), planDeadlineMs).unref?.(),
+          ),
+        ])
+      } catch (err) {
+        this.kernel.cancel(planRun.runId)
+        this.store.appendEvent({
+          sessionId,
+          audience: 'debug',
+          type: 'PlanDeadline',
+          data: { message: String((err as any)?.message ?? err).slice(0, 120) },
+        })
+      }
+    }
     let plan: InterviewPlan
     const planIssues = validatePlan(planResult.json)
     this.noteValidation(sessionId, 'planner', planIssues)
@@ -437,6 +476,38 @@ export class InterviewEngine {
         rationale: 'fallback plan',
       }
     }
+    // The planner sometimes repeats a topic ("Redis AOF 重写" twice). Asking the same thing
+    // twice wastes a slot, so dedupe here, before generation, and top up from the topics the
+    // candidate picked when that leaves the plan short.
+    {
+      const key = (value: unknown) => String(value ?? '').toLowerCase().replace(/[\s\p{P}]/gu, '')
+      const unique: InterviewPlan['items'] = []
+      for (const item of plan.items) {
+        const k = key(item.topic)
+        const clash = unique.some((existing) => {
+          const seen = key(existing.topic)
+          return Boolean(seen && k) && (seen === k || (seen.length >= 4 && k.length >= 4 && (seen.startsWith(k) || k.startsWith(seen))))
+        })
+        if (!clash) unique.push(item)
+      }
+      if (unique.length < plan.items.length) {
+        const used = new Set(unique.map((item) => key(item.topic)))
+        for (const topic of [...(config.focusKps ?? []), ...jdFocus]) {
+          if (unique.length >= plan.items.length) break
+          const k = key(topic)
+          if (!k || used.has(k)) continue
+          used.add(k)
+          unique.push({ type: 'fundamentals', topic, knowledgePointId: `KB · ${topic}`, difficulty: 3 })
+        }
+        this.store.appendEvent({
+          sessionId,
+          audience: 'debug',
+          type: 'PlanDeduped',
+          data: { before: plan.items.length, after: unique.length },
+        })
+        plan = { ...plan, items: unique }
+      }
+    }
     state.plan = plan
     transition(state, 'round')
     this.store.appendEvent({ sessionId, audience: 'debug', type: 'PlanGenerated', data: { plan } })
@@ -449,22 +520,104 @@ export class InterviewEngine {
     // sitting on 0 for the whole run.
     state.prepare = { done: 0, total: plan.items.length, startedAt: nowIso() }
     this.store.setSessionState(sessionId, state)
-    const bumpProgress = () => {
-      const p = state.prepare
-      if (!p) return
-      p.done += 1
-      try {
-        this.store.setSessionState(sessionId, state)
-      } catch (err) {
-        // Expected when the session was deleted mid-preparation; log it so a real write
-        // failure is not mistaken for that case.
-        softError('engine.prepareProgress', err)
-      }
+    const first = await this.generateQuestions(sessionId, state, config, plan, [{ item: plan.items[0], i: 0 }])
+    state.questions = first
+    state.prepare.done = 1
+    state.updatedAt = nowIso()
+    this.store.setSessionState(sessionId, state)
+    this.store.updateSession(sessionId, { state, status: 'active', phase: 'round' })
+    const asked = await this.askCurrent(sessionId, state, { first: true })
+    if (plan.items.length > 1) {
+      void this.prepareRemaining(sessionId, config, plan).catch((err) => softError('engine.prepareRemaining', err))
+    } else {
+      delete state.prepare
+      this.store.setSessionState(sessionId, state)
     }
+    return { sessionId, state, firstQuestion: asked.question, plan }
+  }
+
+  /**
+   * Generate the rest of the questions while the interview runs. Each one is appended under the
+   * session lock, so the write never races with an answer that is being scored.
+   */
+  private async prepareRemaining(sessionId: string, config: SessionConfig, plan: InterviewPlan) {
+    const pending = plan.items.slice(1).map((item, offset) => ({ item, i: offset + 1 }))
+    const batchSize = Math.max(1, Number(process.env.IFG_PREPARE_CONCURRENCY ?? 3))
+    for (let cursor = 0; cursor < pending.length; cursor += batchSize) {
+      if (this.disposed) return
+      const batch = pending.slice(cursor, cursor + batchSize)
+      const row = this.store.getSession(sessionId)
+      if (!row) return
+      const latest = JSON.parse(row.state) as SessionState
+      if (!latest.prepare) return // cancelled or already complete
+      let fresh: Question[]
+      try {
+        fresh = await this.generateQuestions(sessionId, latest, config, plan, batch)
+      } catch (err) {
+        softError('engine.prepareQuestion', err)
+        continue
+      }
+      await this.withSessionLock(sessionId, '出题', () => {
+        const currentRow = this.store.getSession(sessionId)
+        if (!currentRow) return
+        const current = JSON.parse(currentRow.state) as SessionState
+        if (!current.prepare) return
+        const key = (value: unknown) => String(value ?? '').toLowerCase().replace(/[\s\p{P}]/gu, '')
+        for (const question of fresh) {
+          const wanted = key(question.topic)
+          const clash = current.questions.some((existing) => {
+            const seen = key(existing.topic)
+            return Boolean(seen && wanted) && (seen === wanted || (seen.length >= 4 && wanted.length >= 4 && (seen.startsWith(wanted) || wanted.startsWith(seen))))
+          })
+          if (clash) continue
+          current.questions.push(question)
+          current.prepare!.done = Math.min(current.prepare!.total, current.prepare!.done + 1)
+        }
+        if (current.prepare!.done >= current.prepare!.total) delete current.prepare
+        current.updatedAt = nowIso()
+        this.store.setSessionState(sessionId, current)
+      })
+    }
+  }
+
+  /** Run under the session lock, waiting for a long answer instead of failing with 409. */
+  private async withSessionLock(sessionId: string, label: string, fn: () => void, budgetMs = 120_000) {
+    const deadline = Date.now() + budgetMs
+    for (;;) {
+      if (this.disposed) return
+      if (!this.busy.has(sessionId)) {
+        await this.exclusive(sessionId, label, async () => fn())
+        return
+      }
+      if (Date.now() > deadline) {
+        softError('engine.withSessionLock', new Error(`gave up waiting for ${label}`))
+        return
+      }
+      // Background preparation must never hold the process open (tests and `ifg doctor` rely
+      // on the host exiting when work is done).
+      await new Promise((resolve) => {
+        const timer = setTimeout(resolve, 2000)
+        timer.unref?.()
+      })
+    }
+  }
+
+  /**
+   * Generate questions for `items` with bounded concurrency and a per-question deadline.
+   * Extracted from `prepare` so the first question can be produced on its own and the rest can
+   * keep generating while the candidate is already answering.
+   */
+  private async generateQuestions(
+    sessionId: string,
+    state: SessionState,
+    config: SessionConfig,
+    plan: InterviewPlan,
+    items: { item: InterviewPlan['items'][number]; i: number }[],
+  ): Promise<Question[]> {
     const genConcurrency = Math.max(1, Number(process.env.IFG_PREPARE_CONCURRENCY ?? 3))
     const perQuestionMs = Math.max(30_000, Number(process.env.IFG_PREPARE_QUESTION_TIMEOUT_MS ?? 240_000))
     const generated = await runPool(
-      plan.items.map((item, i) => async () => {
+      items.map(({ item, i }) => async () => {
       const run = await this.kernel.start({
         agent: 'question-smith',
         sessionId,
@@ -478,16 +631,57 @@ export class InterviewEngine {
         result = await Promise.race([
           run.done,
           new Promise<never>((_resolve, reject) =>
-            setTimeout(() => reject(new Error(`question generation exceeded ${Math.round(perQuestionMs / 1000)}s`)), perQuestionMs),
+            setTimeout(() => reject(new Error(`question generation exceeded ${Math.round(perQuestionMs / 1000)}s`)), perQuestionMs).unref?.(),
           ),
         ])
       } catch (err: any) {
         this.store.appendEvent({ sessionId, audience: 'debug', type: 'error', data: { code: 'question_failed', message: String(err?.message ?? err).slice(0, 200), retryable: true } })
       }
       let q: Question
-      const normalizedQ = normalizeQuestion(result?.json, item)
-      const qIssues = validateQuestion(normalizedQ)
+      let normalizedQ = normalizeQuestion(result?.json, item)
+      let qIssues = validateQuestion(normalizedQ)
       this.noteValidation(sessionId, 'question-smith', qIssues)
+      // One repair attempt before falling back. The real model regularly returns a question
+      // without key points or a reference answer; asking again *with the validation errors* is
+      // what turns that into a usable question instead of "请谈谈 X。".
+      if (qIssues.length && result) {
+        try {
+          const repair = await this.kernel.start({
+            agent: 'question-smith',
+            sessionId,
+            state,
+            input: {
+              task: {
+                item,
+                config,
+                index: i,
+                languages: languageAvailability(),
+                previous: result.json,
+                issues: qIssues,
+                repair: true,
+              },
+              taskLabel: `修复题目 ${i + 1}`,
+            },
+          })
+          const repaired = await Promise.race([
+            repair.done,
+            new Promise<never>((_resolve, reject) =>
+              setTimeout(() => reject(new Error('question repair timed out')), Math.min(perQuestionMs, 90_000)).unref?.(),
+            ),
+          ])
+          const candidate = normalizeQuestion(repaired.json, item)
+          const candidateIssues = validateQuestion(candidate)
+          if (!candidateIssues.length) {
+            normalizedQ = candidate
+            qIssues = []
+            this.store.appendEvent({ sessionId, audience: 'debug', type: 'judge.repaired', data: { questionId: `q${i + 1}`, previous: validateQuestion(normalizeQuestion(result.json, item)) } })
+          } else {
+            this.noteValidation(sessionId, 'question-smith', candidateIssues)
+          }
+        } catch (err) {
+          softError('engine.questionRepair', err)
+        }
+      }
       try {
         if (qIssues.length) throw new Error(qIssues.join(','))
         q = assertQuestion(normalizedQ)
@@ -520,9 +714,10 @@ export class InterviewEngine {
       // When the candidate picked specific knowledge points, the plan item topic wins: the
       // generator used to drift back to whatever the KB retrieval surfaced.
       q.topic = config.focusKps?.length && item.type === 'fundamentals' ? item.topic : (q.topic ?? item.topic)
+      // A planner topic can be a whole requirement sentence too; the label stays short either way.
+      q.topic = shortenTopic(q.topic, q.stem)
       q.knowledgePointIds = q.knowledgePointIds?.length ? q.knowledgePointIds : [item.knowledgePointId]
       q.difficulty = (Math.min(5, Math.max(1, q.difficulty ?? item.difficulty ?? 3)) as any) || 3
-      bumpProgress()
       return { q, result }
       }),
       genConcurrency,
@@ -591,14 +786,7 @@ export class InterviewEngine {
         data: { questionId: q.id, topic: q.topic, sources: q.sources },
       })
     }
-    state.questions = questions
-    delete state.prepare
-    state.updatedAt = nowIso()
-    this.store.setSessionState(sessionId, state)
-    this.store.updateSession(sessionId, { state, status: 'active', phase: 'round' })
-
-    const first = await this.askCurrent(sessionId, state, { first: true })
-    return { sessionId, state, firstQuestion: first.question, plan }
+    return questions
   }
 
   private hydrateSources(q: Question, topic: string, preferred: SourceRef[] = []) {

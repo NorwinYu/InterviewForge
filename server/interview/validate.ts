@@ -317,6 +317,12 @@ export function normalizeAnalystOutput(raw: any, question: { keyPoints?: { point
   if (action && hitsOk && Number.isFinite(coverage) && coverage >= 0 && coverage <= 1) {
     return { ...raw, action, issues }
   }
+  // No usable action word at all. The coverage estimate is still the model's judgement of how
+  // much the answer covered, so derive the step from it instead of defaulting to a follow-up:
+  // a strong answer used to get two extra "补充失败路径" rounds it did not need.
+  if (hitsOk && Number.isFinite(coverage) && coverage >= 0 && coverage <= 1) {
+    return { ...raw, action: coverage >= 0.62 ? 'next' : followUps < 2 ? 'followup' : 'next', issues }
+  }
   return {
     coverage: 0.3,
     action: followUps < 2 ? 'followup' : 'next',
