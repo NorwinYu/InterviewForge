@@ -29,7 +29,7 @@ pnpm smoke       # 起临时 Host + 真浏览器，5 项检查
 
 `pnpm smoke` 的五项：健康检查与版本、PIN 解锁、未鉴权被拒、建会话并出题、**构建后的界面在真实浏览器中无报错**。
 
-`pnpm e2e`（脚本 `scripts/e2e.mjs`，CI 里跑）用真实浏览器走一遍，共 **10 项**：
+`pnpm e2e`（脚本 `scripts/e2e.mjs`，CI 里跑；先 `node node_modules/playwright-core/cli.js install chromium-headless-shell chromium` 装浏览器，缓存被清掉时两者都会直接报错）用真实浏览器走一遍，共 **10 项**：
 
 1. 首次设置能创建管理员并落到总览
 2. **13 个页面逐一打开**——任何页面错误、任何 4xx 请求、任何空白页都算失败
