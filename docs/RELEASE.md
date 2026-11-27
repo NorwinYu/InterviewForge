@@ -7,7 +7,7 @@
 
 ```bash
 git status                  # 工作区干净
-pnpm verify                 # 10 道门禁：lint · typecheck · a11y · docs · claims · mermaid · i18n · coverage · eval · build
+pnpm verify                 # 12 道门禁：fs:health · privacy · lint · typecheck · a11y · docs:check · docs:claims · mermaid · i18n · coverage · eval · build
 pnpm smoke                  # 一键冒烟：起临时 Host + 真浏览器打开界面
 ```
 
@@ -23,7 +23,7 @@ pnpm smoke                  # 一键冒烟：起临时 Host + 真浏览器打开
 ## 3. 一键检查文档没走形
 
 ```bash
-pnpm docs:claims            # README 声明的页面/智能体/工具数必须等于源码
+pnpm docs:claims            # 文档声明的页面/智能体/工具/测试数/路由数/模块行数必须等于源码
 pnpm docs:check             # 文档里提到的每个 /api/v1/* 必须真实存在
 ```
 

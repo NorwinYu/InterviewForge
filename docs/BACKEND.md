@@ -2,7 +2,7 @@
 
 This document describes the local Agent Kernel behind InterviewForge: how it is wired, what is real today, and how it maps to the technical design document (v0.4).
 
-The frontend in `src/` is a high-fidelity UI prototype with demo data. The backend in `server/` is a **running, persistent, tool-using agent system** with a deterministic offline model, an event log, checkpoints, provenance, memory and an HTTP/SSE API. It can also call real OpenAI-compatible or Anthropic endpoints when a key is configured.
+The UI in `src/` talks to the local host for every piece of business data — there is no demo dataset in the frontend. The backend in `server/` is a **running, persistent, tool-using agent system** with an event log, checkpoints, provenance, memory and an HTTP/SSE API. It calls a real OpenAI-compatible or Anthropic endpoint when a key is configured and falls back to a deterministic offline model otherwise.
 
 ---
 
@@ -35,9 +35,12 @@ It creates a session, runs Planner → Question Smith → Interviewer → Turn A
 Tests and evaluation:
 
 ```bash
+pnpm verify          # 12 gates: fs health, privacy, lint, types, a11y, docs, i18n, coverage, eval, build
+pnpm test:coverage   # 232 backend tests
 pnpm test:server     # kernel, provenance, pause/resume and token tests
-pnpm eval            # deterministic trajectories + structural invariants
-pnpm check:server
+pnpm eval            # 30 deterministic trajectory checks
+pnpm smoke           # temporary host + real browser, 5 checks
+pnpm e2e             # browser walk of 10 user-facing flows
 ```
 
 `server/eval.ts` runs three deterministic trajectories (fundamentals, project, mixed) and checks context isolation (the interviewer never sees key points or the reference answer), candidate-event leakage, citation validity, per-role separation, tool calls and provenance graph integrity. It exits non-zero on any failure.
@@ -53,7 +56,10 @@ Data lives in `~/.interviewforge` by default (`IFG_DATA_DIR` overrides):
    └─ lineage.db             # provenance graph, calls, claims, payloads
 ```
 
-The first Profile is `lin` (admin); PIN `1234`. `chen` is a member. Both are seeded with KB, résumé and memory so a run works immediately.
+A fresh install has **no Profiles**: the first person to open the UI creates the admin account
+(首次设置). Seeded demo Profiles (`lin` admin / PIN `1234`, `chen` member) exist only when
+`IFG_SEED_DEMO=1` is set — the test suite, `pnpm smoke`, `pnpm e2e` and the screenshot scripts
+do that; a real host does not.
 
 > The native SQLite binding is compiled by `scripts/setup-sqlite.mjs` during `pnpm install` (with LTO disabled, which current Apple command-line tools require). It needs Xcode Command Line Tools on macOS.
 

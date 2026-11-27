@@ -15,6 +15,10 @@ node scripts/perf-report.mjs    # 或 pnpm perf
 
 ## 基线（2026-11-25，v0.5.0）
 
+> 下面的数字是**那一次**测量的快照，不是当前构建的承诺。改动前后要比较时，重跑
+> `pnpm perf` 取新的一组，而不是拿这张旧表当基线。最近一次核对（0.6.0）：`dist` 仍是
+> 1.2 MB、42 个 JS chunk、入口 501 KB，与下表同量级。
+
 | 路由 | DCL (ms) | TTFB (ms) | FCP (ms) | 传输量 |
 | --- | --- | --- | --- | --- |
 | dashboard | 306 | 11 | 204 | 211 KB |
@@ -27,7 +31,7 @@ node scripts/perf-report.mjs    # 或 pnpm perf
 | settings | 118 | 5 | 124 | 248 KB |
 | assistant | 147 | 8 | 124 | 209 KB |
 
-构建产物：`dist` 1.2 MB，44 个 JS chunk（最大 495 KB 是入口），CSS 120 KB（gzip 后约 170 KB 入口）。
+构建产物：`dist` 1.2 MB，42–44 个 JS chunk（入口约 500 KB），CSS 120 KB（gzip 后约 170 KB）。
 
 ## 这一版做了什么
 

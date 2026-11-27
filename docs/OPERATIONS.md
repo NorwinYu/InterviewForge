@@ -375,18 +375,25 @@ ifg lineage gc --days 30
 
 | 现象 | 原因 | 处理 |
 | --- | --- | --- |
-| 题目千篇一律 | 没配 Key，走 Mock | 按 4.1 配 Key 并改路由 |
-| 检索总是命中同样几条 | 哈希向量 + FTS 兜底 | 按 4.2 接 bge-m3 后重建索引 |
+| 题目千篇一律 | 没配 Key，走 Mock | 配 Key；「服务与密钥」会自动提示「已配置 Key，但对话路由仍指向 mock」，点「切到 DeepSeek」一次改完三档 |
+| 配了 Key，出题还是 mock 质量 | 只加了 Key，`capability_routes` 仍指向 mock | 同上；`GET /providers` 的 `routes` 能看到真实路由 |
+| 第一题要等很久 | 规划器一次调用 ~30 秒 | 指定考点时规划器会被跳过；否则受 `IFG_PLAN_DEADLINE_MS`（默认 12 秒）约束，超时用确定性计划 |
+| 同一场出现两道同题 | 规划/出题重复了主题 | 已修：建计划后按归一化 topic 去重；仍出现则看 `PlanDeduped` 事件 |
+| 简历导入后 skills/projects 为空 | PDF 没有 Markdown 标题，确定性解析只能把全文放进 summary | 已修：导入时用模型结构化（`maxTokens 3000`，合并而非覆盖）；失败看日志 `[resume] structuring failed` |
+| 知识库页显示 0 个文档 | 曾经是 `/kb/collections` 的 N+1 查询（1900 文档时 21–42 秒） | 已修：两条 GROUP BY + 文档分页（0.07 秒）。若再现，先量这个接口的耗时 |
+| 检索总是命中同样几条 | 默认 256 维哈希向量 + 词面兜底 | 装向量模型后 `ifg kb reindex`；但 A/B 显示 bge-small 未必更好，先看 §4.2 的实测再决定 |
 | 转写报 400 音频格式 | 浏览器只给了 webm | 用 Chrome/Safari 的 Ogg Opus 录音，或上传 16-bit WAV |
 | 报告结论没有引用 | 模型未给 sources 或未启用引用校验 | 开场勾选「蕴含校验」，或在报告页点「校验引用」 |
 | 某些图/表为空 | API 无数据时显示空状态（不再填演示数据） | 先产生真实会话/文档 |
+| 测试跑完进程不退出 | 后台出题仍在生成题目 | 已修：`Runtime.close()` 调 `engine.dispose()`，所有超时定时器 `unref()`；若再现，`ps` 看是不是后台 run 卡在 provider 上 |
+| 文件大小正常但读出来是空的 | 磁盘坏了（数据块丢失，inode 大小还在） | `pnpm fs:health`（`--strict` 连 git 对象也查）；按提示 `git cat-file -p HEAD:<path> > <path>` 恢复，并跑磁盘急救 |
 
 ---
 
 ## 5. 已验证
 
-- `pnpm test:server`：102 项通过
-- `pnpm eval`：30/30
+- `pnpm verify`：12 道门禁全绿（后端测试 232 项、eval 30/30、构建通过）
+- `pnpm e2e`：10 项浏览器检查
 - 真实 DeepSeek 会话：题干、评分（88 分）、维度与改进建议均来自模型；调用链 17 次，单次 0.6–3.6s
 - 报告哈希与 HMAC 校验：`VALID`
 
