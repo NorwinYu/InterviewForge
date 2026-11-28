@@ -7,7 +7,7 @@
 
 ```bash
 git status                  # 工作区干净
-pnpm verify                 # 12 道门禁：fs:health · privacy · lint · typecheck · a11y · docs:check · docs:claims · mermaid · i18n · coverage · eval · build
+pnpm verify                 # 13 道门禁：fs:health · privacy · lint · typecheck · a11y · docs:check · docs:claims · docs:review · mermaid · i18n · coverage · eval · build
 pnpm smoke                  # 一键冒烟：起临时 Host + 真浏览器打开界面
 ```
 

@@ -8,7 +8,7 @@
 ## 1. 自动化门禁（每次改动都跑）
 
 ```bash
-pnpm verify      # 12 道门禁串联，CI 用的就是它
+pnpm verify      # 13 道门禁串联，CI 用的就是它
 pnpm smoke       # 起临时 Host + 真浏览器，5 项检查
 ```
 
@@ -16,6 +16,7 @@ pnpm smoke       # 起临时 Host + 真浏览器，5 项检查
 | --- | --- | --- |
 | `fs:health` | 文件大小正常但读出来是空（hollow file）、尾部被 NUL 补齐、git 对象不可读（`--strict` 时才计入失败） | 源码 0 空洞 |
 | `privacy` | 追踪文件里的邮箱 / 手机号 / `/Users/<name>` 绝对路径，外加 `.privacy-denylist` 里的自定义词 | 0 命中 |
+| `docs:review` | 文档里「未实现」「原型/演示数据」这类语句是否与代码矛盾；门禁数量是否与实际链路一致 | 0 suspect |
 | `lint` | ESLint（server / src / scripts） | 0 error 0 warning |
 | `typecheck` | 前端 + 后端严格类型 | 通过 |
 | `a11y` | 图标按钮、无标签表单控件静态扫描 | 0 findings |

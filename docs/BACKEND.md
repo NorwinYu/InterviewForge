@@ -35,7 +35,7 @@ It creates a session, runs Planner → Question Smith → Interviewer → Turn A
 Tests and evaluation:
 
 ```bash
-pnpm verify          # 12 gates: fs health, privacy, lint, types, a11y, docs, i18n, coverage, eval, build
+pnpm verify          # 13 gates: fs health, privacy, lint, types, a11y, docs check/claims/review, mermaid, i18n, coverage, eval, build
 pnpm test:coverage   # 232 backend tests
 pnpm test:server     # kernel, provenance, pause/resume and token tests
 pnpm eval            # 30 deterministic trajectory checks

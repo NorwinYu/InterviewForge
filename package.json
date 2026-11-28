@@ -35,7 +35,7 @@
     "lint": "eslint server src scripts",
     "lint:fix": "eslint server src scripts --fix",
     "test:coverage": "node --import tsx --test --experimental-test-coverage --test-coverage-include='server/**/*.ts' --test-coverage-exclude='server/tests/**' --test-coverage-lines=75 --test-coverage-branches=60 --test-coverage-functions=65 server/tests/*.test.ts",
-    "verify": "npm run fs:health && npm run privacy && npm run lint && npm run typecheck && npm run a11y && npm run docs:check && npm run docs:claims && npm run check:mermaid && npm run i18n:strict && npm run test:coverage && npm run eval && npm run build",
+    "verify": "npm run fs:health && npm run privacy && npm run lint && npm run typecheck && npm run a11y && npm run docs:check && npm run docs:claims && npm run docs:review && npm run check:mermaid && npm run i18n:strict && npm run test:coverage && npm run eval && npm run build",
     "fs:health": "node scripts/fs-health.mjs",
     "privacy": "node scripts/privacy-check.mjs",
     "i18n:check": "node scripts/i18n-all.mjs",
@@ -46,6 +46,7 @@
     "i18n:unused": "node scripts/i18n-check.mjs --unused",
     "doctor": "tsx server/cli.ts doctor --strict",
     "docs:claims": "node scripts/docs-claims.mjs --strict",
+    "docs:review": "node scripts/docs-review.mjs --strict",
     "perf": "node scripts/perf-report.mjs",
     "smoke": "node scripts/smoke.mjs",
     "e2e": "node scripts/e2e.mjs"

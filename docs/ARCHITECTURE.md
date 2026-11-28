@@ -103,7 +103,7 @@ answer ─► 分析 ∥ 评分 ─► followup（≤2）│ next ─► 下一�
 | `ifg asr bench` | ✅ 需 DeepSeek Key；返回真实 CER/术语/延迟 |
 | `ifg judge calibrate` | ✅ |
 | `ifg verify` / `verify-file` / `export` / `lineage gc` / `profile ls` | ✅ |
-| `ifg import`（从导出的 tar.gz 恢复） | ❌ 未实现（导出只有单向） |
+| `ifg import <file.tar.gz>`（从导出的包恢复，`--force` 覆盖同名） | ✅ 与 `ifg export` 往返；attached 模式下会提示重启 Host 才加载 |
 
 ## 7. 已知边界
 
