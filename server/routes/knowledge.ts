@@ -4,6 +4,7 @@
 import { profileOf, readJson, rt, deepseekOcrFor } from '../http'
 import { extractTopicStats } from '../capabilities/kb-topics'
 import { acceptMerge, acceptMergesAbove, listMergeSuggestions, mergeTopics, rebuildTopics, recentMerges, rejectMerge, topicTree, undoMerge, updateTopic } from '../capabilities/kb-topics-store'
+import { acceptProposal, curatePreview, dropProposal, listProposals, proposeCuration } from '../capabilities/kb-topic-curation'
 import { glossaryTerms } from '../capabilities/asr-glossary'
 import { assertBudget } from '../capabilities/budget'
 import { coachQuestionReply } from '../capabilities/coach-chat'
@@ -131,6 +132,57 @@ app.post('/api/v1/kb/topics/rebuild', async (c) => {
 })
 
 /** Pending merge suggestions, so the automatic clustering is reviewable, not silent. */
+/** What a curation run would send: the exact topics, the provider and model. Shown before it runs. */
+app.get('/api/v1/kb/topics/curate/preview', (c) => {
+  const p = profileOf(c)
+  const collections = c.req.query('collections')?.split(',').filter(Boolean)
+  const preview = curatePreview(p.store, { collectionIds: collections, theme: c.req.query('theme') || undefined })
+  const route = rt.system.routes()['chat.fast']
+  const providerId = route?.providerId && route.providerId !== 'mock' && rt.system.providerKey(route.providerId) ? route.providerId : null
+  return c.json({
+    ...preview,
+    providerId,
+    model: providerId ? route.model : null,
+    usesModel: Boolean(providerId),
+    // The UI must be able to say this out loud before the user clicks.
+    leavesMachine: Boolean(providerId),
+  })
+})
+
+/** Ask the model to merge / rename / drop topics. It only stores a proposal. */
+app.post('/api/v1/kb/topics/curate', async (c) => {
+  const p = profileOf(c)
+  const body = await readJson(
+    c,
+    z.object({ collections: z.array(z.string()).optional(), theme: z.string().optional(), limit: z.number().int().min(2).max(90).optional() }),
+  )
+  const out = await proposeCuration({ gateway: rt.gateway }, p.store, {
+    profileId: p.store.profileId,
+    collectionIds: body.collections,
+    theme: body.theme,
+    limit: body.limit,
+  })
+  if (out.error) return c.json({ ok: false, error: out.error, preview: out.preview, proposal: null }, 200)
+  return c.json({ ok: true, proposal: out.proposal, preview: out.preview })
+})
+
+app.get('/api/v1/kb/topics/proposals', (c) => {
+  const p = profileOf(c)
+  return c.json({ proposals: listProposals(p.store, Math.max(1, Math.min(20, Number(c.req.query('limit') ?? 5)))) })
+})
+
+app.post('/api/v1/kb/topics/proposals/:id/decision', async (c) => {
+  const p = profileOf(c)
+  const body = await readJson(c, z.object({ accept: z.boolean() }))
+  if (!body.accept) {
+    if (!dropProposal(p.store, c.req.param('id'))) return c.json({ code: 'not_found', message: 'proposal not found', retryable: false }, 404)
+    return c.json({ ok: true })
+  }
+  const applied = acceptProposal(p.store, c.req.param('id'))
+  if (!applied) return c.json({ code: 'not_found', message: 'proposal not found', retryable: false }, 404)
+  return c.json({ ok: true, ...applied })
+})
+
 app.get('/api/v1/kb/topics/merges', (c) => {
   const p = profileOf(c)
   const limit = Math.max(1, Math.min(200, Number(c.req.query('limit') ?? 50)))

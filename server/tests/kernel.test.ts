@@ -31,6 +31,7 @@ const { asrBench, characterErrorRate, editDistance, termAccuracy } = await impor
 const kbTopics = await import('../capabilities/kb-topics')
 const { shortenTopic } = await import('../interview/validate')
 const topicStore = await import('../capabilities/kb-topics-store')
+const curation = await import('../capabilities/kb-topic-curation')
 const { collapseAcronyms, correctTranscript, glossaryTerms } = await import('../capabilities/asr-glossary')
 const { WordPieceTokenizer } = await import('../capabilities/tokenizer')
 const { loadRubric, loadSkill, listSkills, rubricPrompt } = await import('../kernel/skills')
@@ -2225,6 +2226,25 @@ test('kb topics: near-duplicate headings are merged into one knowledge point', (
   assert.equal(sameTopic('MVCC', 'mvcc'), true)
   assert.equal(sameTopic('HashMap 扩容', 'Redis 持久化'), false)
   assert.equal(normalizeTopic('第 3 章 · 索引机制'), '索引')
+  // Annotations, enumerations and question tails are not part of the name.
+  assert.equal(normalizeTopic('Sergio 全链路（2025 主线）'), 'sergio全链路')
+  assert.equal(normalizeTopic('店铺 · CRM · 44/44'), '店铺crm')
+  assert.equal(normalizeTopic('MCP 工具的安全设计要考虑什么'), 'mcp工具安全设计')
+
+  // Same idea written in Chinese, English or as an acronym.
+  assert.equal(sameTopic('MVCC', '多版本并发控制'), true)
+  assert.equal(sameTopic('JVM 垃圾回收', 'Java 虚拟机垃圾回收'), true)
+  assert.equal(sameTopic('HashMap 扩容', '哈希表扩容'), true)
+  assert.equal(sameTopic('线程池参数', 'ThreadPoolExecutor 参数'), true)
+  // Word order is not meaning.
+  assert.equal(sameTopic('索引下推优化', '下推索引优化'), true)
+  // A qualifier keeps the topic; a new subject does not.
+  assert.equal(sameTopic('线程池参数', '线程池'), true)
+  assert.equal(sameTopic('Redis 持久化', 'Redis'), false)
+  assert.equal(sameTopic('HashMap 扩容', 'ConcurrentHashMap 扩容'), false)
+  assert.equal(sameTopic('TCP 三次握手', 'HTTP 三次握手'), false)
+  assert.equal(sameTopic('六层服务架构', '三层服务架构'), false)
+  assert.equal(sameTopic('P3 · 我的角色与决策', 'P4 · 我的角色与决策'), false)
   // Two shapes of knowledge point: a drillable term and a piece of your own story.
   assert.equal(kbTopics.topicKind('HashMap 扩容', 'Java'), 'technical')
   assert.equal(kbTopics.topicKind('MVCC 与事务隔离', 'Java'), 'technical')
@@ -2302,4 +2322,42 @@ test('question topics stay labels, not paragraphs', () => {
   const long = shortenTopic('ThreadPoolExecutor 任务提交的四级判定路径（core → 队列 → max → 拒绝）与 ctl 位打包')
   assert.ok(long.length <= 22, `label kept short: ${long}`)
   assert.ok(!long.includes('（'), 'label drops the parenthetical detail')
+})
+
+test('kb topics: a model proposal is validated before it can touch the tree', () => {
+  const topics = [
+    { id: 'a', name: 'Redis AOF 重写' },
+    { id: 'b', name: 'Redis · AOF 重写机制' },
+    { id: 'c', name: 'Java 基础' },
+  ]
+  // The model may only reference topics it was given, and a topic may appear once.
+  const cleaned = curation.validateCuration(
+    {
+      groups: [
+        { name: 'Redis AOF 重写', members: ['a', 'b'], reason: '同一考点' },
+        { name: '不该存在', members: ['a', 'c'], reason: 'a 已经在上一组' },
+        { name: '只有一个', members: ['c'], reason: '不足两个' },
+        { name: '编造的 id', members: ['a', 'zzz'], reason: 'id 不存在' },
+      ],
+      renames: [
+        { id: 'c', name: 'Java 语言基础', reason: '更清楚' },
+        { id: 'c', name: '重复改名', reason: '同一个 id' },
+        { id: 'nope', name: '不存在', reason: '' },
+      ],
+      junk: [{ id: 'a', reason: '已经在合并组里' }],
+    },
+    topics,
+  )
+  assert.ok(cleaned, 'a usable proposal survives validation')
+  assert.equal(cleaned!.groups.length, 1, 'invalid groups are dropped')
+  assert.deepEqual(cleaned!.groups[0].members, ['a', 'b'])
+  assert.equal(cleaned!.renames.length, 1, 'the first rename of c is kept, the duplicate is dropped')
+  assert.equal(cleaned!.renames[0].id, 'c')
+  assert.equal(cleaned!.junk.length, 0, 'a is already in a group, so it cannot also be junk')
+  // Nothing usable → null, and the caller keeps the tree as it was.
+  assert.equal(curation.validateCuration({ groups: [], renames: [], junk: [] }, topics), null)
+  assert.equal(curation.validateCuration(null, topics), null)
+  // A name that is a sentence is truncated to a label.
+  const long = curation.validateCuration({ groups: [{ name: '这是一个非常非常长的合并后名称超过二十四个字符限制', members: ['a', 'b'] }] }, topics)
+  assert.ok(long!.groups[0].name.length <= 24)
 })

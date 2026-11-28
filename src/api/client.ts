@@ -226,6 +226,11 @@ export const api = {
   kbTopics: (collections?: string[], kind: 'technical' | 'project' | 'all' = 'all') =>
     request<any>(`/kb/topics?kind=${kind}${collections?.length ? `&collections=${collections.join(',')}` : ''}`),
   rebuildKbTopics: () => request<any>('/kb/topics/rebuild', { method: 'POST', body: '{}' }),
+  kbCuratePreview: () => request<any>('/kb/topics/curate/preview'),
+  kbCurate: (limit = 40) => request<any>('/kb/topics/curate', { method: 'POST', body: JSON.stringify({ limit }) }),
+  kbProposals: () => request<any>('/kb/topics/proposals'),
+  decideKbProposal: (id: string, accept: boolean) =>
+    request<any>(`/kb/topics/proposals/${id}/decision`, { method: 'POST', body: JSON.stringify({ accept }) }),
   kbTopicMerges: (limit = 50) => request<any>(`/kb/topics/merges?limit=${limit}`),
   decideKbTopicMerge: (id: string, accept: boolean) =>
     request<any>(`/kb/topics/merges/${id}/decision`, { method: 'POST', body: JSON.stringify({ accept }) }),

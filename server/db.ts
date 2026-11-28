@@ -604,6 +604,29 @@ CREATE INDEX IF NOT EXISTS idx_kb_topic_merges_decision ON kb_topic_merges(decis
       db.exec('CREATE INDEX IF NOT EXISTS idx_kb_topics_kind ON kb_topics(kind, status)')
     },
   },
+  {
+    version: 7,
+    note: 'model-proposed topic curation, reviewable before it is applied',
+    up: (db) => {
+      // The model can propose merges, renames and drops; nothing here changes a topic until the
+      // user accepts. Storing the proposal (not the effect) makes the review step honest and the
+      // acceptance auditable.
+      db.exec(`
+CREATE TABLE IF NOT EXISTS kb_topic_proposals (
+  id TEXT PRIMARY KEY,
+  kind TEXT NOT NULL,
+  payload TEXT NOT NULL,
+  model TEXT,
+  provider TEXT,
+  topics_sent INTEGER NOT NULL DEFAULT 0,
+  status TEXT NOT NULL DEFAULT 'pending',
+  decided_at TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_kb_topic_proposals_status ON kb_topic_proposals(status, created_at);
+`)
+    },
+  },
 ]
 
 export function schemaVersion(db: DB): number {

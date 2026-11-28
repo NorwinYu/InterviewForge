@@ -17,7 +17,8 @@ import {
   RefreshCw,
   Search,
   Upload,
-  Users } from 'lucide-react'
+  Users,
+  Sparkles} from 'lucide-react'
 import { navigate } from '../state'
 import { __t, __tf } from '../i18n'
 import { Button, Callout, Checkbox, Chip, Drawer, Field, Modal, Select, Toggle, useToast } from '../components/ui'
@@ -89,13 +90,25 @@ export default function Knowledge() {
   const [recentMerges, setRecentMerges] = useState<any[]>([])
   const [openTheme, setOpenTheme] = useState<string | null>(null)
   const [topicBusy, setTopicBusy] = useState(false)
+  const [curateOpen, setCurateOpen] = useState(false)
+  const [curatePreview, setCuratePreview] = useState<any>(null)
+  const [curateBusy, setCurateBusy] = useState(false)
+  const [proposal, setProposal] = useState<any>(null)
 
   const loadTopics = useCallback(async () => {
     try {
-      const [tree, merges, recent] = await Promise.all([api.kbTopics(), api.kbTopicMerges(6), api.recentKbTopicMerges(3)])
+      const [tree, merges, recent, proposals] = await Promise.all([
+        api.kbTopics(),
+        api.kbTopicMerges(6),
+        api.recentKbTopicMerges(3),
+        api.kbProposals(),
+      ])
       setTopicTree(tree)
       setTopicMerges(merges.suggestions ?? [])
       setRecentMerges(recent.merges ?? [])
+      // A proposal is stored server-side, so it must survive a reload: it is a decision the
+      // user has not made yet, not a transient toast.
+      setProposal((proposals.proposals ?? [])[0] ?? null)
     } catch {
       setTopicTree(null)
       setTopicMerges([])
@@ -116,6 +129,52 @@ export default function Knowledge() {
       toast({ title: '重建失败', desc: String(err?.message ?? err).slice(0, 140) })
     } finally {
       setTopicBusy(false)
+    }
+  }
+
+  /** Ask the model what it would do — showing exactly what leaves the machine first. */
+  const openCurate = async () => {
+    setCurateOpen(true)
+    setCuratePreview(null)
+    try {
+      setCuratePreview(await api.kbCuratePreview())
+    } catch (err: any) {
+      toast({ title: '无法准备整理', desc: String(err?.message ?? err).slice(0, 140) })
+      setCurateOpen(false)
+    }
+  }
+
+  const runCurate = async () => {
+    setCurateBusy(true)
+    try {
+      const out = await api.kbCurate(60)
+      setCurateOpen(false)
+      if (!out.ok) {
+        toast({ title: '整理没有结果', desc: String(out.error ?? '模型没有给出建议').slice(0, 140) })
+        return
+      }
+      setProposal(out.proposal)
+      toast({ title: '整理建议已生成', desc: '还没有应用任何改动，请确认后再接受。', tone: 'ok' })
+    } catch (err: any) {
+      toast({ title: '整理失败', desc: String(err?.message ?? err).slice(0, 140) })
+    } finally {
+      setCurateBusy(false)
+    }
+  }
+
+  const decideProposal = async (accept: boolean) => {
+    if (!proposal) return
+    try {
+      const out = await api.decideKbProposal(proposal.id, accept)
+      setProposal(null)
+      await loadTopics()
+      toast({
+        title: accept ? '已应用整理建议' : '已忽略整理建议',
+        desc: accept ? `合并 ${out.merges ?? 0} · 改名 ${out.renames ?? 0} · 隐藏 ${out.hidden ?? 0}（合并可撤销）` : undefined,
+        tone: accept ? 'ok' : undefined,
+      })
+    } catch (err: any) {
+      toast({ title: '操作失败', desc: String(err?.message ?? err).slice(0, 140) })
     }
   }
 
@@ -927,9 +986,54 @@ export default function Knowledge() {
                 </div>
               )}
 
+              {proposal && (
+                <div className="callout" style={{ marginTop: 10, alignItems: 'flex-start' }}>
+                  <Sparkles size={13} />
+                  <div className="grow">
+                    <strong>{__t('模型给出的整理建议（尚未应用）')}</strong>
+                    <div className="tiny" style={{ marginTop: 2, color: 'var(--ink-3)' }}>
+                      {__tf('合并 {a} 组 · 改名 {b} 个 · 忽略 {c} 个 · 共看到 {d} 个考点', {
+                        a: (proposal.groups ?? []).length,
+                        b: (proposal.renames ?? []).length,
+                        c: (proposal.junk ?? []).length,
+                        d: proposal.topicsSent,
+                      })}
+                    </div>
+                    <div className="col gap-1" style={{ marginTop: 6 }}>
+                      {(proposal.groups ?? []).slice(0, 3).map((g: any, i: number) => (
+                        <div key={`g${i}`} className="tiny" style={{ color: 'var(--ink-2)' }}>
+                          {__tf('合并为「{name}」', { name: g.name })} · {g.members.length} 个考点
+                        </div>
+                      ))}
+                      {(proposal.renames ?? []).slice(0, 3).map((r: any, i: number) => (
+                        <div key={`r${i}`} className="tiny" style={{ color: 'var(--ink-2)' }}>
+                          {__tf('改名为「{name}」', { name: r.name })}
+                        </div>
+                      ))}
+                      {(proposal.junk ?? []).slice(0, 3).map((j: any, i: number) => (
+                        <div key={`j${i}`} className="tiny" style={{ color: 'var(--ink-3)' }}>
+                          {__tf('忽略：{reason}', { reason: j.reason.slice(0, 30) })}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                  <div className="col gap-1">
+                    <Button size="sm" variant="primary" onClick={() => decideProposal(true)}>
+                      {__t('接受')}
+                    </Button>
+                    <button className="section-link" onClick={() => decideProposal(false)}>
+                      {__t('忽略')}
+                    </button>
+                  </div>
+                </div>
+              )}
+
               <div className="row gap-2" style={{ marginTop: 10 }}>
                 <Button size="sm" variant="ghost" loading={topicBusy} onClick={rebuildTopicTree}>
                   {__t('重建考点')}
+                </Button>
+                <Button size="sm" variant="ghost" onClick={openCurate}>
+                  {__t('用模型整理')}
                 </Button>
                 <Button size="sm" variant="ghost" onClick={() => navigate('new')}>
                   {__t('去选题')}
@@ -1202,6 +1306,62 @@ export default function Knowledge() {
         <div className="callout" style={{ marginTop: 14, fontSize: 10 }}>
           use：只读检索；edit：可导入共享资料；admin：可管理成员与权限。ACL 在每次检索、读取与写入时实时校验。
         </div>
+      </Modal>
+      <Modal
+        open={curateOpen}
+        onClose={() => !curateBusy && setCurateOpen(false)}
+        title={__t('用模型整理考点')}
+        subtitle={__t('模型只提出建议：合并、改名或忽略。不会直接改动你的考点，接受前会再次确认。')}
+        width="narrow"
+        footer={
+          <>
+            <Button variant="ghost" onClick={() => setCurateOpen(false)} disabled={curateBusy}>
+              {__t('取消')}
+            </Button>
+            <Button
+              variant="primary"
+              loading={curateBusy}
+              disabled={!curatePreview?.usesModel || (curatePreview?.topics?.length ?? 0) < 2}
+              onClick={runCurate}
+            >
+              {__t('开始整理')}
+            </Button>
+          </>
+        }
+      >
+        {!curatePreview ? (
+          <div className="tiny">{__t('正在统计会发送的内容…')}</div>
+        ) : (
+          <div className="col gap-2">
+            <div className="tiny" style={{ color: 'var(--ink-1)' }}>
+              {__tf('将发送 {n} 个考点名称（共 {total} 个，只发改动最活跃的那一批）', {
+                n: curatePreview.topics?.length ?? 0,
+                total: curatePreview.total ?? 0,
+              })}
+            </div>
+            <div className="tiny" style={{ color: 'var(--ink-3)' }}>
+              {curatePreview.usesModel
+                ? __tf('通过 {provider} / {model} 处理——这些考点名称会离开本机。正文、简历与作答不会发送。', {
+                    provider: curatePreview.providerId,
+                    model: curatePreview.model,
+                  })
+                : __t('没有可用的模型 Key：请先在「服务与密钥」配置并切换对话路由。')}
+            </div>
+            <div className="tiny" style={{ color: 'var(--ink-3)' }}>
+              {__t('返回的建议会以卡片形式出现，你可以整体接受或整体忽略；合并之后仍可撤销。')}
+            </div>
+            <div className="row" style={{ flexWrap: 'wrap', gap: 4 }}>
+              {(curatePreview.topics ?? []).slice(0, 8).map((t: any) => (
+                <span key={t.id} className="chip">{t.name.slice(0, 14)}</span>
+              ))}
+              {(curatePreview.topics?.length ?? 0) > 8 && (
+                <span className="tiny" style={{ color: 'var(--ink-4)' }}>
+                  {__tf('还有 {n} 个', { n: (curatePreview.topics?.length ?? 0) - 8 })}
+                </span>
+              )}
+            </div>
+          </div>
+        )}
       </Modal>
       <Modal
         open={importOpen}
