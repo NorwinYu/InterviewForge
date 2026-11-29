@@ -4,6 +4,17 @@
 
 ## [Unreleased]
 
+### Changed
+- **会话写入改成按字段更新**：`updateSession` 过去是"读整行 → 在内存里合并 → 把所有列写回"，两个改不同字段的写入者会互相覆盖——后台准备循环因此只能手工用「差量合并 + `Math.max`」来保住花费，这正是架构缺陷的症状。现在只为调用方真正改动的列生成 SET 子句：
+  - `cost` / `tokens` 由同一条 UPDATE 从 `state.counters` 派生（`json_extract`），两者不可能再漂移；
+  - `expectedVersion` 从"读完再比"变成真正的 compare-and-set（`WHERE version = ?`），冲突返回 409 而不是静默丢写；
+  - 答题路径在写入前按最新版本重新合并并重试（最多 3 次），把"静默丢更新"变成"有界重试"。
+- **迁移 10**：一次性把历史会话的 `cost`/`tokens` 从 `state.counters` 重新算回——旧写入路径已经让它们漂移（实测某会话 state 记着 $0.0054，列里还是 0）。
+
+### Fixed
+- **预算现在在花钱的那一刻生效**：之前只在 HTTP 入口检查，一个长会话可以把整整一轮的花费压在下一次请求之前全部超出去。现在每次计费调用后都会复查 Profile 预算并立即中止本轮（402 `budget_exceeded`），错误信息说明「这一轮已经停止，不会继续产生费用」。
+
+
 ### Added
 - **考点分层（领域 → 学科组 → 考点）**：600 个平铺考点现在能整理成学科组，选题页按组折叠展示。设计沿用了这批研究的共识——[TopicGPT](https://huggingface.co/papers/2311.01449) 的「模型提建议、人来确认」形态，[SPARROW](https://aclanthology.org/2026.emnlp-main.1502/) 指出的分区失败模式，[TopicForest](https://www.sciencedirect.com/science/article/abs/pii/S153204642500187J) 的「嵌入聚类 + 模型只命名」分工：
   - **聚类确定性、纯本地**：bge 嵌入考点名 → 主题内贪心凝聚（余弦 0.55、组≥3），同一数据每次结果一致，不联网、不花钱。

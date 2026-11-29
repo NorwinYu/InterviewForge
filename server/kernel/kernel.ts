@@ -40,6 +40,13 @@ export interface KernelDeps {
   policy: Policy
   context: ContextEngine
   hooks?: HookBus
+  /**
+   * Called after each billable call, with the Profile's lifetime spend. Throwing here stops
+   * the run. Without it the Profile budget was only checked at HTTP entry points, so a long
+   * session kept spending until the *next* request — the limit could be overshot by a whole
+   * session's worth of work.
+   */
+  guardBudget?: (spentUsd: number) => void
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
@@ -207,6 +214,8 @@ export class AgentKernel {
         state.counters.tokens += gatewayResult.usage.input + gatewayResult.usage.output
         state.counters.costUsd += cost
         state.counters.steps += 1
+        // Enforce the Profile budget at the moment money is spent, not at the next request.
+        this.deps.guardBudget?.(cost)
         store.batch(() => {
         store.recordUsage({
           sessionId,
@@ -379,6 +388,7 @@ export class AgentKernel {
             state.counters.tokens += final.usage.input + final.usage.output
             state.counters.costUsd += cost
             state.counters.steps += 1
+            this.deps.guardBudget?.(cost)
             ledger.recordCall({
               sessionId,
               runId,

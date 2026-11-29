@@ -29,6 +29,24 @@ export function budgetState(store: ProfileStore, system: SystemStore): BudgetSta
   }
 }
 
+/**
+ * A guard for the moment money is spent (inside a run), not just at HTTP entry.
+ *
+ * The limit is read on every call: settings can change while a session runs, and the value
+ * that matters is the one in force when the cost is booked.
+ */
+export function budgetGuard(store: ProfileStore, system: SystemStore) {
+  return (_deltaUsd?: number) => {
+    const b = budgetState(store, system)
+    if (b.exceeded) {
+      throw Object.assign(
+        new Error(`已用尽预算：$${b.spent.toFixed(2)} / $${b.limit.toFixed(2)}。这一轮已经停止，不会继续产生费用。`),
+        { status: 402, code: 'budget_exceeded' },
+      )
+    }
+  }
+}
+
 /** Guard used before starting/continuing work that will spend money. */
 export function assertBudget(store: ProfileStore, system: SystemStore) {
   const b = budgetState(store, system)

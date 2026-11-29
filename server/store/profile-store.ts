@@ -32,6 +32,8 @@ export interface SessionRow {
   tokens: number
   archived?: number
   active_report_version?: number | null
+  /** Optimistic-lock counter, bumped by every write to the row. */
+  version?: number
   retry_of?: string | null
   updated_at: string | null
 }
@@ -226,6 +228,18 @@ export class ProfileStore {
     return this.getSession(id)
   }
 
+  /**
+   * Write only the fields the caller actually changed.
+   *
+   * The previous version read the whole row, merged the patch over it in memory and wrote
+   * every column back. Two writers that touched different fields therefore clobbered each
+   * other: a background run bumping `cost` could resurrect a `state` snapshot taken before
+   * the candidate answered — the caller had to hand-merge counters with deltas to avoid it.
+   * Building the SET clause from the provided keys makes that class of race impossible.
+   *
+   * `expectedVersion` becomes a real compare-and-set (`WHERE version = ?`) instead of a
+   * read-then-check, so the check cannot go stale between the read and the write.
+   */
   updateSession(id: string, patch: {
     state?: SessionState
     status?: string
@@ -238,35 +252,63 @@ export class ProfileStore {
     /** Refuse the write when the row changed since this version was read (optimistic lock). */
     expectedVersion?: number
   }) {
-    const current = this.getSession(id)
-    // The session can be purged while a background prepare is still running.
-    if (!current) return false
-    if (patch.expectedVersion !== undefined && Number((current as any).version ?? 0) !== patch.expectedVersion) {
+    const sets: string[] = []
+    const params: unknown[] = []
+    const put = (column: string, value: unknown) => {
+      sets.push(`${column} = ?`)
+      params.push(value)
+    }
+    if (patch.state !== undefined) {
+      const stateJson = JSON.stringify(patch.state)
+      put('state', stateJson)
+      // `cost` / `tokens` are a denormalised copy of state.counters (the UI sorts and sums on
+      // them). Deriving them from the same JSON in the same statement means they can never
+      // disagree with the state they mirror, and no caller has to compute a delta.
+      if (patch.cost === undefined) {
+        sets.push("cost = COALESCE(json_extract(?, '$.counters.costUsd'), cost)")
+        params.push(stateJson)
+      }
+      if (patch.tokens === undefined) {
+        sets.push("tokens = COALESCE(json_extract(?, '$.counters.tokens'), tokens)")
+        params.push(stateJson)
+      }
+    }
+    if (patch.status !== undefined) put('status', patch.status)
+    if (patch.phase !== undefined) put('phase', patch.phase)
+    else if (patch.state !== undefined) put('phase', patch.state.phase)
+    if (patch.score !== undefined) put('score', patch.score)
+    if (patch.report !== undefined) put('report', JSON.stringify(patch.report))
+    if (patch.endedAt !== undefined) put('ended_at', patch.endedAt)
+    if (patch.cost !== undefined) put('cost', patch.cost)
+    if (patch.tokens !== undefined) put('tokens', patch.tokens)
+    if (!sets.length) return this.getSession(id) !== undefined
+    put('updated_at', nowIso())
+    sets.push('version = version + 1')
+    const where = patch.expectedVersion === undefined ? 'id = ?' : 'id = ? AND version = ?'
+    if (patch.expectedVersion !== undefined) params.push(id, patch.expectedVersion)
+    else params.push(id)
+    const result = this.db.prepare(`UPDATE sessions SET ${sets.join(', ')} WHERE ${where}`).run(...(params as any[]))
+    if (result.changes === 0) {
+      // Either the row is gone (purged mid-flight) or the version moved under us.
+      if (!this.getSession(id)) return false
       throw Object.assign(new Error('这场面试的状态已被另一处修改，请刷新后重试'), { status: 409, code: 'state_conflict' })
     }
-    const state = patch.state ?? json<SessionState>(current.state, {} as SessionState)
-    this.db
-      .prepare(
-        `UPDATE sessions SET state = ?, status = ?, phase = ?, score = ?, report = ?, ended_at = ?,
-         cost = ?, tokens = ?, updated_at = ?, version = version + 1 WHERE id = ?`,
-      )
-      .run(
-        JSON.stringify(state),
-        patch.status ?? current.status,
-        patch.phase ?? state.phase,
-        patch.score ?? current.score,
-        patch.report ? JSON.stringify(patch.report) : current.report,
-        patch.endedAt ?? current.ended_at,
-        patch.cost ?? current.cost,
-        patch.tokens ?? current.tokens,
-        nowIso(),
-        id,
-      )
     return true
   }
 
   setSessionState(id: string, state: SessionState, expectedVersion?: number) {
-    return this.updateSession(id, { state, phase: state.phase, expectedVersion })
+    return this.updateSession(id, { state, expectedVersion })
+  }
+
+  /**
+   * Add to the session's usage counters in one statement. No read, no lost update: the
+   * arithmetic happens inside SQLite, so concurrent runs cannot overwrite each other.
+   */
+  bumpSessionUsage(id: string, delta: { costUsd?: number; tokens?: number }) {
+    if (delta.costUsd === undefined && delta.tokens === undefined) return
+    this.db
+      .prepare('UPDATE sessions SET cost = cost + ?, tokens = tokens + ?, updated_at = ? WHERE id = ?')
+      .run(Number(delta.costUsd ?? 0), Math.round(Number(delta.tokens ?? 0)), nowIso(), id)
   }
 
   /* ---------------- runs ---------------- */

@@ -9,6 +9,7 @@ import { ProfileStore } from './store/profile-store'
 import { backfillProviders, backfillRoutes, ensureProfileSeeded, ensureSystemSeeded } from './seed'
 import { ProviderGateway } from './providers/gateway'
 import { ProvenanceLedger } from './kernel/provenance'
+import { budgetGuard } from './capabilities/budget'
 import { buildTools, ToolRuntime } from './kernel/tools'
 import { Policy } from './kernel/policy'
 import { ContextEngine } from './kernel/context'
@@ -93,6 +94,7 @@ export class Runtime {
       policy: this.policy,
       context: new ContextEngine(store),
       hooks: new HookBus(),
+      guardBudget: budgetGuard(store, this.system),
     }
     const kernel = new AgentKernel(deps)
     const engine = new InterviewEngine(store, kernel, this.gateway, ledger, this.sharedKb)

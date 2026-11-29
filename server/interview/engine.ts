@@ -582,7 +582,7 @@ export class InterviewEngine {
           if (current.prepare!.done >= current.prepare!.total) delete current.prepare
         }
         current.updatedAt = nowIso()
-        this.store.updateSession(sessionId, { state: current, cost: current.counters.costUsd, tokens: current.counters.tokens })
+        this.store.updateSession(sessionId, { state: current })
       })
     }
   }
@@ -851,28 +851,37 @@ export class InterviewEngine {
     // Background preparation appends questions under the session lock while this run is in
     // flight. Adopt them so this whole-state write does not drop them; counters merge
     // monotonically so neither side's spend is ever rolled back.
-    const row = this.store.getSession(sessionId)
-    if (row) {
+    // Merge against the freshest row and hand its version back as a compare-and-set: if a
+    // writer lands between this read and the write, the store rejects instead of silently
+    // dropping it, and we merge again on the new base.
+    const spent = {
+      steps: state.counters.steps - countersBefore.steps,
+      toolCalls: state.counters.toolCalls - countersBefore.toolCalls,
+      tokens: state.counters.tokens - countersBefore.tokens,
+      costUsd: state.counters.costUsd - countersBefore.costUsd,
+    }
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      const row = this.store.getSession(sessionId)
+      if (!row) break
       const latest = JSON.parse(row.state) as SessionState
       if ((latest.questions?.length ?? 0) > state.questions.length) state.questions = latest.questions
       if (latest.prepare) state.prepare = latest.prepare
       else delete state.prepare
-      const spent = {
-        steps: state.counters.steps - countersBefore.steps,
-        toolCalls: state.counters.toolCalls - countersBefore.toolCalls,
-        tokens: state.counters.tokens - countersBefore.tokens,
-        costUsd: state.counters.costUsd - countersBefore.costUsd,
-      }
       state.counters = {
         steps: Math.max(state.counters.steps, latest.counters.steps + spent.steps),
         toolCalls: Math.max(state.counters.toolCalls, latest.counters.toolCalls + spent.toolCalls),
         tokens: Math.max(state.counters.tokens, latest.counters.tokens + spent.tokens),
         costUsd: Math.max(state.counters.costUsd, latest.counters.costUsd + spent.costUsd),
       }
+      state.updatedAt = nowIso()
+      state.pending = undefined
+      try {
+        this.store.setSessionState(sessionId, state, Number(row.version ?? 0))
+        break
+      } catch (err: any) {
+        if (err?.code !== 'state_conflict' || attempt === 2) throw err
+      }
     }
-    state.updatedAt = nowIso()
-    state.pending = undefined
-    this.store.setSessionState(sessionId, state)
     return { question: q, text: result.text, runId: result.runId }
   }
 
@@ -1049,8 +1058,12 @@ export class InterviewEngine {
     )
   }
 
+  /**
+   * Persist state. `cost`/`tokens` are derived from state.counters by the store in the same
+   * UPDATE, so there is nothing to pass and no way for the two to drift apart.
+   */
   private updateSessionCost(sessionId: string, state: SessionState) {
-    this.store.updateSession(sessionId, { state, cost: state.counters.costUsd, tokens: state.counters.tokens })
+    this.store.updateSession(sessionId, { state })
   }
 
   async hint(sessionId: string) {
@@ -1083,7 +1096,6 @@ export class InterviewEngine {
       data: { questionId: q.id, level, text: result.text },
     })
     this.store.setSessionState(sessionId, state)
-    this.updateSessionCost(sessionId, state)
     return { level, text: result.text, state }
   }
 
@@ -1228,7 +1240,7 @@ export class InterviewEngine {
     state.report = report
     transition(state, 'coaching')
     transition(state, 'consolidating')
-    this.store.updateSession(sessionId, { state, status: 'completed', score: report.score, report, endedAt: nowIso(), cost: report.costUsd, tokens: report.tokens })
+    this.store.updateSession(sessionId, { state, status: 'completed', score: report.score, report, endedAt: nowIso() })
     this.store.appendEvent({ sessionId, audience: 'candidate', type: 'ScoreSubmitted', data: { score: report.score, verdict: report.verdict } })
 
     // Memory curation is best-effort: the report is already saved, and a curator outage must
@@ -1363,7 +1375,7 @@ export class InterviewEngine {
       save: (r) => this.saveReportVersion(sessionId, r, 'agent-kernel', note, { services: state.config.services, difficulty: state.config.difficulty, rescore: true }),
     })
     state.report = report
-    this.store.updateSession(sessionId, { state, score: report.score, report, cost: report.costUsd, tokens: report.tokens })
+    this.store.updateSession(sessionId, { state, score: report.score, report })
     this.store.appendEvent({ sessionId, audience: 'candidate', type: 'ReportRescored', data: { version, score: report.score, verdict: report.verdict, note } })
     return { version, report, state }
   }

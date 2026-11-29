@@ -659,6 +659,22 @@ CREATE INDEX IF NOT EXISTS idx_kb_topic_proposals_status ON kb_topic_proposals(s
       db.exec('CREATE INDEX IF NOT EXISTS idx_kb_topics_parent ON kb_topics(parent_id, status)')
     },
   },
+  {
+    version: 10,
+    note: 'session cost/tokens columns are re-derived from state.counters after the drift bug',
+    up: (db) => {
+      // Before the field-scoped write, `updateSession` merged the patch over a stale row, so
+      // a state write that carried new counters left `cost`/`tokens` at their old values.
+      // Re-derive once: state.counters is the authoritative number.
+      db.exec(`
+UPDATE sessions
+SET cost = COALESCE(json_extract(state, '$.counters.costUsd'), cost),
+    tokens = COALESCE(json_extract(state, '$.counters.tokens'), tokens)
+WHERE json_valid(state)
+  AND json_extract(state, '$.counters.costUsd') IS NOT NULL
+`)
+    },
+  },
 ]
 
 export function schemaVersion(db: DB): number {

@@ -2459,7 +2459,6 @@ test('topic hierarchy clusters deterministically and links leaves under parents'
 test('auto golden set samples only usable, unique headings', async () => {
   const { buildHeadingGoldenSet } = await import('../capabilities/kb-eval-golden')
   const p = rt.get('lin')
-  const now = new Date().toISOString()
   const insert = p.store.db.prepare(
     'INSERT OR REPLACE INTO kb_chunks(id,document_id,collection_id,ordinal,heading,text,tokens,embedding) VALUES (?,?,?,?,?,?,?,?)',
   )
@@ -2485,4 +2484,89 @@ test('auto golden set samples only usable, unique headings', async () => {
   for (const id of ['Kgold_a', 'Kgold_b', 'Kgold_c', 'Kgold_d', 'Kgold_e', 'Kgold_f']) {
     p.store.db.prepare('DELETE FROM kb_chunks WHERE id = ?').run(id)
   }
+})
+
+test('session writes are field-scoped, derive usage, and never lose a concurrent update', async () => {
+  const p = rt.get('lin')
+  const state0 = {
+    phase: 'round',
+    index: 0,
+    questions: [],
+    answers: [],
+    counters: { steps: 0, toolCalls: 0, tokens: 0, costUsd: 0 },
+    config: { rounds: [], services: {} },
+    hints: [],
+    codeRuns: [],
+    updatedAt: new Date().toISOString(),
+  } as any
+  const id = p.store.createSession({ title: '写入架构', role: 'backend', type: 'mixed', config: { rounds: [], services: {} } as any, state: state0 })
+  const before = p.store.getSession(id)! as any
+  const state = JSON.parse(before.state)
+
+  // 1) The old updateSession wrote every column back from a stale read, so a score write
+  //    resurrected the old state. A patch now touches only its own columns.
+  p.store.updateSession(id, { score: 42 })
+  const afterScore = p.store.getSession(id)! as any
+  assert.equal(afterScore.state, before.state, 'a score write leaves state byte-identical')
+  assert.equal(afterScore.score, 42)
+  assert.equal(afterScore.status, before.status)
+
+  // 2) cost/tokens are derived from state.counters inside the same UPDATE: they cannot drift.
+  state.counters.costUsd = 1.25
+  state.counters.tokens = 777
+  p.store.updateSession(id, { state })
+  const afterUsage = p.store.getSession(id)! as any
+  assert.equal(Number(afterUsage.cost), 1.25)
+  assert.equal(Number(afterUsage.tokens), 777)
+
+  // 3) Two writers touching different fields: neither loses the other.
+  state.counters.costUsd = 2.5
+  p.store.updateSession(id, { state })
+  p.store.updateSession(id, { status: 'paused' })
+  const both = p.store.getSession(id)! as any
+  assert.equal(Number(both.cost), 2.5, 'the usage write survived the later status write')
+  assert.equal(both.status, 'paused', 'the status write survived too')
+
+  // 4) expectedVersion is a real compare-and-set, not a stale read-then-check.
+  const version = Number((p.store.getSession(id) as any).version)
+  p.store.updateSession(id, { score: 50, expectedVersion: version })
+  assert.throws(
+    () => p.store.updateSession(id, { score: 60, expectedVersion: version }),
+    (err: any) => err?.code === 'state_conflict' && err?.status === 409,
+    'a write based on an old version is rejected instead of clobbering',
+  )
+  assert.equal(Number((p.store.getSession(id) as any).score), 50)
+})
+
+test('the profile budget is enforced mid-run, not only at the next request', async () => {
+  // Before this, a session that crossed the limit kept spending until the next HTTP call:
+  // one whole session's worth of cost could land past the cap.
+  const p = rt.get('lin')
+  const budget = await import('../capabilities/budget')
+  const before = (p.store.db.prepare("SELECT value FROM settings WHERE key = 'budget.usd'").get() as any)?.value
+  const setBudget = (usd: number) =>
+    p.store.db.prepare("INSERT INTO settings(key,value) VALUES('budget.usd',?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(String(usd))
+
+  // Put the Profile past its cap with a real usage row, then require the next billable
+  // moment to stop — not the next request.
+  p.store.db.prepare("DELETE FROM usage WHERE id = 'use_budget_test'").run()
+  p.store.recordUsage({ sessionId: undefined, engine: 'test', model: 'test', inputTokens: 0, outputTokens: 0, cost: 5 })
+  p.store.db.prepare("UPDATE usage SET id = 'use_budget_test' WHERE id = (SELECT id FROM usage ORDER BY at DESC LIMIT 1)").run()
+  setBudget(1)
+
+  const guard = budget.budgetGuard(p.store, rt.system)
+  assert.throws(
+    () => guard(0.5),
+    (err: any) => err.code === 'budget_exceeded' && err.status === 402,
+    'spending past the limit stops the run immediately',
+  )
+  assert.throws(() => budget.assertBudget(p.store, rt.system), (err: any) => err.code === 'budget_exceeded')
+
+  // Under the limit the same guard must stay silent.
+  setBudget(budget.budgetState(p.store, rt.system).spent + 10)
+  guard(0.5)
+
+  p.store.db.prepare("DELETE FROM usage WHERE id = 'use_budget_test'").run()
+  if (before != null) setBudget(Number(before))
+  else p.store.db.prepare("DELETE FROM settings WHERE key = 'budget.usd'").run()
 })
