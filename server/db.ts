@@ -675,6 +675,24 @@ WHERE json_valid(state)
 `)
     },
   },
+  {
+    version: 11,
+    note: 'idempotency keys so a retried expensive POST is applied once',
+    up: (db) => {
+      // A timed-out answer that the client retries must not append a second answer or bill a
+      // second judging run. The key is supplied by the caller; the stored response is replayed
+      // verbatim, so the retry sees exactly what the original request produced.
+      db.exec(`
+CREATE TABLE IF NOT EXISTS idempotency_keys (
+  key TEXT PRIMARY KEY,
+  route TEXT NOT NULL,
+  response TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_idempotency_created ON idempotency_keys(created_at);
+`)
+    },
+  },
 ]
 
 export function schemaVersion(db: DB): number {

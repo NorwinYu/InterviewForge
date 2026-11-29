@@ -2742,3 +2742,41 @@ test('wire contracts match what the routes actually send', async () => {
   assert.ok(hits.length > 0, 'the imported document is searchable')
   for (const hit of hits) check(KbHitSchema, hit, 'searchKb hit')
 })
+
+test('a retried expensive POST is applied once and replays its first response', async () => {
+  const { withIdempotency, readIdempotent, idempotencyKeyFrom } = await import('../capabilities/idempotency')
+  const p = rt.get('lin')
+  // The key is namespaced by route so the same client key cannot collide across endpoints.
+  assert.equal(idempotencyKeyFrom({ 'idempotency-key': 'abc' } as any, 'answers'), 'answers:abc')
+  assert.equal(idempotencyKeyFrom({} as any, 'answers'), null)
+  assert.equal(idempotencyKeyFrom({ 'idempotency-key': 'x'.repeat(201) } as any, 'answers'), null, 'an absurd key is refused rather than stored')
+
+  let calls = 0
+  const work = async () => {
+    calls += 1
+    return { ok: true, n: calls }
+  }
+  const key = `answers:test-${Date.now()}`
+  const first = await withIdempotency(p.store, key, work)
+  assert.equal(first.replayed, false)
+  assert.equal(first.value.n, 1)
+  const second = await withIdempotency(p.store, key, work)
+  assert.equal(second.replayed, true, 'a replay is reported as such')
+  assert.equal(second.value.n, 1, 'the stored response is returned, not a new run')
+  assert.equal(calls, 1, 'the work ran exactly once')
+
+  // Concurrent retries while the first is still running must join it, not run again.
+  let slowCalls = 0
+  const slow = () => new Promise<{ v: number }>((resolve) => {
+    slowCalls += 1
+    setTimeout(() => resolve({ v: slowCalls }), 30)
+  })
+  const ckey = `answers:concurrent-${Date.now()}`
+  const [a, b] = await Promise.all([withIdempotency(p.store, ckey, slow), withIdempotency(p.store, ckey, slow)])
+  assert.equal(slowCalls, 1, 'two concurrent retries produce one run')
+  assert.deepEqual(a.value, b.value)
+
+  // Without a key nothing is stored: idempotency is opt-in.
+  await withIdempotency(p.store, null, work)
+  assert.equal(JSON.stringify(readIdempotent(p.store, ckey)), JSON.stringify({ v: 1 }))
+})

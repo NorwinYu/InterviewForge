@@ -10,6 +10,7 @@ import { json } from '../db'
 import { rt, profileOf, sessionDto, readJson } from '../http'
 import { analyzeJd } from '../capabilities/jd'
 import { assertBudget } from '../capabilities/budget'
+import { idempotencyKeyFrom, withIdempotency } from '../capabilities/idempotency'
 import { encodeEventBatch } from '../capabilities/sse'
 import { assistantReply } from '../capabilities/assistant'
 import { buildReportDiff } from '../capabilities/report-diff'
@@ -304,19 +305,51 @@ app.post('/api/v1/sessions/:id/answers', async (c) => {
       questionId: z.string().optional(),
     }),
   )
-  const result = await p.engine.answer(id, input as any)
-  p.ledger.flush()
+  // A retry after a timeout must not append the answer twice or bill a second judge run.
+  const key = idempotencyKeyFrom(c.req.header() as any, 'answers')
+  const { value: result, replayed } = await withIdempotency(p.store, key, async () => {
+    const out = await p.engine.answer(id, input as any)
+    p.ledger.flush()
+    return {
+      sessionId: id,
+      state: out.state,
+      done: out.done,
+      report: out.report ?? null,
+      followUp: out.followUp ?? false,
+      analysis: out.analysis ?? null,
+      score: out.score ?? null,
+    }
+  })
   const row = p.store.getSession(id)!
-  return c.json({ session: sessionDto(p.store, row), state: result.state, done: result.done, report: result.report ?? null, followUp: result.followUp ?? false, analysis: result.analysis ?? null, score: result.score ?? null })
+  return c.json({
+    session: sessionDto(p.store, row),
+    state: result.state,
+    done: result.done,
+    report: result.report,
+    followUp: result.followUp,
+    analysis: result.analysis,
+    score: result.score,
+    replayed,
+  })
 })
 
 app.post('/api/v1/sessions/:id/hints', async (c) => {
   const p = profileOf(c)
   assertBudget(p.store, rt.system)
   const id = c.req.param('id')
-  const out = await p.engine.hint(id)
-  p.ledger.flush()
-  return c.json({ hint: out.text, level: out.level, state: out.state, session: sessionDto(p.store, p.store.getSession(id)!) })
+  const key = idempotencyKeyFrom(c.req.header() as any, 'hints')
+  const { value: out, replayed } = await withIdempotency(p.store, key, async () => {
+    const hint = await p.engine.hint(id)
+    p.ledger.flush()
+    return { text: hint.text, level: hint.level, state: hint.state }
+  })
+  return c.json({
+    hint: out.text,
+    level: out.level,
+    state: out.state,
+    session: sessionDto(p.store, p.store.getSession(id)!),
+    replayed,
+  })
 })
 
 app.post('/api/v1/sessions/:id/code', async (c) => {

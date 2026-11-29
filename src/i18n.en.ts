@@ -2847,4 +2847,7 @@ export const enExtra: Record<string, string> = {
   "基准集没建成": "Benchmark set was not built",
   "基准集已重建并跑分": "Benchmark rebuilt and scored",
   "{n} 条标题查询 · recall@5 {r}% · MRR {m}": "{n} title queries · recall@5 {r}% · MRR {m}",
+  "回答在生成中断开了": "The answer was cut off mid-stream",
+  "服务商在生成 {n} 字后断开。这一题的作答没有计入评分，可以重试。": "The provider disconnected after {n} characters. This answer was not scored — you can retry.",
+  "服务商在生成过程中断开。这一题的作答没有计入评分，可以重试。": "The provider disconnected mid-generation. This answer was not scored — you can retry.",
 }

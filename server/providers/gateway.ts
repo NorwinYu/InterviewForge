@@ -75,15 +75,20 @@ export class ProviderGateway {
     const model = route.model || (provider?.protocol === 'anthropic' ? 'claude-sonnet-4-5' : 'deepseek-chat')
     await this.limiter.acquire(route.providerId)
     // Track whether any real token reached the audience: once text has streamed, a mock
-    // fallback would append a second full answer under the same messageId.
+    // fallback would append a second full answer under the same messageId. The character
+    // count travels with the error so the caller can tell the user how far it got instead of
+    // showing a bare failure after a visible partial answer.
     let emitted = false
+    let emittedChars = 0
     const wrapped = {
       onText: (d: string) => {
         emitted = true
+        emittedChars += String(d ?? '').length
         handlers.onText?.(d)
       },
       onReasoning: (d: string) => {
         emitted = true
+        emittedChars += String(d ?? '').length
         handlers.onReasoning?.(d)
       },
     }
@@ -102,10 +107,20 @@ export class ProviderGateway {
       // session look like a failed preparation.
       if (signal?.aborted || err?.name === 'AbortError' || err?.name === 'TimeoutError' || /abort/i.test(String(err?.message ?? err))) throw err
       if (emitted) {
-        throw Object.assign(new Error(`provider ${route.providerId} failed mid-stream: ${String(err?.message ?? err).slice(0, 200)}`), {
-          code: 'provider_midstream',
-          retryable: false,
-        })
+        // The audience already saw part of the answer, so replaying the same request would
+        // duplicate text. Fail with enough detail for an explicit, user-initiated retry.
+        throw Object.assign(
+          new Error(
+            `provider ${route.providerId} failed mid-stream after ${emittedChars} chars: ${String(err?.message ?? err).slice(0, 200)}`,
+          ),
+          {
+            code: 'provider_midstream',
+            retryable: false,
+            partialChars: emittedChars,
+            providerId: route.providerId,
+            route: `chat.${req.tier}`,
+          },
+        )
       }
       const result = await this.mock.stream({ ...req, model: 'mock-fast' }, handlers, signal)
       return {

@@ -19,7 +19,7 @@ import {
   X } from 'lucide-react'
 import { navigate } from '../state'
 import { Button, Chip, Drawer, Kbd, Modal, Select, useToast } from '../components/ui'
-import { api, streamSessionEvents, type LiveEvent } from '../api/client'
+import { api, newRequestKey, streamSessionEvents, type LiveEvent } from '../api/client'
 import { __t, __tf } from '../i18n'
 import { InlineMarkdown, Markdown } from '../components/markdown'
 import { startWavRecording } from '../lib/recorder'
@@ -496,11 +496,14 @@ export default function LiveInterview({ sessionId }: { sessionId: string }) {
   const submit = async () => {
     const text = draft.trim()
     if (!text || busy || finished) return
+    // Reused if this same submit is retried after a timeout: the server then replays the first
+    // result instead of appending the answer twice and billing a second judge run.
+    const requestKey = newRequestKey()
     setDraft('')
     setBusy(true)
     setMessages((prev) => [...prev, { id: `local-${Date.now()}`, role: 'candidate', text }])
     try {
-      const out = await api.answer(sessionId, text, current?.id)
+      const out = await api.answer(sessionId, text, current?.id, requestKey)
       if (out.session) {
         setSession(out.session)
         setIndex(out.session.state?.index ?? 0)
@@ -515,6 +518,20 @@ export default function LiveInterview({ sessionId }: { sessionId: string }) {
       // Put the text back so a rejected submit never loses what the user typed.
       setDraft((prev) => (prev ? prev : text))
       setMessages((prev) => prev.filter((m) => !m.id.startsWith('local-')))
+      // A stream that broke after text arrived is not a failed submit: the model answered
+      // partway. Say how much came through so the user can decide to retry instead of staring
+      // at a generic error with the draft restored.
+      if (err?.data?.code === 'provider_midstream' || err?.code === 'provider_midstream') {
+        const chars = Number(err?.data?.partialChars ?? err?.partialChars ?? 0)
+        toast({
+          title: '回答在生成中断开了',
+          desc: chars
+            ? __tf('服务商在生成 {n} 字后断开。这一题的作答没有计入评分，可以重试。', { n: chars })
+            : __t('服务商在生成过程中断开。这一题的作答没有计入评分，可以重试。'),
+        })
+        setBusy(false)
+        return
+      }
       if (err?.status === 409) {
         toast({ title: err?.data?.code === 'question_moved' ? '题目已切换' : '正在处理上一条作答', desc: String(err?.message ?? '').slice(0, 160) })
         // Sync to whatever the server considers current.
@@ -533,7 +550,7 @@ export default function LiveInterview({ sessionId }: { sessionId: string }) {
   const askHint = async () => {
     try {
       setBusy(true)
-      const out = await api.hint(sessionId)
+      const out = await api.hint(sessionId, newRequestKey())
       setHintLevel(out.level)
       if (out.session) setSession(out.session)
     } catch (err: any) {

@@ -4,12 +4,10 @@
  */
 import { z } from 'zod'
 import { config } from './config'
-import { json } from './db'
 import { runtime } from './runtime'
 import { ProfileAuth } from './auth'
 import { ocrDeepSeek, ocrPagesToText } from './capabilities/ocr'
 import { maskHiddenTests, sessionDto } from './dto'
-import type { SessionState } from './kernel/types'
 
 /**
  * In-flight request counter. `server.close()` from @hono/node-server resolves without

@@ -48,7 +48,7 @@ server/
   api.ts           962 行 · 中间件、错误映射、健康检查、Profile 与 MCP 入口、挂载各路由
   http.ts         192 行 · 共享依赖：runtime、token 签发、profileOf、sessionDto、readJson
   routes/
-    sessions.ts    691 行 · 开始/作答/提示/暂停/代码/评分/报告/导出
+    sessions.ts     729 行 · 开始/作答/提示/暂停/代码/评分/报告/导出
     knowledge.ts    717 行 · 私有库、考点、共享库、评测集、导入、审计
     runs.ts         486 行 · run 检查点、重放、SSE
     providers.ts   334 行 · 供应商、能力路由、TTS/ASR 设置、端口
@@ -64,7 +64,7 @@ server/
     resume-structure.ts    · PDF 简历的模型结构化（失败不影响导入）
 ```
 
-拆分前 `api.ts` 是 2962 行。每个路由模块只依赖 `http.ts`，没有互相引用；`register*(app)` 在 `api.ts` 里按顺序挂载，路由行为与拆分前逐条一致（250 项测试覆盖）。
+拆分前 `api.ts` 是 2962 行。每个路由模块只依赖 `http.ts`，没有互相引用；`register*(app)` 在 `api.ts` 里按顺序挂载，路由行为与拆分前逐条一致（251 项测试覆盖）。
 
 ## 4. 会话生命周期（当前实现）
 
@@ -126,7 +126,7 @@ answer ─► 分析 ∥ 评分 ─► followup（≤2）│ next ─► 下一�
 | ② | KB 向量检索每次全表扫描并双重计算余弦 | **已完成**：有界 top-200 紧凑扫描，候选只在水化两腿并集；标题加权 + 救援式向量腿（见 `RESEARCH.md`） |
 | ③ | SSE 每个事件一次 flush | **已完成**：整批一次写入，帧语义不变 |
 | ④ | 客户端类型与服务端 schema 各写一遍 | **已完成**：`shared/contracts.ts` 描述线格式，运行时用真实 DTO 校验，编译期用 `src/api/contract-guard.ts` 逐字段断言。上手即抓出 3 个「UI 读的字段服务端没有」的缺陷 |
-| ⑤ | provider 断流后只能整轮重试 | 待做：需要按 provider 能力实现续写或幂等重放，否则会产生重复内容 |
+| ⑤ | provider 断流后只能整轮重试 | **已完成（保守路径）**：断流带 `partialChars` 明确告知（UI 显示「生成 N 字后断开，本题未计分，可重试」）；昂贵的 POST 支持 `Idempotency-Key`，重放返回首次结果、不重复作答与计费。真正的**续写**仍需 provider 级支持，未做 |
 | ⑥ | 前端测试只覆盖传输与路由 | **已完成（部分）**：SSE 分帧/重连/401 与 hash 路由已覆盖；组件级渲染仍靠 E2E |
 | ⑦ | 只有预算检查，没有并发闸门 | **已完成**：预算在计费时刻生效；`IFG_MAX_CONCURRENT_SESSIONS` 限制跨会话并发 |
 | ⑧ | 候选代码只有进程级隔离 | **已完成**：进程组 + seatbelt（禁网、禁读写数据目录），四语言实测可用 |

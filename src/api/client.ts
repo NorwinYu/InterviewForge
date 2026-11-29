@@ -301,9 +301,18 @@ export const api = {
   retrySession: (id: string, sameQuestions = true) => request<RetryResponse>(`/sessions/${id}/retry`, { method: 'POST', body: JSON.stringify({ sameQuestions }) }),
   session: (id: string) => request<SessionResponse>(`/sessions/${id}`),
   start: (config: SessionConfig) => request<StartResponse>('/sessions', { method: 'POST', body: JSON.stringify({ config }) }),
-  answer: (id: string, text: string, questionId?: string) =>
-    request<AnswerResponse>(`/sessions/${id}/answers`, { method: 'POST', body: JSON.stringify({ text, inputMode: 'text', questionId }) }),
-  hint: (id: string) => request<HintResponse>(`/sessions/${id}/hints`, { method: 'POST', body: '{}' }),
+  answer: (id: string, text: string, questionId?: string, requestKey?: string) =>
+    request<AnswerResponse>(`/sessions/${id}/answers`, {
+      method: 'POST',
+      body: JSON.stringify({ text, inputMode: 'text', questionId }),
+      headers: requestKey ? { 'idempotency-key': requestKey } : undefined,
+    }),
+  hint: (id: string, requestKey?: string) =>
+    request<HintResponse>(`/sessions/${id}/hints`, {
+      method: 'POST',
+      body: '{}',
+      headers: requestKey ? { 'idempotency-key': requestKey } : undefined,
+    }),
   end: (id: string) => request<EndResponse>(`/sessions/${id}/end`, { method: 'POST', body: '{}' }),
   pause: (id: string) => request<StateResponse>(`/sessions/${id}/pause`, { method: 'POST', body: '{}' }),
   compareResumes: (from: string, to: string) => request<ResumeCompareResponse>(`/resumes/compare?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`),
@@ -641,6 +650,21 @@ export interface LiveEvent {
   audience?: string
   type: string
   [key: string]: any
+}
+
+
+/**
+ * Idempotency key for one user action.
+ *
+ * The caller generates it once per submit and reuses it if that submit is retried; a fresh
+ * submit gets a fresh key. `crypto.randomUUID` is available in every browser this app targets.
+ */
+export function newRequestKey(): string {
+  try {
+    return crypto.randomUUID()
+  } catch {
+    return `k_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`
+  }
 }
 
 /** Minimal SSE client over fetch, because EventSource cannot set the profile header. */
