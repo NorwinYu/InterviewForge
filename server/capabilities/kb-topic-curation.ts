@@ -19,6 +19,32 @@ import { listStoredTopics, mergeTopics, updateTopic } from './kb-topics-store'
  *    that will see them, so the UI can warn before anything leaves the machine.
  */
 
+/** Databases created while migration 7 was shadowed by 8 (a bad declaration order, fixed
+ * in db.ts) can reach user_version 8 without `kb_topic_proposals`. Repair it once per
+ * process, idempotently, at the entry point every caller uses anyway. */
+const repaired = new WeakSet<ProfileStore>()
+function ensureProposalsTable(store: ProfileStore) {
+  if (repaired.has(store)) return
+  repaired.add(store)
+  const exists = store.db.prepare("SELECT COUNT(*) AS n FROM sqlite_master WHERE type='table' AND name='kb_topic_proposals'").get() as { n: number }
+  if (exists.n) return
+  store.db.exec(`
+CREATE TABLE IF NOT EXISTS kb_topic_proposals (
+  id TEXT PRIMARY KEY,
+  kind TEXT NOT NULL,
+  payload TEXT NOT NULL,
+  model TEXT,
+  provider TEXT,
+  topics_sent INTEGER NOT NULL DEFAULT 0,
+  status TEXT NOT NULL DEFAULT 'pending',
+  decided_at TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_kb_topic_proposals_status ON kb_topic_proposals(status, created_at);
+`)
+  console.log(`[topics] created missing kb_topic_proposals for ${store.profileId}`)
+}
+
 export interface TopicProposal {
   id: string
   groups: { name: string; members: string[]; reason: string }[]
@@ -136,6 +162,7 @@ export function saveProposal(
 }
 
 export function listProposals(store: ProfileStore, limit = 10): TopicProposal[] {
+  ensureProposalsTable(store)
   const rows = store.db.prepare("SELECT * FROM kb_topic_proposals WHERE status = 'pending' ORDER BY created_at DESC LIMIT ?").all(limit) as any[]
   return rows.map((row) => {
     const payload = JSON.parse(row.payload) as Omit<TopicProposal, 'id' | 'createdAt'>
@@ -144,6 +171,7 @@ export function listProposals(store: ProfileStore, limit = 10): TopicProposal[] 
 }
 
 export function dropProposal(store: ProfileStore, id: string): boolean {
+  ensureProposalsTable(store)
   const row = store.db.prepare('SELECT * FROM kb_topic_proposals WHERE id = ?').get(id) as any
   if (!row || row.status !== 'pending') return false
   store.db.prepare("UPDATE kb_topic_proposals SET status = 'rejected', decided_at = ? WHERE id = ?").run(nowIso(), id)
@@ -155,6 +183,7 @@ export function dropProposal(store: ProfileStore, id: string): boolean {
  * identical to the user clicking them one by one — and every merge stays undoable.
  */
 export function acceptProposal(store: ProfileStore, id: string): { merges: number; renames: number; hidden: number } | null {
+  ensureProposalsTable(store)
   const row = store.db.prepare('SELECT * FROM kb_topic_proposals WHERE id = ?').get(id) as any
   if (!row || row.status !== 'pending') return null
   const proposal = JSON.parse(row.payload) as Omit<TopicProposal, 'id' | 'createdAt'>
@@ -189,6 +218,7 @@ export async function proposeCuration(
   store: ProfileStore,
   input: { profileId: string; collectionIds?: string[]; theme?: string; limit?: number },
 ): Promise<{ proposal: TopicProposal | null; preview: CuratePreview; error?: string }> {
+  ensureProposalsTable(store)
   const preview = curatePreview(store, input)
   if (preview.topics.length < 2) return { proposal: null, preview, error: '考点太少，不需要整理' }
 

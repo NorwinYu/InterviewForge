@@ -12,6 +12,9 @@ process.env.IFG_SEED_DEMO = '1'
 process.env.IFG_PORT = '0'
 
 const { Runtime } = await import('../runtime')
+const db = await import('../db')
+const { ProfileStore } = await import('../store/profile-store')
+const { closeDbs } = await import('../db')
 const { ProvenanceLedger } = await import('../kernel/provenance')
 const { ProfileAuth } = await import('../auth')
 const { buildTools, ToolRuntime } = await import('../kernel/tools')
@@ -2379,4 +2382,26 @@ test('kb topics: a model proposal is validated before it can touch the tree', ()
   // A name that is a sentence is truncated to a label.
   const long = curation.validateCuration({ groups: [{ name: '这是一个非常非常长的合并后名称超过二十四个字符限制', members: ['a', 'b'] }] }, topics)
   assert.ok(long!.groups[0].name.length <= 24)
+})
+
+test('migrations run in ascending order and the proposals table self-heals', () => {
+  const { APP_MIGRATIONS } = db as any
+  const versions = APP_MIGRATIONS.map((m: any) => m.version)
+  for (let i = 1; i < versions.length; i += 1) {
+    assert.ok(versions[i] > versions[i - 1], `migration ${versions[i]} declared after ${versions[i - 1]}: a later version shadows the skipped one forever`)
+  }
+  // A database that reached user_version 8 while migration 7 was shadowed has no
+  // kb_topic_proposals; the curation entry points must repair it, not 500.
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ifg-proposals-'))
+  const { openProfileDbs } = db as any
+  fs.mkdirSync(path.join(dir, 'profiles/probe'), { recursive: true })
+  const { app } = openProfileDbs('probe')
+  app.exec('DROP TABLE kb_topic_proposals')
+  app.pragma('user_version = 8') // simulate the shadowed state exactly
+  const store = new ProfileStore('probe', app, app)
+  assert.equal(curation.listProposals(store, 5).length, 0, 'a missing table is repaired on read')
+  const row = app.prepare("SELECT COUNT(*) AS n FROM sqlite_master WHERE type='table' AND name='kb_topic_proposals'").get() as any
+  assert.equal(row.n, 1)
+  closeDbs(app, app)
+  fs.rmSync(dir, { recursive: true, force: true })
 })

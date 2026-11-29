@@ -613,20 +613,6 @@ CREATE INDEX IF NOT EXISTS idx_kb_topic_merges_decision ON kb_topic_merges(decis
     },
   },
   {
-    version: 8,
-    note: 'kb_fts splits heading and text so bm25 can weight a title hit above a body hit',
-    up: (db) => {
-      const row = db.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='kb_fts'").get() as { sql?: string } | undefined
-      if (row?.sql && row.sql.includes('search_text')) {
-        db.exec('DROP TABLE kb_fts')
-        db.exec("CREATE VIRTUAL TABLE kb_fts USING fts5(chunk_id UNINDEXED, heading, text, tokenize = 'unicode61')")
-        // Rows are rebuilt lazily by the first search after the upgrade (see ensureFtsShape
-        // in capabilities/kb.ts): the tokenizer lives there, and duplicating it here would
-        // let the two copies drift.
-      }
-    },
-  },
-  {
     version: 7,
     note: 'model-proposed topic curation, reviewable before it is applied',
     up: (db) => {
@@ -647,6 +633,20 @@ CREATE TABLE IF NOT EXISTS kb_topic_proposals (
 );
 CREATE INDEX IF NOT EXISTS idx_kb_topic_proposals_status ON kb_topic_proposals(status, created_at);
 `)
+    },
+  },
+  {
+    version: 8,
+    note: 'kb_fts splits heading and text so bm25 can weight a title hit above a body hit',
+    up: (db) => {
+      const row = db.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='kb_fts'").get() as { sql?: string } | undefined
+      if (row?.sql && row.sql.includes('search_text')) {
+        db.exec('DROP TABLE kb_fts')
+        db.exec("CREATE VIRTUAL TABLE kb_fts USING fts5(chunk_id UNINDEXED, heading, text, tokenize = 'unicode61')")
+        // Rows are rebuilt lazily by the first search after the upgrade (see ensureFtsShape
+        // in capabilities/kb.ts): the tokenizer lives there, and duplicating it here would
+        // let the two copies drift.
+      }
     },
   },
 ]
