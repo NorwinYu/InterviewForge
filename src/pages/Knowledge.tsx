@@ -407,7 +407,7 @@ export default function Knowledge() {
         setImportResult(out)
         setImportStep(4)
         await loadLive()
-        toast({ title: '网址导入完成', desc: `${out.snapshot} · ${out.chunks.length} 个片段`, tone: 'ok' })
+        toast({ title: '网址导入完成', desc: `${out.snapshot} · ${out.chunks} 个片段`, tone: 'ok' })
         return
       }
       if (importFile) {

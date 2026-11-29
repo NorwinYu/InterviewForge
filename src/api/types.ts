@@ -1068,3 +1068,392 @@ export interface SharedReindexResponse {
   chunks: number
   collections: string[]
 }
+
+/** ---------------- ASR, code quota/pool, auth tokens, egress ---------------- */
+
+export interface AsrBenchRow {
+  file: string
+  reference: string
+  hypothesis: string
+  cer: number
+  engine: string
+  referenceChars: number
+  terms: string[]
+  termHits: string[]
+  termAccuracy: number
+  latencyMs: number
+  error?: string
+}
+
+/** `GET /asr/bench?dir=` — the CLI benchmark, exposed so the VoiceTab button is real. */
+export interface AsrBenchResponse {
+  ok: boolean
+  dir: string
+  files: number
+  scored: number
+  cer: number
+  termAccuracy: number
+  latencyMs: number
+  rows: AsrBenchRow[]
+}
+
+/** The summary VoiceTab stores via `PUT /asr/bench/last`. */
+export interface AsrBenchSummary {
+  at: string
+  dir: string
+  cer: number
+  termAccuracy: number
+  latencyMs: number
+  files: number
+  rows?: Partial<AsrBenchRow>[]
+}
+
+export interface AsrCorrection {
+  from: string
+  to: string
+  kind: 'map' | 'term' | 'acronym'
+}
+
+export interface AsrTranscribeResponse {
+  text: string
+  engine: string
+  locale: string
+  editable: boolean
+  durationSec: number
+  recordingId: string | null
+  corrections: AsrCorrection[]
+}
+
+export interface CodeLanguagesResponse {
+  languages: { python: boolean; javascript: boolean; cpp: boolean; java: boolean }
+}
+
+export interface CodePoolStatus {
+  size: number
+  target: number
+}
+
+export interface CodeQuotaSnapshot {
+  policy: { maxRunsPerWindow: number; windowMs: number; maxConcurrent: number }
+  runsInWindow: number
+  remaining: number
+  active: number
+  totalMs: number
+  resetAt: string | null
+}
+
+export interface ProfileTokenRow {
+  jti: string
+  profile_id: string
+  issued_at: string
+  expires_at: string
+  revoked_at: string | null
+  user_agent: string | null
+  ip: string | null
+  last_seen_at: string | null
+  /** Added by the route. */
+  current: boolean
+  active: boolean
+}
+
+export interface RotateTokenResponse {
+  ok: boolean
+  token: string
+  expiresAt: string
+  tokenVersion: number
+}
+
+export interface EgressRow {
+  id: string
+  session_id: string | null
+  destination: string
+  data_class: string
+  bytes: number
+  at: string
+}
+
+/** ---------------- Admin: jobs, audit, exports, runtime ---------------- */
+
+export interface JobRunRow {
+  id: string
+  job: string
+  started_at: string
+  finished_at: string | null
+  status: string
+  detail: string | null
+}
+
+export interface JobsStatus {
+  running: boolean
+  last: JobRunRow | null
+  nextRun: string | null
+  intervalHours: number
+  inboxRunning: boolean
+  inboxLast: JobRunRow | null
+  inboxNextRun: string | null
+  inboxIntervalMinutes: number
+  watchedDirs: string[]
+}
+
+export interface AdminJobsResponse extends JobsStatus {
+  history: JobRunRow[]
+}
+
+/** `POST /admin/jobs/run` / `/inbox` / `/:id/retry`: the run's own result plus the new status. */
+export interface JobRunResponse {
+  ok: boolean
+  message?: string
+  results?: Record<string, unknown>
+  status: JobsStatus
+}
+
+export interface AuditRow {
+  id: number
+  at: string
+  actor: string | null
+  action: string
+  target: string | null
+  detail: string | null
+}
+
+export interface AdminAuditResponse {
+  audit: AuditRow[]
+  total: number
+  limit: number
+  offset: number
+}
+
+export interface AdminExportsResponse {
+  exports: { name: string; bytes: number; createdAt: string }[]
+}
+
+export interface AdminRuntimeInfo {
+  node: string
+  platform: string
+  asr: { engine: string; configured: boolean; model: string }
+  tts: { available: boolean; voice: string; rate: number }
+  embedding: { modelDir: string | null; modelFile: string | null; command: string; executable: string | null; onnxruntime: string | null; dims: number | null }
+  rerank: { command: string; executable: string | null; enabled: boolean }
+  ocr: { engine: string; configured: boolean; command: string; executable: string | null }
+  python: { pyodide: string | null; quota: CodeQuotaSnapshot; pool: CodePoolStatus }
+  providers: { id: string; protocol: string; enabled: boolean; hasKey: boolean }[]
+}
+
+export interface RuntimeProbeResponse {
+  ok: boolean
+  kind: 'asr' | 'embed' | 'tts' | 'search' | 'fetch'
+  latencyMs: number
+  detail: string
+}
+
+/** Settings are stored as TEXT; every value arrives as a string. */
+export interface AdminSettingsResponse {
+  settings: {
+    allowMemberCreate: string
+    costBudgetUsd: string
+    sessionBudgetUsd: string
+    embedCommand: string
+    ttsVoice: string
+    ttsRate: string
+    rerankCommand: string
+    ocrCommand: string
+  }
+}
+
+/** ---------------- Profiles, onboarding, system storage ---------------- */
+
+export interface AdminProfileSummary {
+  id: string
+  name: string
+  role: 'admin' | 'member'
+  title: string
+}
+
+export interface CreateProfileResponse {
+  ok: boolean
+  profile: AdminProfileSummary
+}
+
+/** The raw provider row `createProvider` returns — not the sanitised list shape. */
+export interface CreatedProviderRow {
+  id: string
+  name: string
+  protocol: string
+  base_url: string | null
+  key_ref: string | null
+  /** JSON-encoded string[] as stored. */
+  capabilities: string
+  scope: string
+  enabled: number
+  created_at: string
+}
+
+export interface OnboardingResponse {
+  ok: boolean
+  profile: AdminProfileSummary
+  token: string
+  expiresAt: string
+}
+
+export interface SystemStorageResponse {
+  dataDir: string
+  host: { port: number; url: string }
+  version: string
+  node: string
+  system: number
+  shared: number
+  models: number
+  exports: number
+  profiles: { id: string; name: string; app: number; lineage: number; total: number }[]
+  total: number
+}
+
+/** ---------------- Retrieval eval, KB maintenance, web snapshots, misc ---------------- */
+
+export interface GoldenQuery {
+  query: string
+  relevant: string[]
+}
+
+export interface EvalQueryResult {
+  query: string
+  recall: number
+  reciprocalRank: number
+  hits: { id: string; score: number; relevant: boolean }[]
+}
+
+export interface RetrievalEval {
+  queries: number
+  topK: number
+  recall: number
+  mrr: number
+  hitRate: number
+  results: EvalQueryResult[]
+}
+
+export interface EvalSetSummary {
+  id: string
+  name: string
+  collectionId: string | null
+  queries: number
+  createdAt: string
+}
+
+export interface EvalSet {
+  id: string
+  name: string
+  collectionId: string | null
+  golden: GoldenQuery[]
+  createdAt: string
+}
+
+export interface EvalRunRow {
+  id: string
+  set_id: string
+  name: string
+  top_k: number
+  recall: number
+  mrr: number
+  hit_rate: number
+  created_at: string
+}
+
+export interface KbEvalSetsResponse {
+  sets: EvalSetSummary[]
+  runs: EvalRunRow[]
+}
+
+export interface RunEvalSetResponse extends RetrievalEval {
+  ok: boolean
+  runId: string
+  setName: string
+}
+
+export interface JudgeCalibrationResponse {
+  calibration: {
+    labels: number
+    matched: number
+    missing: number
+    mae: number
+    bias: number
+    maxError: number
+    correlation: number
+    rows: { sessionId: string; questionId: string; human: number; model: number; delta: number }[]
+  }
+}
+
+export interface KbSyncResponse {
+  ok: boolean
+  scanned: number
+  imported: number
+  skipped: number
+  changed: string[]
+}
+
+export interface KbReindexResponse {
+  ok: boolean
+  chunks: number
+  collections: number
+}
+
+export interface KbSharedAuditRow {
+  id: string
+  at: string
+  actor: string
+  action: string
+  collection_id: string | null
+  target: string | null
+  detail: string | null
+  /** Joined in the route. */
+  actor_name: string
+  collection_name: string
+}
+
+export interface WebSnapshotRow {
+  id: string
+  url: string
+  title: string
+  fetched_at: string
+  chars: number
+}
+
+export interface WebSnapshotDetail extends WebSnapshotRow {
+  text: string
+}
+
+export interface JdAnalysis {
+  score: number
+  matched: string[]
+  missing: string[]
+  suggestions: string[]
+  resumeId: string | null
+}
+
+export interface CoachQuestionResponse {
+  ok: boolean
+  reply: string
+  missing: string[]
+}
+
+export interface AssistantReply {
+  paragraphs: string[]
+  bullets: string[]
+  cites: string[]
+}
+
+export interface AssistantChatResponse {
+  reply: AssistantReply
+  engine: 'deterministic' | 'llm'
+}
+
+export interface EmbedInfoResponse {
+  configured: boolean
+  dir: string | null
+  active: boolean
+  info: unknown
+  commandFallback: boolean
+  identity: { kind: string; dims: number }
+  indexedDims: number
+  fallbacks: string[]
+  mismatch: boolean
+}

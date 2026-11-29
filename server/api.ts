@@ -26,7 +26,7 @@ import { deepseekFetch, deepseekSearch } from './capabilities/web'
 import { LocalOnnxEmbedder } from './capabilities/local-embed'
 import { embeddingIdentity, indexEmbeddingDims, localEmbeddingFallbacks, localEmbeddingInfo } from './capabilities/kb'
 import { exportProfile, importProfile } from './capabilities/backup'
-import { characterErrorRate } from './capabilities/asr-bench'
+import { asrBench, characterErrorRate } from './capabilities/asr-bench'
 import { transcribeDeepSeek } from './capabilities/asr'
 import { synthesizeSpeech } from './capabilities/tts'
 import { languageAvailability } from './capabilities/code-multi'
@@ -447,6 +447,34 @@ app.put('/api/v1/admin/settings', async (c) => {
   }
   rt.system.audit('admin', 'settings.update', 'system', Object.keys(saved).join(','))
   return c.json({ ok: true, settings: saved })
+})
+
+/**
+ * Run the ASR engine over a directory of audio files with sibling `.txt` references.
+ *
+ * The VoiceTab button used to call this and get a 404 — the capability existed (the CLI uses
+ * it) but no route was ever registered, which is the same "button without endpoint" class the
+ * audit kept finding, one layer earlier (client method without route). Admin-only: reading
+ * an arbitrary directory is the machine owner's call.
+ */
+app.get('/api/v1/asr/bench', async (c) => {
+  adminProfile(c)
+  const dir = c.req.query('dir') ?? ''
+  if (!dir.trim()) return c.json({ code: 'bad_request', message: 'dir is required', retryable: false }, 400)
+  if (!fs.existsSync(dir) || !fs.statSync(dir).isDirectory()) {
+    return c.json({ code: 'bad_request', message: `目录不存在：${dir}`, retryable: false }, 400)
+  }
+  const audioExt = /\.(wav|mp3|m4a|webm|ogg|flac|aiff)$/i
+  if (!fs.readdirSync(dir).some((f) => audioExt.test(f))) {
+    return c.json({ code: 'bad_request', message: '该目录没有音频文件（wav/mp3/m4a/webm/ogg/flac/aiff）', retryable: false }, 400)
+  }
+  const key = rt.system.providerKey('deepseek')
+  if (!key) return c.json({ code: 'bad_request', message: '未配置 DeepSeek Key，无法评测', retryable: false }, 400)
+  const provider = rt.system.getProvider('deepseek')!
+  const out = await asrBench(dir, (buffer, filename) =>
+    transcribeDeepSeek({ baseUrl: provider.base_url ?? 'https://api.deepseek.com/v1', apiKey: key }, { buffer, filename }),
+  )
+  return c.json({ ok: true, dir, ...out })
 })
 
 app.get('/api/v1/asr/bench/last', (c) => {

@@ -4,6 +4,13 @@
 
 ## [Unreleased]
 
+### Fixed
+- **「运行引擎评测」按钮是个死按钮**：VoiceTab 调用的 `GET /asr/bench?dir=` 在服务端**从未存在**（能力在 `asr-bench.ts` 里、CLI 一直在用，路由却没注册）——点了只会得到 404。现在补上路由（仅管理员，目录与音频格式校验、复用 CLI 同一套评测），实测：无 dir / 目录不存在 / 无音频 / 正常音频四种路径都返回真实结果（静音样本诚实地报「DeepSeek ASR 未返回文本」）。
+- **API client 的 `request<any>` 清零**：剩余 50 个端点逐字段对照服务端补完类型（admin/jobs·audit·runtime·settings、profiles CRUD·onboarding·storage、eval 组、共享库组、ASR·code·auth·egress、web 快照·JD·coach·assistant）。这批又抓出两处真缺陷：
+  - 网址导入的 toast 读 `out.chunks.length`——服务端返回的 `chunks` 是**数字**，页面一直显示「undefined 个片段」；
+  - `api.agents()` 指向不存在的 `/api/v1/agents`，且无人调用——直接删除。
+
+
 ### Security
 - **外部审查的 13 项缺陷全部修复**（按严重度逐级）：
   - **边界**：SSRF 重定向改为逐跳复检（原实现只校验初始 URL，302 即可打内网）；`IFG_TOKEN` 未设置时改为**拒绝**（原 `undefined !== undefined` 恒过）；请求体上限覆盖 chunked 编码；开发模式封堵客户端伪造 `x-ifg-profile` 提权；备份恢复拒绝 tar 内符号链接；录音路径校验以 Profile 目录为基准。

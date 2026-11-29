@@ -87,6 +87,45 @@ import type {
   SharedImportResponse,
   SharedSyncResponse,
   SharedReindexResponse,
+
+  EgressRow,
+  ProfileTokenRow,
+  RotateTokenResponse,
+  CodePoolStatus,
+  CodeLanguagesResponse,
+  CodeQuotaSnapshot,
+  AsrBenchResponse,
+  AsrBenchSummary,
+  AsrTranscribeResponse,
+
+  AdminJobsResponse,
+  AdminExportsResponse,
+  AdminAuditResponse,
+  JobRunResponse,
+  AdminRuntimeInfo,
+  RuntimeProbeResponse,
+  AdminSettingsResponse,
+
+  SystemStorageResponse,
+  OnboardingResponse,
+  CreateProfileResponse,
+  CreatedProviderRow,
+
+  WebSnapshotRow,
+  WebSnapshotDetail,
+  KbEvalSetsResponse,
+  EvalSet,
+  RunEvalSetResponse,
+  JudgeCalibrationResponse,
+  EmbedInfoResponse,
+  GoldenQuery,
+  RetrievalEval,
+  KbSharedAuditRow,
+  JdAnalysis,
+  CoachQuestionResponse,
+  AssistantChatResponse,
+  KbSyncResponse,
+  KbReindexResponse,
 } from './types'
 
 const BASE = '/api/v1'
@@ -170,10 +209,10 @@ async function postForm(path: string, form: FormData): Promise<any> {
 }
 
 export const api = {
-  storage: () => request<any>('/system/storage'),
+  storage: () => request<SystemStorageResponse>('/system/storage'),
   health: () => request<HealthResponse>('/health'),
   onboarding: async (input: { name: string; title?: string; pin?: string }) => {
-    const out = await request<any>('/onboarding', { method: 'POST', body: JSON.stringify(input) })
+    const out = await request<OnboardingResponse>('/onboarding', { method: 'POST', body: JSON.stringify(input) })
     try {
       window.localStorage.setItem('ifg-profile-token', out.token)
       window.localStorage.setItem('ifg-profile', out.profile.id)
@@ -198,9 +237,13 @@ export const api = {
   },
   me: () => request<MeResponse>('/auth/me'),
   usage: (since?: string) => request<UsageResponse>(`/usage${since ? `?since=${encodeURIComponent(since)}` : ''}`),
-  egress: () => request<any>('/egress'),
-  tokens: () => request<any>('/auth/tokens'),
-  revokeDevice: (jti: string) => request<any>(`/auth/tokens/${jti}/revoke`, { method: 'POST', body: '{}' }),
+  egress: () => request<{ egress: EgressRow[] }>('/egress'),
+  tokens: () => request<{ tokens: ProfileTokenRow[] }>('/auth/tokens'),
+  revokeDevice: (jti: string) =>
+    request<{ ok: boolean; currentRevoked: boolean; tokens: ProfileTokenRow[] }>(`/auth/tokens/${jti}/revoke`, {
+      method: 'POST',
+      body: '{}',
+    }),
   mcpServers: () => request<{ servers: McpServerRow[] }>('/mcp/servers'),
   addMcpServer: (input: { name: string; url: string; token?: string }) =>
     request<{ server: McpServerRow }>('/mcp/servers', { method: 'POST', body: JSON.stringify(input) }),
@@ -219,7 +262,7 @@ export const api = {
   reject: (id: string, note = 'rejected') =>
     request<{ ok: boolean; approval: ToolApprovalRow | null }>(`/approvals/${id}/reject`, { method: 'POST', body: JSON.stringify({ note }) }),
   rotateToken: async () => {
-    const out = await request<any>('/auth/rotate', { method: 'POST', body: '{}' })
+    const out = await request<RotateTokenResponse>('/auth/rotate', { method: 'POST', body: '{}' })
     try {
       window.localStorage.setItem('ifg-profile-token', out.token)
       notifyAuth()
@@ -229,7 +272,7 @@ export const api = {
     return out
   },
   revokeToken: async () => {
-    const out = await request<any>('/auth/revoke', { method: 'POST', body: '{}' })
+    const out = await request<{ ok: boolean; tokenVersion: number }>('/auth/revoke', { method: 'POST', body: '{}' })
     try {
       window.localStorage.removeItem('ifg-profile-token')
       notifyAuth()
@@ -246,9 +289,9 @@ export const api = {
       /* ignore */
     }
   },
-  agents: () => request<any>('/agents'),
   bootstrap: () => request<BootstrapResponse>('/bootstrap'),
-  assistantChat: (message: string) => request<any>('/assistant/chat', { method: 'POST', body: JSON.stringify({ message }) }),
+  assistantChat: (message: string) =>
+    request<AssistantChatResponse>('/assistant/chat', { method: 'POST', body: JSON.stringify({ message }) }),
   overview: () => request<OverviewResponse>('/overview'),
   searchSessions: (q: string) => request<{ sessions: SessionRow[] }>(`/sessions/search?q=${encodeURIComponent(q)}`),
   sessions: (archived = false) => request<SessionsResponse>(`/sessions${archived ? '?archived=1' : ''}`),
@@ -312,9 +355,9 @@ export const api = {
   compareVersions: (id: string, from: number, to: number) =>
     request<VersionCompareResponse>(`/sessions/${id}/versions/compare?from=${from}&to=${to}`),
   timeline: (id: string, audience: 'candidate' | 'debug' = 'debug') => request<{ events: TimelineEvent[] }>(`/sessions/${id}/timeline?audience=${audience}`),
-  codePool: () => request<any>('/code/pool'),
-  codeLanguages: () => request<any>('/code/languages'),
-  codeQuota: () => request<any>('/code/quota'),
+  codePool: () => request<CodePoolStatus>('/code/pool'),
+  codeLanguages: () => request<CodeLanguagesResponse>('/code/languages'),
+  codeQuota: () => request<CodeQuotaSnapshot>('/code/quota'),
   pricing: () => request<PricingResponse>('/settings/pricing'),
   savePricing: (body: { ttsPer1kChars?: number; asrPerMinute?: number }) =>
     request<{ ok: boolean; voice: VoicePrices }>('/settings/pricing', { method: 'PUT', body: JSON.stringify(body) }),
@@ -345,13 +388,15 @@ export const api = {
     request<{ ok: boolean; topic: StoredTopic }>('/kb/topics/merge', { method: 'POST', body: JSON.stringify({ intoId, fromId }) }),
   updateKbTopic: (id: string, patch: { displayName?: string; status?: 'active' | 'ignored'; importance?: number; note?: string }) =>
     request<{ ok: boolean; topic: StoredTopic }>(`/kb/topics/${id}`, { method: 'PATCH', body: JSON.stringify(patch) }),
-  resetCodeQuota: () => request<any>('/code/quota/reset', { method: 'POST', body: '{}' }),
+  resetCodeQuota: () => request<{ ok: boolean }>('/code/quota/reset', { method: 'POST', body: '{}' }),
   code: (id: string, code: string, language: 'python' | 'javascript' | 'cpp' | 'java' = 'python') => request<CodeRunResponse>(`/sessions/${id}/code`, { method: 'POST', body: JSON.stringify({ code, language }) }),
-  asrBenchLast: () => request<any>('/asr/bench/last'),
-  saveAsrBench: (result: Record<string, unknown>) => request<any>('/asr/bench/last', { method: 'PUT', body: JSON.stringify({ result }) }),
-  asrBench: (dir: string) => request<any>(`/asr/bench?dir=${encodeURIComponent(dir)}`),
-  asrCer: (reference: string, hypothesis: string) => request<any>('/asr/cer', { method: 'POST', body: JSON.stringify({ reference, hypothesis }) }),
-  asr: (id: string, text?: string) => request<any>('/asr/transcribe', { method: 'POST', body: JSON.stringify({ sessionId: id, text }) }),
+  asrBenchLast: () => request<{ result: AsrBenchSummary | null }>('/asr/bench/last'),
+  saveAsrBench: (result: AsrBenchSummary) => request<{ ok: boolean }>('/asr/bench/last', { method: 'PUT', body: JSON.stringify({ result }) }),
+  asrBench: (dir: string) => request<AsrBenchResponse>(`/asr/bench?dir=${encodeURIComponent(dir)}`),
+  asrCer: (reference: string, hypothesis: string) =>
+    request<{ cer: number }>('/asr/cer', { method: 'POST', body: JSON.stringify({ reference, hypothesis }) }),
+  asr: (id: string, text?: string) =>
+    request<AsrTranscribeResponse>('/asr/transcribe', { method: 'POST', body: JSON.stringify({ sessionId: id, text }) }),
   transcribeAudio: async (blob: Blob, sessionId: string, durationSec = 0, questionId?: string) => {
     const form = new FormData()
     form.append('audio', blob, blob.type.includes('ogg') ? 'answer.ogg' : 'answer.webm')
@@ -372,7 +417,8 @@ export const api = {
   lineageSearch: (q: string) => request<LineageSearchResponse>(`/lineage/search?q=${encodeURIComponent(q)}`),
   lineageGraph: (from?: string, depth = 2) => request<LineageGraphResponse>(`/lineage/graph?depth=${depth}${from ? `&from=${encodeURIComponent(from)}` : ''}`),
   providers: () => request<ProvidersResponse>('/providers'),
-  createProvider: (input: ProviderInput) => request<any>('/providers', { method: 'POST', body: JSON.stringify(input) }),
+  createProvider: (input: ProviderInput) =>
+    request<{ ok: boolean; provider: CreatedProviderRow }>('/providers', { method: 'POST', body: JSON.stringify(input) }),
   probeProvider: (id: string) => request<ProbeResponse>(`/providers/${id}/probe`, { method: 'POST', body: '{}' }),
   providerKeyHistory: (id: string) => request<{ history: KeyHistoryEntry[] }>(`/providers/${id}/key-history`),
   updateProviderKey: (id: string, key: string) => request<{ ok: boolean }>(`/providers/${id}`, { method: 'PUT', body: JSON.stringify({ key }) }),
@@ -381,13 +427,16 @@ export const api = {
     request<{ ok: boolean; routes: Record<string, CapabilityRoute> }>(`/capability-routes/${key}`, { method: 'PUT', body: JSON.stringify({ providerId, engine, model, locality }) }),
   heatmap: () => request<HeatmapResponse>('/heatmap'),
   kb: () => request<KbResponse>('/kb/collections'),
-  webSnapshots: (q = '') => request<any>(`/web/snapshots${q ? `?q=${encodeURIComponent(q)}` : ''}`),
-  webSnapshot: (id: string) => request<any>(`/web/snapshots/${id}`),
+  webSnapshots: (q = '') => request<{ snapshots: WebSnapshotRow[] }>(`/web/snapshots${q ? `?q=${encodeURIComponent(q)}` : ''}`),
+  webSnapshot: (id: string) => request<{ snapshot: WebSnapshotDetail }>(`/web/snapshots/${id}`),
   kbRef: (id: string) => request<KbRefResponse>(`/kb/refs/${encodeURIComponent(id)}`),
   kbSearch: (q: string, topK = 8, collection?: string) =>
     request<KbSearchResponse>(`/kb/search?q=${encodeURIComponent(q)}&topK=${topK}${collection ? `&collection=${encodeURIComponent(collection)}` : ''}`),
   kbImportUrl: (input: { url: string; collectionId: string; title?: string }) =>
-    request<any>('/kb/import-url', { method: 'POST', body: JSON.stringify(input) }),
+    request<{ ok: boolean; snapshot: string; documentId: string; chunks: number }>('/kb/import-url', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    }),
   kbImport: (input: { collectionId: string; path: string; title: string; content: string }) =>
     request<{ documentId: string; chunks: string[]; shared: boolean }>('/kb/import', { method: 'POST', body: JSON.stringify(input) }),
   kbImportFile: async (file: File, collectionId: string, useCloudOcr = false) => {
@@ -407,17 +456,20 @@ export const api = {
     request<{ ok: boolean; document: SharedDocumentRow }>(`/kb/shared/versions/${id}/restore`, { method: 'POST', body: '{}' }),
   sharedDocumentChunks: (id: string) => request<{ chunks: KbChunkRow[] }>(`/kb/shared/documents/${id}/chunks`),
   profiles: () => request<ProfilesResponse>('/profiles'),
-  runtimeInfo: () => request<any>('/admin/runtime/info'),
-  probeRuntime: (kind: 'asr' | 'embed' | 'tts' | 'search' | 'fetch') => request<any>('/admin/runtime/probe', { method: 'POST', body: JSON.stringify({ kind }) }),
-  adminSettings: () => request<any>('/admin/settings'),
-  saveAdminSettings: (settings: Record<string, string | boolean | number>) => request<any>('/admin/settings', { method: 'PUT', body: JSON.stringify(settings) }),
+  runtimeInfo: () => request<AdminRuntimeInfo>('/admin/runtime/info'),
+  probeRuntime: (kind: 'asr' | 'embed' | 'tts' | 'search' | 'fetch') =>
+    request<RuntimeProbeResponse>('/admin/runtime/probe', { method: 'POST', body: JSON.stringify({ kind }) }),
+  adminSettings: () => request<AdminSettingsResponse>('/admin/settings'),
+  saveAdminSettings: (settings: Record<string, string | boolean | number>) =>
+    request<{ ok: boolean; settings: AdminSettingsResponse['settings'] }>('/admin/settings', { method: 'PUT', body: JSON.stringify(settings) }),
   createProfile: (input: { name: string; title?: string; role?: 'admin' | 'member'; pin?: string }) =>
-    request<any>('/profiles', { method: 'POST', body: JSON.stringify(input) }),
+    request<CreateProfileResponse>('/profiles', { method: 'POST', body: JSON.stringify(input) }),
   updateProfile: (id: string, input: { name?: string; title?: string; role?: 'admin' | 'member' }) =>
-    request<any>(`/profiles/${id}`, { method: 'PATCH', body: JSON.stringify(input) }),
+    request<CreateProfileResponse>(`/profiles/${id}`, { method: 'PATCH', body: JSON.stringify(input) }),
   deleteProfile: (id: string, pin?: string) =>
-    request<any>(`/profiles/${id}`, { method: 'DELETE', body: JSON.stringify(pin ? { pin } : {}) }),
-  resetPin: (id: string, pin: string) => request<any>(`/profiles/${id}/reset-pin`, { method: 'POST', body: JSON.stringify({ pin }) }),
+    request<{ ok: boolean }>(`/profiles/${id}`, { method: 'DELETE', body: JSON.stringify(pin ? { pin } : {}) }),
+  resetPin: (id: string, pin: string) =>
+    request<{ ok: boolean }>(`/profiles/${id}/reset-pin`, { method: 'POST', body: JSON.stringify({ pin }) }),
   restoreProfile: async (id: string, file: File) => {
     const form = new FormData()
     form.append('file', file, file.name || 'backup.tar.gz')
@@ -429,26 +481,36 @@ export const api = {
     return res.blob()
   },
   kbAcl: (collectionId: string) => request<{ collectionId: string; acl: SharedAclRow[] }>(`/kb/collections/${collectionId}/acl`),
-  kbEvalSets: () => request<any>('/kb/eval/sets'),
-  saveKbEvalSet: (input: { name: string; collectionId?: string; golden: { query: string; relevant: string[] }[] }) => request<any>('/kb/eval/sets', { method: 'POST', body: JSON.stringify(input) }),
-  kbEvalSet: (id: string) => request<any>(`/kb/eval/sets/${id}`),
-  deleteKbEvalSet: (id: string) => request<any>(`/kb/eval/sets/${id}`, { method: 'DELETE' }),
-  runKbEvalSet: (id: string, topK = 5) => request<any>(`/kb/eval/sets/${id}/run`, { method: 'POST', body: JSON.stringify({ topK }) }),
-  calibrateJudge: (labels: { sessionId: string; questionId: string; score: number }[]) => request<any>('/eval/judge', { method: 'POST', body: JSON.stringify({ labels }) }),
-  embedInfo: () => request<any>('/embed/info'),
-  evalKb: (golden: { query: string; relevant: string[] }[], topK = 5, collection?: string) => request<any>('/kb/eval', { method: 'POST', body: JSON.stringify({ golden, topK, collection }) }),
+  kbEvalSets: () => request<KbEvalSetsResponse>('/kb/eval/sets'),
+  saveKbEvalSet: (input: { name: string; collectionId?: string; golden: GoldenQuery[] }) =>
+    request<{ ok: boolean; set: EvalSet }>('/kb/eval/sets', { method: 'POST', body: JSON.stringify(input) }),
+  kbEvalSet: (id: string) => request<{ set: EvalSet }>(`/kb/eval/sets/${id}`),
+  deleteKbEvalSet: (id: string) => request<{ ok: boolean }>(`/kb/eval/sets/${id}`, { method: 'DELETE' }),
+  runKbEvalSet: (id: string, topK = 5) =>
+    request<RunEvalSetResponse>(`/kb/eval/sets/${id}/run`, { method: 'POST', body: JSON.stringify({ topK }) }),
+  calibrateJudge: (labels: { sessionId: string; questionId: string; score: number }[]) =>
+    request<JudgeCalibrationResponse>('/eval/judge', { method: 'POST', body: JSON.stringify({ labels }) }),
+  embedInfo: () => request<EmbedInfoResponse>('/embed/info'),
+  evalKb: (golden: GoldenQuery[], topK = 5, collection?: string) =>
+    request<{ eval: RetrievalEval }>('/kb/eval', { method: 'POST', body: JSON.stringify({ golden, topK, collection }) }),
   exportKbAudit: async (collection?: string) => {
     const res = await fetch(`${BASE}/kb/audit/export${collection ? `?collection=${encodeURIComponent(collection)}` : ''}`, { headers: { 'x-ifg-profile': currentProfile(), ...authHeaders() } })
     if (!res.ok) throw new Error(`HTTP ${res.status}`)
     return res.blob()
   },
-  kbAudit: (collectionId?: string) => request<any>(`/kb/audit${collectionId ? `?collection=${collectionId}` : ''}`),
+  kbAudit: (collectionId?: string) =>
+    request<{ audit: KbSharedAuditRow[] }>(`/kb/audit${collectionId ? `?collection=${collectionId}` : ''}`),
   reindexShared: (collectionId?: string) =>
     request<SharedReindexResponse>(`/kb/shared/reindex${collectionId ? `?collection=${collectionId}` : ''}`, { method: 'POST', body: '{}' }),
-  reindexKb: () => request<any>('/kb/reindex', { method: 'POST', body: '{}' }),
-  analyzeJd: (jd: string, resumeId?: string) => request<any>('/jd/analyze', { method: 'POST', body: JSON.stringify({ jd, resumeId }) }),
+  reindexKb: () => request<KbReindexResponse>('/kb/reindex', { method: 'POST', body: '{}' }),
+  analyzeJd: (jd: string, resumeId?: string) =>
+    request<{ analysis: JdAnalysis }>('/jd/analyze', { method: 'POST', body: JSON.stringify({ jd, resumeId }) }),
   settingsInbox: () => request<InboxResponse>('/settings/inbox'),
-  coachQuestion: (sessionId: string, questionId: string, message: string) => request<any>(`/sessions/${sessionId}/questions/${questionId}/coach`, { method: 'POST', body: JSON.stringify({ message }) }),
+  coachQuestion: (sessionId: string, questionId: string, message: string) =>
+    request<CoachQuestionResponse>(`/sessions/${sessionId}/questions/${questionId}/coach`, {
+      method: 'POST',
+      body: JSON.stringify({ message }),
+    }),
   wrongBook: (threshold = 70) => request<WrongBookResponse>(`/review/wrong-book?threshold=${threshold}`),
   budget: () => request<BudgetResponse>('/settings/budget'),
   saveBudget: (usd: number | null) => request<{ ok: boolean; usd: number | null }>('/settings/budget', { method: 'PUT', body: JSON.stringify({ usd }) }),
@@ -456,7 +518,7 @@ export const api = {
   saveAsrGlossary: (glossary: string) => request<{ ok: boolean; glossary: string }>('/settings/asr-glossary', { method: 'PUT', body: JSON.stringify({ glossary }) }),
   saveInbox: (path: string, exclude?: string, include?: string) =>
     request<{ ok: boolean; path?: string; exclude?: string; include?: string; watchedDirs: string[] }>('/settings/inbox', { method: 'PUT', body: JSON.stringify({ path, exclude, include }) }),
-  syncKb: () => request<any>('/kb/sync', { method: 'POST', body: '{}' }),
+  syncKb: () => request<KbSyncResponse>('/kb/sync', { method: 'POST', body: '{}' }),
   syncSharedKb: () => request<SharedSyncResponse>('/kb/shared/sync', { method: 'POST', body: '{}' }),
   sharedDocuments: (collection: string) =>
     request<{ documents: SharedDocumentRow[] }>(`/kb/shared/documents?collection=${encodeURIComponent(collection)}`),
@@ -502,11 +564,14 @@ export const api = {
     const q = new URLSearchParams()
     if (params.limit) q.set('limit', String(params.limit))
     if (params.job) q.set('job', params.job)
-    return request<any>(`/admin/jobs${q.toString() ? `?${q}` : ''}`)
+    return request<AdminJobsResponse>(`/admin/jobs${q.toString() ? `?${q}` : ''}`)
   },
   exportAuditJob: (params: { q?: string; from?: string; to?: string } = {}) =>
-    request<any>('/admin/audit/export-job', { method: 'POST', body: JSON.stringify(params) }),
-  adminExports: () => request<any>('/admin/exports'),
+    request<{ ok: boolean; job: string; file: string; rows: number; bytes: number }>('/admin/audit/export-job', {
+      method: 'POST',
+      body: JSON.stringify(params),
+    }),
+  adminExports: () => request<AdminExportsResponse>('/admin/exports'),
   downloadExport: async (name: string) => {
     const res = await fetch(`${BASE}/admin/exports/${encodeURIComponent(name)}`, { headers: { 'x-ifg-profile': currentProfile(), ...authHeaders() } })
     if (!res.ok) throw new Error(`HTTP ${res.status}`)
@@ -528,11 +593,15 @@ export const api = {
     if (params.q) q.set('q', params.q)
     if (params.from) q.set('from', params.from)
     if (params.to) q.set('to', params.to)
-    return request<any>(`/admin/audit${q.toString() ? `?${q}` : ''}`)
+    return request<AdminAuditResponse>(`/admin/audit${q.toString() ? `?${q}` : ''}`)
   },
-  runJobs: () => request<any>('/admin/jobs/run', { method: 'POST', body: '{}' }),
-  retryJob: (id: string) => request<any>(`/admin/jobs/${id}/retry`, { method: 'POST', body: '{}' }),
-  runInboxSync: () => request<any>('/admin/jobs/inbox', { method: 'POST', body: '{}' }),
+  runJobs: () => request<JobRunResponse>('/admin/jobs/run', { method: 'POST', body: '{}' }),
+  retryJob: (id: string) =>
+    request<JobRunResponse | { ok: boolean; job: string; file: string; rows: number; previous: Record<string, unknown> }>(`/admin/jobs/${id}/retry`, {
+      method: 'POST',
+      body: '{}',
+    }),
+  runInboxSync: () => request<JobRunResponse>('/admin/jobs/inbox', { method: 'POST', body: '{}' }),
   activateModel: (id: string) => request<ActivateModelResponse>(`/models/${id}/activate`, { method: 'POST', body: '{}' }),
   modelCatalog: () => request<ModelCatalogResponse>('/models/catalog'),
   installModel: (id: string) => request<{ ok: boolean; model: ModelRow | null }>(`/models/catalog/${id}/install`, { method: 'POST', body: '{}' }),
