@@ -3,12 +3,13 @@
  */
 import { profileOf, readJson, rt, deepseekOcrFor } from '../http'
 import { extractTopicStats } from '../capabilities/kb-topics'
-import { acceptMerge, acceptMergesAbove, listMergeSuggestions, mergeTopics, rebuildTopics, recentMerges, rejectMerge, topicTree, undoMerge, updateTopic } from '../capabilities/kb-topics-store'
+import { acceptMerge, acceptMergesAbove, listMergeSuggestions, listStoredTopics, mergeTopics, rebuildTopics, recentMerges, rejectMerge, topicTree, undoMerge, updateTopic } from '../capabilities/kb-topics-store'
 import { acceptProposal, curatePreview, dropProposal, listProposals, proposeCuration } from '../capabilities/kb-topic-curation'
+import { embedTopicNames, hierarchyPreview, proposeHierarchy } from '../capabilities/kb-topic-hierarchy'
 import { glossaryTerms } from '../capabilities/asr-glossary'
 import { assertBudget } from '../capabilities/budget'
 import { coachQuestionReply } from '../capabilities/coach-chat'
-import { deleteDocument, embeddingIdentity, getChunk, importDocument, inboxDirFor, inboxExcludes, indexEmbeddingDims, listCollections, listDocumentChunks, listDocuments, reindexKb, searchKb, syncKbInbox } from '../capabilities/kb'
+import { deleteDocument, embedBatch, embeddingIdentity, getChunk, importDocument, inboxDirFor, inboxExcludes, indexEmbeddingDims, listCollections, listDocumentChunks, listDocuments, reindexKb, searchKb, syncKbInbox } from '../capabilities/kb'
 import { deleteEvalSet, evaluateRetrieval, getEvalSet, listEvalRuns, listEvalSets, runEvalSet, saveEvalSet } from '../capabilities/kb-eval'
 import { extractResumeText } from '../capabilities/resume-file'
 import { webFetch } from '../capabilities/web'
@@ -117,6 +118,7 @@ app.get('/api/v1/kb/topics', (c) => {
     pending: tree.pending,
     stored: tree.stored,
     counts: tree.counts,
+    groups2: tree.groups,
     kind,
     raw,
     merged,
@@ -147,6 +149,32 @@ app.get('/api/v1/kb/topics/curate/preview', (c) => {
     // The UI must be able to say this out loud before the user clicks.
     leavesMachine: Boolean(providerId),
   })
+})
+
+/** What a hierarchy run would cluster, per theme. No model call, nothing leaves the machine. */
+app.get('/api/v1/kb/topics/hierarchy/preview', (c) => {
+  const p = profileOf(c)
+  const topics = listStoredTopics(p.store).filter((t) => t.kind !== 'group')
+  const embeddings = embedTopicNames(topics, (texts) => embedBatch(texts))
+  const route = rt.system.routes()['chat.fast']
+  const providerId = route?.providerId && route.providerId !== 'mock' && rt.system.providerKey(route.providerId) ? route.providerId : null
+  const preview = hierarchyPreview(p.store, embeddings)
+  return c.json({ ...preview, providerId, model: providerId ? route.model : null, leavesMachine: Boolean(providerId) })
+})
+
+/** Cluster topic names deterministically, ask the model to name the clusters, store a proposal. */
+app.post('/api/v1/kb/topics/hierarchy', async (c) => {
+  const p = profileOf(c)
+  const topics = listStoredTopics(p.store).filter((t) => t.kind !== 'group')
+  const embeddings = embedTopicNames(topics, (texts) => embedBatch(texts))
+  const out = await proposeHierarchy({ gateway: rt.gateway }, p.store, { profileId: p.store.profileId, embeddings })
+  // The dialog renders the same preview after the run, so it carries the same provider
+  // fields — otherwise the disclosure banner flips to "no model" the moment it completes.
+  const route = rt.system.routes()['chat.fast']
+  const providerId = route?.providerId && route.providerId !== 'mock' && rt.system.providerKey(route.providerId) ? route.providerId : null
+  const preview = out.preview ? { ...out.preview, providerId, model: providerId ? route.model : null, leavesMachine: Boolean(providerId) } : null
+  if (!out.ok) return c.json({ ok: false, error: out.error, preview, parents: null }, 200)
+  return c.json({ ok: true, error: null, preview, parents: out.parents })
 })
 
 /** Ask the model to merge / rename / drop topics. It only stores a proposal. */

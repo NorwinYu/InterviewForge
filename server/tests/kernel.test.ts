@@ -2405,3 +2405,53 @@ test('migrations run in ascending order and the proposals table self-heals', () 
   closeDbs(app, app)
   fs.rmSync(dir, { recursive: true, force: true })
 })
+
+test('topic hierarchy clusters deterministically and links leaves under parents', async () => {
+  const { clusterByEmbeddings, acceptHierarchy } = await import('../capabilities/kb-topic-hierarchy')
+  const v = (a: number, b: number) => {
+    const x = new Float32Array([a, b, 0])
+    const n = Math.hypot(a, b) || 1
+    return new Float32Array([x[0] / n, x[1] / n, 0])
+  }
+  // Two tight regions plus two loners: the loners must not be dragged into a cluster.
+  const topics = [
+    { id: 'a1', name: 'A1', embedding: v(1, 0) },
+    { id: 'a2', name: 'A2', embedding: v(1, 0.02) },
+    { id: 'a3', name: 'A3', embedding: v(1, 0.04) },
+    { id: 'b1', name: 'B1', embedding: v(0, 1) },
+    { id: 'b2', name: 'B2', embedding: v(0.03, 1) },
+    { id: 'b3', name: 'B3', embedding: v(0.06, 1) },
+    { id: 'z1', name: 'Z1', embedding: v(-1, -1) },
+  ]
+  const first = clusterByEmbeddings(topics)
+  const second = clusterByEmbeddings(topics)
+  assert.deepEqual(first.clusters.map((c) => c.memberIds.sort()), second.clusters.map((c) => c.memberIds.sort()), 'clustering is deterministic')
+  assert.equal(first.clusters.length, 2)
+  assert.deepEqual(first.unclustered, ['z1'])
+  // A member appears in exactly one cluster.
+  const seen = first.clusters.flatMap((c) => c.memberIds)
+  assert.equal(new Set(seen).size, seen.length)
+
+  // Acceptance writes parent rows and links children; running it twice must not duplicate.
+  const p = rt.get('lin')
+  const before = (p.store.db.prepare("SELECT COUNT(*) AS n FROM kb_topics WHERE kind = 'group'").get() as any).n
+  const payload = {
+    parents: [
+      { id: 'g1', name: '并发与锁', theme: 'Java', memberIds: [topics[0].id, topics[1].id] },
+    ],
+    topicsSent: topics.length,
+  }
+  // Link real rows so the UPDATE has targets.
+  for (const t of topics.slice(0, 2)) {
+    p.store.db
+      .prepare("INSERT OR REPLACE INTO kb_topics(id, collection_id, theme, name, canonical_name, status, kind, importance, chunks, merged_from, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)")
+      .run(t.id, 'java', 'Java', t.name, null, 'active', 'technical', 0.5, 1, '[]', new Date().toISOString(), new Date().toISOString())
+  }
+  const one = acceptHierarchy(p.store, payload as any)
+  assert.equal(one.parents, 1)
+  assert.equal(one.linked, 2)
+  const two = acceptHierarchy(p.store, payload as any)
+  assert.equal(two.parents, 0, 're-accepting the same group reuses the row')
+  const after = (p.store.db.prepare("SELECT COUNT(*) AS n FROM kb_topics WHERE kind = 'group'").get() as any).n
+  assert.equal(after, before + 1)
+})

@@ -4,6 +4,20 @@
 
 ## [Unreleased]
 
+### Added
+- **考点分层（领域 → 学科组 → 考点）**：600 个平铺考点现在能整理成学科组，选题页按组折叠展示。设计沿用了这批研究的共识——[TopicGPT](https://huggingface.co/papers/2311.01449) 的「模型提建议、人来确认」形态，[SPARROW](https://aclanthology.org/2026.emnlp-main.1502/) 指出的分区失败模式，[TopicForest](https://www.sciencedirect.com/science/article/abs/pii/S153204642500187J) 的「嵌入聚类 + 模型只命名」分工：
+  - **聚类确定性、纯本地**：bge 嵌入考点名 → 主题内贪心凝聚（余弦 0.55、组≥3），同一数据每次结果一致，不联网、不花钱。
+  - **模型只起名**：每批 ≤60 组，只发成员考点名（不发正文），`reasoningEffort: off`；63 个组约 7 秒。
+  - **先提案、后应用**：存进 `kb_topic_proposals`（kind=`hierarchy`），知识库页确认后才写 `parent_id`；重复接受同名组复用父级行，不堆重复。
+  - 嵌入为哈希兜底时直接拒绝并提示启用向量模型——按拼写聚类没有意义。
+  - 实测：595 个考点 → 63 个组（经历 31 · POC 11 · Java 9 · AI Agent 5 …），347 个考点挂上父级；命名质量可用（「商品迁移工程」「Token 与鉴权」「分布式锁设计」）。
+
+### Fixed
+- 分层预览把上轮生成的 63 个父级行也算成「考点」（658 vs 实际 595）；
+- 分层执行后对话框的模型披露条消失（POST 返回的 preview 缺 `leavesMachine`/`providerId`），会误报「没有可用模型」；
+- 父级行曾写入伪造的集合 id `topics`，被选题页的集合过滤整批滤掉——改为按成员集合的多数派归属。
+
+
 ### Fixed
 - **迁移 7 被迁移 8 永久跳过**：添加迁移 8 时锚点选错，`APP_MIGRATIONS` 的声明顺序变成 `[…6, 8, 7]`。`migrateAppDb` 按声明顺序执行：跑到 8 时 `user_version` 被置 8，随后 `7 <= 8` 直接 continue——**迁移 7 的 `kb_topic_proposals` 表在任何数据库上都不会再被创建**，e2e 的全新 Host 一访问 `/kb/topics/proposals` 就 500。修复：块对调回升序；加回归测试断言**迁移版本必须严格递增**（这类 bug 以后第一时间失败）；同时给已处于坏状态的存量库加了幂等自愈（访问整理入口时建表，主库实测触发）。
 

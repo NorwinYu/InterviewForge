@@ -2,6 +2,7 @@ import type { ProfileStore } from '../store/profile-store'
 import type { ProviderGateway } from '../providers/gateway'
 import { parseModelJson } from '../kernel/json'
 import { nowIso, shortId } from '../config'
+import { acceptHierarchy } from './kb-topic-hierarchy'
 import { listStoredTopics, mergeTopics, updateTopic } from './kb-topics-store'
 
 /**
@@ -23,7 +24,7 @@ import { listStoredTopics, mergeTopics, updateTopic } from './kb-topics-store'
  * in db.ts) can reach user_version 8 without `kb_topic_proposals`. Repair it once per
  * process, idempotently, at the entry point every caller uses anyway. */
 const repaired = new WeakSet<ProfileStore>()
-function ensureProposalsTable(store: ProfileStore) {
+export function ensureProposalsTable(store: ProfileStore) {
   if (repaired.has(store)) return
   repaired.add(store)
   const exists = store.db.prepare("SELECT COUNT(*) AS n FROM sqlite_master WHERE type='table' AND name='kb_topic_proposals'").get() as { n: number }
@@ -182,10 +183,17 @@ export function dropProposal(store: ProfileStore, id: string): boolean {
  * Apply a proposal. Each action goes through the same entry points the UI uses, so the effect is
  * identical to the user clicking them one by one — and every merge stays undoable.
  */
-export function acceptProposal(store: ProfileStore, id: string): { merges: number; renames: number; hidden: number } | null {
+export function acceptProposal(store: ProfileStore, id: string): { merges?: number; renames?: number; hidden?: number; parents?: number; linked?: number } | null {
   ensureProposalsTable(store)
   const row = store.db.prepare('SELECT * FROM kb_topic_proposals WHERE id = ?').get(id) as any
   if (!row || row.status !== 'pending') return null
+  // The proposals table carries more than one kind of payload; the hierarchy one is applied
+  // by its own module and reported with its own numbers.
+  if (row.kind === 'hierarchy') {
+    const applied = acceptHierarchy(store, JSON.parse(row.payload))
+    store.db.prepare("UPDATE kb_topic_proposals SET status = 'accepted', decided_at = ? WHERE id = ?").run(nowIso(), id)
+    return applied
+  }
   const proposal = JSON.parse(row.payload) as Omit<TopicProposal, 'id' | 'createdAt'>
   let merges = 0
   let renames = 0

@@ -97,6 +97,8 @@ export default function NewInterview() {
   // 八股专项：从知识库抽出的考点，选中的会作为出题依据
   const [focusKps, setFocusKps] = useState<string[]>([])
   const [topicGroups, setTopicGroups] = useState<TopicThemeGroup[]>([])
+  const [topicGroups2, setTopicGroups2] = useState<{ id: string; name: string; theme: string; childCount: number }[]>([])
+  const [openGroup, setOpenGroup] = useState<string | null>(null)
   const [topicStats, setTopicStats] = useState<{ total: number; merged: number; counts?: { technical: number; project: number } }>({ total: 0, merged: 0 })
   // Project-story headings ("我的角色与决策") are useful but they are not drillable knowledge
   // points; the picker leads with technical ones and folds the rest behind a toggle.
@@ -119,6 +121,7 @@ export default function NewInterview() {
       .then((d) => {
         if (!alive) return
         setTopicGroups(d.groups ?? [])
+        setTopicGroups2(d.groups2 ?? [])
         setTopicStats({ total: Number(d.total ?? 0), merged: Number(d.merged ?? 0), counts: d.counts })
       })
       .catch(() => alive && setTopicGroups([]))
@@ -520,10 +523,55 @@ export default function NewInterview() {
                   </label>
                   {topicLoading && <div className="tiny">{__t('正在从知识库抽取考点…')}</div>}
                   {!topicLoading && !topicGroups.length && <div className="tiny">{__t('当前集合里没有可用的考点。')}</div>}
+                  {topicGroups2.length > 0 && (
+                    <div className="tiny" style={{ marginBottom: 6, color: 'var(--ink-3)' }}>
+                      {__tf('已按学科分组：{n} 个父级主题（点击展开）', { n: topicGroups2.length })}
+                    </div>
+                  )}
                   <div className="col gap-3" style={{ maxHeight: 260, overflow: 'auto' }}>
+                    {topicGroups2.filter((grp) => !topicQuery.trim() || grp.name.toLowerCase().includes(topicQuery.trim().toLowerCase())).map((grp) => (
+                      <div key={grp.id}>
+                        <button
+                          className="row-between"
+                          style={{ width: '100%', background: 'none', border: 0, padding: '2px 0', cursor: 'pointer' }}
+                          onClick={() => setOpenGroup(openGroup === grp.id ? null : grp.id)}
+                          aria-expanded={openGroup === grp.id}
+                        >
+                          <span className="tiny" style={{ color: 'var(--ink-1)' }}>
+                            {openGroup === grp.id ? '▾' : '▸'} {grp.name}
+                          </span>
+                          <span className="tiny" style={{ color: 'var(--ink-4)' }}>{grp.childCount}</span>
+                        </button>
+                        {openGroup === grp.id && (
+                          <div className="row" style={{ flexWrap: 'wrap', gap: 6, padding: '2px 0 6px 10px' }}>
+                            {topicGroups
+                              .flatMap((g) => g.topics)
+                              .filter((t) => t.parentId === grp.id)
+                              .slice(0, 40)
+                              .map((t) => {
+                                const label = t.displayName || t.name
+                                const on = focusKps.includes(label)
+                                return (
+                                  <button
+                                    key={t.id}
+                                    className={`chip ${on ? 'chip-on' : ''}`}
+                                    title={(t.sources ?? []).map((x) => x.heading).slice(0, 3).join(' / ')}
+                                    onClick={() =>
+                                      setFocusKps((prev) => (prev.includes(label) ? prev.filter((x) => x !== label) : prev.length >= 8 ? prev : [...prev, label]))
+                                    }
+                                  >
+                                    {label}
+                                    <span className="tiny" style={{ marginLeft: 6, opacity: 0.6 }}>{t.chunks}</span>
+                                  </button>
+                                )
+                              })}
+                          </div>
+                        )}
+                      </div>
+                    ))}
                     {topicGroups.map((g) => {
                       const q = topicQuery.trim().toLowerCase()
-                      const topics = g.topics.filter((t) => !q || t.name.toLowerCase().includes(q) || g.theme.toLowerCase().includes(q))
+                      const topics = g.topics.filter((t) => !t.parentId && (!q || t.name.toLowerCase().includes(q) || g.theme.toLowerCase().includes(q)))
                       if (!topics.length) return null
                       return (
                         <div key={g.theme}>

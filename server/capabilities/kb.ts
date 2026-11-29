@@ -57,6 +57,16 @@ export function searchText(text: string): string {
 
 let localEmbedder: LocalOnnxEmbedder | null = null
 let syncEmbedder: SyncOnnxEmbedder | null = null
+
+/** Synchronous batch embed, when the ONNX embedder is active (the topic hierarchy uses it). */
+export function embedBatch(texts: string[]): Float32Array[] {
+  if (!syncEmbedder) return texts.map((t) => embed(t))
+  try {
+    return syncEmbedder.embed(texts)
+  } catch {
+    return texts.map((t) => embed(t))
+  }
+}
 let localDims = 0
 let localFallbacks = 0
 

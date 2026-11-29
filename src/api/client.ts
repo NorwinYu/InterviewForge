@@ -72,6 +72,7 @@ import type {
   RebuildTopicsResponse,
   StoredTopic,
   TopicCuratePreview,
+  TopicHierarchyPreview,
   TopicProposal,
   TopicMergeSuggestion,
 
@@ -365,6 +366,12 @@ export const api = {
     request<KbTopicsResponse>(`/kb/topics?kind=${kind}${collections?.length ? `&collections=${collections.join(',')}` : ''}`),
   rebuildKbTopics: () => request<RebuildTopicsResponse>('/kb/topics/rebuild', { method: 'POST', body: '{}' }),
   kbCuratePreview: () => request<TopicCuratePreview>('/kb/topics/curate/preview'),
+  kbHierarchyPreview: () => request<TopicHierarchyPreview>('/kb/topics/hierarchy/preview'),
+  kbHierarchy: () =>
+    request<{ ok: boolean; error: string | null; preview?: TopicHierarchyPreview; parents: { name: string; theme: string; members: number }[] | null }>(
+      '/kb/topics/hierarchy',
+      { method: 'POST', body: '{}' },
+    ),
   kbCurate: (limit = 40) =>
     request<{ ok: boolean; proposal: TopicProposal | null; preview?: TopicCuratePreview; error?: string }>('/kb/topics/curate', {
       method: 'POST',
@@ -372,7 +379,7 @@ export const api = {
     }),
   kbProposals: () => request<{ proposals: TopicProposal[] }>('/kb/topics/proposals'),
   decideKbProposal: (id: string, accept: boolean) =>
-    request<{ ok: boolean; merges?: number; renames?: number; hidden?: number }>(`/kb/topics/proposals/${id}/decision`, {
+    request<{ ok: boolean; merges?: number; renames?: number; hidden?: number; parents?: number; linked?: number }>(`/kb/topics/proposals/${id}/decision`, {
       method: 'POST',
       body: JSON.stringify({ accept }),
     }),

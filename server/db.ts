@@ -649,6 +649,16 @@ CREATE INDEX IF NOT EXISTS idx_kb_topic_proposals_status ON kb_topic_proposals(s
       }
     },
   },
+  {
+    version: 9,
+    note: 'topics gain a parent so the picker can group by subject, not just folder theme',
+    up: (db) => {
+      // Parents are themselves topic rows (kind='group'), so renaming/ignoring/merging a
+      // parent works with the operations that already exist.
+      addColumnIfMissing(db, 'kb_topics', 'parent_id', 'parent_id TEXT')
+      db.exec('CREATE INDEX IF NOT EXISTS idx_kb_topics_parent ON kb_topics(parent_id, status)')
+    },
+  },
 ]
 
 export function schemaVersion(db: DB): number {

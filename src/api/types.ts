@@ -878,12 +878,14 @@ export interface StoredTopic {
   /** Name the user chose; falls back to `name`. */
   displayName: string
   status: 'active' | 'ignored'
-  /** `technical` is a drillable knowledge point; `project` is a piece of your own story. */
-  kind: 'technical' | 'project'
+  /** `technical` is a drillable knowledge point; `project` is a piece of your own story; `group` is a parent row. */
+  kind: 'technical' | 'project' | 'group'
   importance: number
   chunks: number
   sources: TopicSource[]
   mergedFrom: string[]
+  /** Parent group row id, when the hierarchy proposal was accepted. */
+  parentId: string | null
   note: string | null
   updatedAt: string
 }
@@ -900,6 +902,8 @@ export interface KbTopicsResponse {
   groups: TopicThemeGroup[]
   /** The same list for the Knowledge page. */
   themes: TopicThemeGroup[]
+  /** Accepted hierarchy: parent groups with their child counts. */
+  groups2: { id: string; name: string; theme: string; childCount: number }[]
   total: number
   pending: number
   stored: boolean
@@ -930,6 +934,18 @@ export interface TopicMergeSuggestion {
 }
 
 /** What a curation run would send — shown to the user before anything leaves the machine. */
+/** What a hierarchy run would cluster, per theme. Nothing is sent for this endpoint. */
+export interface TopicHierarchyPreview {
+  themes: { theme: string; topics: number; clusters: number; unclustered: number }[]
+  totalTopics: number
+  /** False when the embedder is the hashed fallback: clustering on spelling is meaningless. */
+  usesRealEmbedder: boolean
+  providerId: string | null
+  model: string | null
+  /** True only when a real provider will receive the cluster members' names. */
+  leavesMachine: boolean
+}
+
 export interface TopicCuratePreview {
   topics: { id: string; name: string; theme: string; chunks: number }[]
   total: number

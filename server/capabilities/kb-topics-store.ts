@@ -21,11 +21,13 @@ export interface StoredTopic {
   displayName: string
   status: 'active' | 'ignored'
   /** `technical` is a drillable knowledge point; `project` is a piece of your own story. */
-  kind: 'technical' | 'project'
+  kind: 'technical' | 'project' | 'group'
   importance: number
   chunks: number
   sources: { heading: string; path: string | null; documentId: string | null; chunks: number }[]
   mergedFrom: string[]
+  /** Parent group row id, when the hierarchy proposal was accepted. */
+  parentId: string | null
   note: string | null
   updatedAt: string
 }
@@ -92,13 +94,14 @@ function hydrate(store: ProfileStore) {
     name: row.name,
     displayName: row.canonical_name || row.name,
     status: row.status === 'ignored' ? 'ignored' : 'active',
-    kind: row.kind === 'project' ? 'project' : 'technical',
+    kind: row.kind === 'group' ? 'group' : row.kind === 'project' ? 'project' : 'technical',
     importance: Number(row.importance ?? 0.6),
     chunks: Number(row.chunks ?? 0),
     sources: store.db
       .prepare('SELECT heading, path, document_id AS documentId, chunks FROM kb_topic_sources WHERE topic_id = ? ORDER BY chunks DESC')
       .all(row.id) as any[],
     mergedFrom: splitMerged(row.merged_from),
+    parentId: row.parent_id ?? null,
     note: row.note ?? null,
     updatedAt: row.updated_at,
   })
@@ -378,8 +381,25 @@ export function listMergeSuggestions(store: ProfileStore, limit = 50): MergeSugg
 export function topicTree(
   store: ProfileStore,
   opts: { collectionIds?: string[]; kind?: 'technical' | 'project' | 'all' } = {},
-): { themes: { theme: string; total: number; topics: StoredTopic[] }[]; total: number; pending: number; stored: boolean; counts: { technical: number; project: number } } {
-  let topics = listStoredTopics(store, { collectionIds: opts.collectionIds })
+): {
+  themes: { theme: string; total: number; topics: StoredTopic[] }[]
+  total: number
+  pending: number
+  stored: boolean
+  counts: { technical: number; project: number }
+  /** Accepted hierarchy: parent groups with their child counts. */
+  groups: { id: string; name: string; theme: string; childCount: number }[]
+} {
+  const scoped = listStoredTopics(store, { collectionIds: opts.collectionIds })
+  // Group rows are containers, not drillable topics: they never enter the picker list. They
+  // are also not collection-scoped themselves — a group is shown when the *filtered* leaves
+  // still point at it, so a collection filter narrows groups without erasing them.
+  let topics = scoped.filter((t) => t.kind !== 'group')
+  const childCounts = new Map<string, number>()
+  for (const t of topics) if (t.parentId) childCounts.set(t.parentId, (childCounts.get(t.parentId) ?? 0) + 1)
+  const groups = listStoredTopics(store)
+    .filter((t) => t.kind === 'group')
+    .filter((g) => (childCounts.get(g.id) ?? 0) > 0)
   const counts = {
     technical: topics.filter((t) => t.kind === 'technical').length,
     project: topics.filter((t) => t.kind === 'project').length,
@@ -398,6 +418,7 @@ export function topicTree(
       status: 'active' as const,
       kind: topicKind(t.name, t.theme),
       importance: 0.6,
+      parentId: null,
       chunks: t.chunks,
       sources: [{ heading: t.name, path: t.path, documentId: null, chunks: t.chunks }],
       mergedFrom: t.aliases ?? [],
@@ -406,7 +427,14 @@ export function topicTree(
     }))
   }
   const pending = Number((store.db.prepare("SELECT COUNT(*) AS n FROM kb_topic_merges WHERE decision = 'pending'").get() as any)?.n ?? 0)
-  return { themes: topicsByThemeFromStore(topics), total: topics.length, pending, stored, counts }
+  return {
+    themes: topicsByThemeFromStore(topics),
+    total: topics.length,
+    pending,
+    stored,
+    counts,
+    groups: groups.map((g) => ({ id: g.id, name: g.displayName, theme: g.theme, childCount: childCounts.get(g.id) ?? 0 })),
+  }
 }
 
 export { isJunkTopic, looksLikeTopic, themeFor }

@@ -24,7 +24,7 @@ import { __t, __tf } from '../i18n'
 import { Button, Callout, Chip, Drawer, Field, Modal, Select, Toggle, useToast } from '../components/ui'
 import { useConfirm } from '../components/confirm'
 import { api } from '../api/client'
-import type { KbTopicsResponse, TopicCuratePreview, TopicMergeSuggestion, TopicProposal } from '../api/types'
+import type { KbTopicsResponse, TopicCuratePreview, TopicHierarchyPreview, TopicMergeSuggestion, TopicProposal } from '../api/types'
 import type { KbSearchHit, KbSource } from '../data/types'
 
 const typeLabels: Record<KbSource['type'], string> = {
@@ -89,6 +89,10 @@ export default function Knowledge() {
   const [recentMerges, setRecentMerges] = useState<TopicMergeSuggestion[]>([])
   const [openTheme, setOpenTheme] = useState<string | null>(null)
   const [topicBusy, setTopicBusy] = useState(false)
+  const [hierOpen, setHierOpen] = useState(false)
+  const [hierPreview, setHierPreview] = useState<TopicHierarchyPreview | null>(null)
+  const [hierBusy, setHierBusy] = useState(false)
+  const [hierResult, setHierResult] = useState<{ name: string; theme: string; members: number }[] | null>(null)
   const [curateOpen, setCurateOpen] = useState(false)
   const [curatePreview, setCuratePreview] = useState<TopicCuratePreview | null>(null)
   const [curateBusy, setCurateBusy] = useState(false)
@@ -158,6 +162,56 @@ export default function Knowledge() {
       toast({ title: '整理失败', desc: String(err?.message ?? err).slice(0, 140) })
     } finally {
       setCurateBusy(false)
+    }
+  }
+
+  /** Preview first: clustering is local, and the dialog names exactly what a run would send. */
+  const openHierarchy = async () => {
+    setHierOpen(true)
+    setHierPreview(null)
+    setHierResult(null)
+    try {
+      setHierPreview(await api.kbHierarchyPreview())
+    } catch (err: any) {
+      toast({ title: __t('无法准备分层'), desc: String(err?.message ?? err).slice(0, 140) })
+      setHierOpen(false)
+    }
+  }
+
+  const runHierarchy = async () => {
+    setHierBusy(true)
+    try {
+      const out = await api.kbHierarchy()
+      if (!out.ok) {
+        toast({ title: __t('分层没有结果'), desc: String(out.error ?? __t('聚类没有产生分组')).slice(0, 140) })
+        return
+      }
+      setHierResult(out.parents ?? [])
+      setHierPreview(out.preview ?? hierPreview)
+      toast({ title: __t('分层建议已生成'), desc: __t('还没有应用任何改动：请在下方确认后再接受。'), tone: 'ok' })
+    } catch (err: any) {
+      toast({ title: __t('分层失败'), desc: String(err?.message ?? err).slice(0, 140) })
+    } finally {
+      setHierBusy(false)
+    }
+  }
+
+  /** The hierarchy proposal goes through the same review card as curation. */
+  const acceptHierarchyProposal = async () => {
+    try {
+      const proposals = await api.kbProposals()
+      const next = (proposals.proposals ?? [])[0] ?? null
+      if (!next) {
+        toast({ title: __t('没有待确认的分层'), desc: __t('请先生成分层建议。') })
+        return
+      }
+      const out = await api.decideKbProposal(next.id, true)
+      setHierOpen(false)
+      setHierResult(null)
+      await loadTopics()
+      toast({ title: __t('已应用分层'), desc: __tf('父级主题 {p} 个 · 挂上考点 {l} 个', { p: out.parents ?? 0, l: out.linked ?? 0 }), tone: 'ok' })
+    } catch (err: any) {
+      toast({ title: __t('应用分层失败'), desc: String(err?.message ?? err).slice(0, 140) })
     }
   }
 
@@ -1037,6 +1091,9 @@ export default function Knowledge() {
                 <Button size="sm" variant="ghost" onClick={openCurate}>
                   {__t('用模型整理')}
                 </Button>
+                <Button size="sm" variant="ghost" onClick={openHierarchy}>
+                  {__t('分层整理')}
+                </Button>
                 <Button size="sm" variant="ghost" onClick={() => navigate('new')}>
                   {__t('去选题')}
                 </Button>
@@ -1308,6 +1365,86 @@ export default function Knowledge() {
         <div className="callout" style={{ marginTop: 14, fontSize: 10 }}>
           use：只读检索；edit：可导入共享资料；admin：可管理成员与权限。ACL 在每次检索、读取与写入时实时校验。
         </div>
+      </Modal>
+      <Modal
+        open={hierOpen}
+        onClose={() => !hierBusy && setHierOpen(false)}
+        title={__t('把考点分成学科组')}
+        subtitle={__t('先用本地向量把相近考点聚成组，再让模型给每组起名。进来的是考点名，不是正文。')}
+        width="narrow"
+        footer={
+          <>
+            <Button variant="ghost" onClick={() => setHierOpen(false)} disabled={hierBusy}>
+              {__t('取消')}
+            </Button>
+            {hierResult ? (
+              <Button variant="primary" onClick={acceptHierarchyProposal}>
+                {__t('接受分层')}
+              </Button>
+            ) : (
+              <Button
+                variant="primary"
+                loading={hierBusy}
+                disabled={!hierPreview?.usesRealEmbedder || !hierPreview?.leavesMachine || (hierPreview?.themes?.length ?? 0) === 0}
+                onClick={runHierarchy}
+              >
+                {__t('开始分组')}
+              </Button>
+            )}
+          </>
+        }
+      >
+        {!hierPreview ? (
+          <div className="tiny">{__t('正在统计可分组范围…（本地计算，不联网）')}</div>
+        ) : (
+          <>
+            <div className="tiny" style={{ marginBottom: 8 }}>
+              {__tf('共 {n} 个考点，分布在 {m} 个主题里。', { n: hierPreview.totalTopics, m: hierPreview.themes.length })}
+            </div>
+            {!hierPreview.usesRealEmbedder && (
+              <div className="callout" style={{ marginBottom: 10, fontSize: 10 }}>
+                {__t('当前嵌入是哈希兜底：按拼写聚类没有意义。请先在「本地模型」启用向量模型。')}
+              </div>
+            )}
+            {hierPreview.usesRealEmbedder && !hierPreview.leavesMachine && (
+              <div className="callout" style={{ marginBottom: 10, fontSize: 10 }}>
+                {__t('没有可用模型：分组能做，但每组只能用第一个考点名当标题。')}
+              </div>
+            )}
+            {hierResult ? (
+              <div className="col gap-1" style={{ maxHeight: 300, overflow: 'auto' }}>
+                {hierResult.slice(0, 40).map((g) => (
+                  <div key={`${g.theme}-${g.name}`} className="row-between tiny">
+                    <span>{g.name}</span>
+                    <span style={{ color: 'var(--ink-4)' }}>
+                      {g.theme} · {g.members}
+                    </span>
+                  </div>
+                ))}
+                {hierResult.length > 40 && <div className="tiny">{__tf('还有 {n} 个组', { n: hierResult.length - 40 })}</div>}
+              </div>
+            ) : (
+              <div className="col gap-1">
+                {hierPreview.themes.slice(0, 10).map((t) => (
+                  <div key={t.theme} className="row-between tiny">
+                    <span>{t.theme}</span>
+                    <span style={{ color: 'var(--ink-4)' }}>
+                      {t.topics} → {t.clusters} {__t('组')}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+            {hierPreview.leavesMachine && (
+              <div className="callout" style={{ marginTop: 12, fontSize: 10 }}>
+                {__tf('外发提示：{provider} / {model} 会收到每个组的成员考点名（不带正文）。', {
+                  provider: hierPreview.providerId ?? '—',
+                  model: hierPreview.model ?? '—',
+                })}
+              </div>
+            )}
+          </>
+        )}
       </Modal>
       <Modal
         open={curateOpen}
