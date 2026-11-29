@@ -2455,3 +2455,34 @@ test('topic hierarchy clusters deterministically and links leaves under parents'
   const after = (p.store.db.prepare("SELECT COUNT(*) AS n FROM kb_topics WHERE kind = 'group'").get() as any).n
   assert.equal(after, before + 1)
 })
+
+test('auto golden set samples only usable, unique headings', async () => {
+  const { buildHeadingGoldenSet } = await import('../capabilities/kb-eval-golden')
+  const p = rt.get('lin')
+  const now = new Date().toISOString()
+  const insert = p.store.db.prepare(
+    'INSERT OR REPLACE INTO kb_chunks(id,document_id,collection_id,ordinal,heading,text,tokens,embedding) VALUES (?,?,?,?,?,?,?,?)',
+  )
+  const body = 'x'.repeat(400)
+  insert.run('Kgold_a', 'd1', 'java', 0, 'docs/并发 › 线程池参数怎么调', body, 1, Buffer.from(new Float32Array(8)))
+  insert.run('Kgold_b', 'd1', 'java', 1, 'docs/并发 › 线程池参数怎么调', body, 1, Buffer.from(new Float32Array(8))) // duplicate
+  insert.run('Kgold_c', 'd1', 'java', 2, 'docs/并发 › 第 12 页', body, 1, Buffer.from(new Float32Array(8))) // page marker
+  insert.run('Kgold_d', 'd1', 'java', 3, 'docs/并发 › 参考链接', body, 1, Buffer.from(new Float32Array(8))) // scaffolding
+  insert.run('Kgold_e', 'd1', 'java', 4, 'docs/并发 › 为什么会这样呢？', body, 1, Buffer.from(new Float32Array(8))) // sentence
+  insert.run('Kgold_f', 'd1', 'java', 5, 'docs/并发 › 缓存击穿的三种解法', body, 1, Buffer.from(new Float32Array(8)))
+
+  const { golden, result } = buildHeadingGoldenSet(p.store, { limit: 200, perCollection: 200, minChars: 100 })
+  const queries = golden.map((g) => g.query)
+  assert.ok(queries.includes('缓存击穿的三种解法'), 'a real title is sampled')
+  assert.ok(!queries.includes('线程池参数怎么调'), 'a duplicated heading is excluded')
+  assert.ok(!queries.some((q) => /第 12 页|参考链接|为什么会这样呢？/.test(q)), 'page markers, scaffolding and sentences are excluded')
+  assert.equal(new Set(queries).size, queries.length, 'no duplicate queries')
+  // Every target must exist, or the score is measuring nothing.
+  const ids = new Set((p.store.db.prepare('SELECT id FROM kb_chunks').all() as any[]).map((r) => r.id))
+  for (const g of golden) assert.ok(ids.has(g.relevant[0]))
+  assert.equal(result.queries, golden.length)
+  assert.ok(result.skipped.every((s) => s.count > 0))
+  for (const id of ['Kgold_a', 'Kgold_b', 'Kgold_c', 'Kgold_d', 'Kgold_e', 'Kgold_f']) {
+    p.store.db.prepare('DELETE FROM kb_chunks WHERE id = ?').run(id)
+  }
+})

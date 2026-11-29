@@ -2843,4 +2843,8 @@ export const enExtra: Record<string, string> = {
   "还有 {n} 个组": "Grouped by subject: {n} parent topics (click to expand)",
   "外发提示：{provider} / {model} 会收到每个组的成员考点名（不带正文）。": "Grouped by subject: {n} parent topics (click to expand)",
   "已按学科分组：{n} 个父级主题（点击展开）": "Grouped by subject: {n} parent topics (click to expand)",
+  "重建基准集": "Rebuild benchmark set",
+  "基准集没建成": "Benchmark set was not built",
+  "基准集已重建并跑分": "Benchmark rebuilt and scored",
+  "{n} 条标题查询 · recall@5 {r}% · MRR {m}": "{n} title queries · recall@5 {r}% · MRR {m}",
 }

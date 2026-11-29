@@ -10,7 +10,7 @@
 Web UI (Vite :5178，或由 Host 直接托管 dist)
    │  fetch + SSE（Bearer Profile Token）
 Agent Host (Hono :8787)
-   ├── API 层       201 条 /api/v1 路由（routes/* 按领域拆分，api.ts 只做装配）
+   ├── API 层       202 条 /api/v1 路由（routes/* 按领域拆分，api.ts 只做装配）
    ├── Agent Kernel  8 Agent · 15 工具 · 事件日志 · 检查点 · 中断 · 溯源
    ├── Capability   知识库/考点/简历/语音/代码/网页/记忆/重排/OCR/沙箱
    └── Store 层     system.db · shared.db · profiles/<id>/{app,lineage}.db
@@ -49,7 +49,7 @@ server/
   http.ts          230 行 · 共享依赖：runtime、token 签发、profileOf、sessionDto、readJson
   routes/
     sessions.ts    691 行 · 开始/作答/提示/暂停/代码/评分/报告/导出
-    knowledge.ts    703 行 · 私有库、考点、共享库、评测集、导入、审计
+    knowledge.ts    717 行 · 私有库、考点、共享库、评测集、导入、审计
     runs.ts        479 行 · run 检查点、重放、SSE
     providers.ts   334 行 · 供应商、能力路由、TTS/ASR 设置、端口
     provenance.ts  195 行 · 调用链、引用、谱系图、导出的脱敏 JSON
@@ -64,7 +64,7 @@ server/
     resume-structure.ts    · PDF 简历的模型结构化（失败不影响导入）
 ```
 
-拆分前 `api.ts` 是 2962 行。每个路由模块只依赖 `http.ts`，没有互相引用；`register*(app)` 在 `api.ts` 里按顺序挂载，路由行为与拆分前逐条一致（243 项测试覆盖）。
+拆分前 `api.ts` 是 2962 行。每个路由模块只依赖 `http.ts`，没有互相引用；`register*(app)` 在 `api.ts` 里按顺序挂载，路由行为与拆分前逐条一致（244 项测试覆盖）。
 
 ## 4. 会话生命周期（当前实现）
 
@@ -108,8 +108,9 @@ answer ─► 分析 ∥ 评分 ─► followup（≤2）│ next ─► 下一�
 ## 7. 已知边界
 
 - **检索**：`kb_fts` 双列（heading/text）+ bm25 标题 10× 权重；向量腿只在「词面覆盖率 < 0.7」
-  且嵌入为真模型（onnx/command）时参与——黄金集实测见 `docs/OPERATIONS.md` §4.2（标题集
-  21.3% → 81.4%）。哈希嵌入不参与融合（实测为纯噪声）。
+  且嵌入为真模型（onnx/command）时参与——标题集 recall@5 从 21% 提到 81%，依据与复现方式见
+  [`docs/RESEARCH.md`](RESEARCH.md) §1。哈希嵌入不参与融合（实测为纯噪声）。基准集由产品自身
+  生成（`POST /kb/eval/golden`），不依赖任何仓库内固定数据。
 - **语音**：只有 DeepSeek；无 Key 时明确报错，不回退假文本。
 - **重排**（词面兜底）与 OCR（未配置命令）仍是可选端口。
 - **准备耗时**：指定考点约 15 秒出第一题，自动规划约 28 秒（规划器限时 12 秒）。

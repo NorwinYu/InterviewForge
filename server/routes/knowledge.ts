@@ -11,6 +11,7 @@ import { assertBudget } from '../capabilities/budget'
 import { coachQuestionReply } from '../capabilities/coach-chat'
 import { deleteDocument, embedBatch, embeddingIdentity, getChunk, importDocument, inboxDirFor, inboxExcludes, indexEmbeddingDims, listCollections, listDocumentChunks, listDocuments, reindexKb, searchKb, syncKbInbox } from '../capabilities/kb'
 import { deleteEvalSet, evaluateRetrieval, getEvalSet, listEvalRuns, listEvalSets, runEvalSet, saveEvalSet } from '../capabilities/kb-eval'
+import { buildHeadingGoldenSet } from '../capabilities/kb-eval-golden'
 import { extractResumeText } from '../capabilities/resume-file'
 import { webFetch } from '../capabilities/web'
 import { config, profileDir } from '../config'
@@ -285,6 +286,19 @@ app.post('/api/v1/kb/eval/sets', async (c) => {
   const p = profileOf(c)
   const input = await readJson(c, z.object({ name: z.string().min(1).max(80), collectionId: z.string().optional(), golden: z.array(z.object({ query: z.string().min(1), relevant: z.array(z.string()) })).min(1) }))
   return c.json({ ok: true, set: saveEvalSet(p.store, input) })
+})
+
+/** Rebuild the auto golden set from the local corpus: no network, no fixture in the repo. */
+app.post('/api/v1/kb/eval/golden', async (c) => {
+  const p = profileOf(c)
+  const input = await readJson(c, z.object({ limit: z.number().int().min(10).max(300).optional() }))
+  const out = buildHeadingGoldenSet(p.store, { limit: input.limit ?? 60 })
+  if (!out.golden.length) {
+    return c.json({ ok: false, error: '当前语料里没有足够的唯一标题可作基准（先导入更多资料）。', set: null, build: out.result }, 200)
+  }
+  const set = saveEvalSet(p.store, { name: out.result.name, golden: out.golden })
+  const run = runEvalSet(p.store, set.id, 5)
+  return c.json({ ok: true, error: null, set, build: out.result, run })
 })
 
 app.get('/api/v1/kb/eval/sets/:id', (c) => {

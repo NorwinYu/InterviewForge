@@ -489,6 +489,11 @@ export const api = {
   },
   kbAcl: (collectionId: string) => request<{ collectionId: string; acl: SharedAclRow[] }>(`/kb/collections/${collectionId}/acl`),
   kbEvalSets: () => request<KbEvalSetsResponse>('/kb/eval/sets'),
+  kbGoldenRebuild: (limit = 60) =>
+    request<{ ok: boolean; error: string | null; set: EvalSet | null; build: { queries: number; byCollection: { collectionId: string; queries: number }[]; skipped: { reason: string; count: number }[] }; run?: RunEvalSetResponse }>(
+      '/kb/eval/golden',
+      { method: 'POST', body: JSON.stringify({ limit }) },
+    ),
   saveKbEvalSet: (input: { name: string; collectionId?: string; golden: GoldenQuery[] }) =>
     request<{ ok: boolean; set: EvalSet }>('/kb/eval/sets', { method: 'POST', body: JSON.stringify(input) }),
   kbEvalSet: (id: string) => request<{ set: EvalSet }>(`/kb/eval/sets/${id}`),

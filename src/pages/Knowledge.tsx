@@ -89,6 +89,7 @@ export default function Knowledge() {
   const [recentMerges, setRecentMerges] = useState<TopicMergeSuggestion[]>([])
   const [openTheme, setOpenTheme] = useState<string | null>(null)
   const [topicBusy, setTopicBusy] = useState(false)
+  const [goldenBusy, setGoldenBusy] = useState(false)
   const [hierOpen, setHierOpen] = useState(false)
   const [hierPreview, setHierPreview] = useState<TopicHierarchyPreview | null>(null)
   const [hierBusy, setHierBusy] = useState(false)
@@ -759,6 +760,40 @@ export default function Knowledge() {
                 }}
               >
                 {__t('评测检索')}
+              </Button>
+              <Button
+                size="sm"
+                variant="ghost"
+                loading={goldenBusy}
+                onClick={async () => {
+                  setGoldenBusy(true)
+                  try {
+                    const out = await api.kbGoldenRebuild(60)
+                    if (!out.ok) {
+                      toast({ title: '基准集没建成', desc: String(out.error ?? '').slice(0, 120) })
+                      return
+                    }
+                    const sets = await api.kbEvalSets()
+                    setEvalSets(sets.sets ?? [])
+                    setEvalRuns(sets.runs ?? [])
+                    if (out.run) setEvalResult(out.run)
+                    toast({
+                      title: '基准集已重建并跑分',
+                      desc: __tf('{n} 条标题查询 · recall@5 {r}% · MRR {m}', {
+                        n: out.build.queries,
+                        r: ((out.run?.recall ?? 0) * 100).toFixed(1),
+                        m: (out.run?.mrr ?? 0).toFixed(3),
+                      }),
+                      tone: 'ok',
+                    })
+                  } catch (err: any) {
+                    toast({ title: '重建失败', desc: String(err?.message ?? err).slice(0, 140) })
+                  } finally {
+                    setGoldenBusy(false)
+                  }
+                }}
+              >
+                {__t('重建基准集')}
               </Button>
               <Button size="sm" variant="outline" icon={<Upload size={12} />} onClick={() => setImportOpen(true)}>
                 添加来源

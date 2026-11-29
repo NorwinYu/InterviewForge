@@ -24,22 +24,23 @@
 
 ### 4.2 检索：两条腿怎么分工（以黄金集实测为准）
 
-```bash
-node scripts/kb-golden.mjs          # 建/跑两套黄金集并打印 recall@5 / MRR
-node scripts/kb-golden.mjs --run    # 只跑已有的集
-```
+测量是产品内建能力，不是一个需要跑脚本的东西：
 
-黄金集两种查询各测一面：`self-headings`（59 条，标题即查询，词面可解）与
-`paraphrase-hard`（9 条，手写改写问句，词面无重合，全部目标逐条按正文核实）。
+- 知识库页 →「重建基准集」：从当前语料自动抽 60 条唯一标题查询，跑分并入库（< 1 s，纯本地）；
+- 知识库页 →「检索评测」：把当前检索的命中保存成标注集；语义腿需要你自己写改写问句；
+- 「最近检索评测」列出每次结果，可一键重跑。
+
+基准集两种查询各测一面：标题自检索（词面可解，测排序质量）与人工改写问句（词面无重合，测语义腿）。
+完整的方法论、实测数值与结论见 [`docs/RESEARCH.md`](./RESEARCH.md)。
 
 当前设计（2026-11-29 实测，bge-small-zh-v1.5 · 512 维已启用）：
 
-| 设计 | self-headings | paraphrase-hard |
+| 设计 | 标题自检索 | 人工改写问句 |
 | --- | --- | --- |
-| 旧行为（单列 FTS + 平权 RRF） | 21.3% | — |
-| 标题加权 bm25（heading 10× / body 1×） | **81.4%** | 11.1%（纯词面） |
-| 平权混合（0.6/0.4，向量腿常开） | 32.2% | 22.2% |
-| **当前：词面可信走纯词面，弱才上向量**（覆盖率 ≥ 0.7 判可信） | **81.4%** | **22.2%** |
+| 旧行为（单列 FTS + 平权 RRF） | 21% | — |
+| 标题加权 bm25（heading 10× / body 1×） | **81%** | 纯词面 11% |
+| 平权混合（0.6/0.4，向量腿常开） | 32% | 22% |
+| **当前：词面可信走纯词面，弱才上向量**（覆盖率 ≥ 0.7 判可信） | **81%** | **22%** |
 
 三条结论，全部来自上面的表：
 
@@ -58,7 +59,7 @@ node scripts/kb-golden.mjs --run    # 只跑已有的集
 curl -X POST localhost:8787/api/v1/models/bge-small-zh/download -H "authorization: Bearer $T"
 curl -X POST localhost:8787/api/v1/models/<id>/activate -H "authorization: Bearer $T"
 curl -X POST localhost:8787/api/v1/kb/reindex -H "authorization: Bearer $T"   # 14k 片段约 3.5 分钟
-node scripts/kb-golden.mjs --run                                            # 重测
+# 然后在知识库页点「重建基准集」即可用新模型重测
 ```
 
 ### 4.2a 考点分层（学科组）
@@ -68,7 +69,7 @@ node scripts/kb-golden.mjs --run                                            # �
 1. **聚类是确定性的、纯本地**：用当前向量模型嵌入每个考点名，在主题内做贪心凝聚
    （余弦阈值 0.55，组至少 3 个成员）。同一份数据每次跑出的分组完全一致，可复现。
 2. **模型只负责起名**：每批最多 60 个组、只发成员**考点名**（不发正文），
-   `reasoningEffort: off`。一组 63 个组约 7 秒。
+   `reasoningEffort: off`；六十来个组约 7 秒。
 3. **先提案后应用**：结果存进 `kb_topic_proposals`（kind = `hierarchy`），
    在知识库页确认后才写入 `kb_topics.parent_id`；重复接受同名组不会堆出重复父级。
 4. **嵌入为哈希兜底时直接拒绝**：按拼写聚类没有意义，UI 会提示先启用向量模型。
