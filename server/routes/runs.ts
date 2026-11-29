@@ -5,6 +5,7 @@ import { adminProfile, profileOf, readJson, rt } from '../http'
 import { softError } from '../log'
 import { transcribeDeepSeek } from '../capabilities/asr'
 import { correctTranscript } from '../capabilities/asr-glossary'
+import { sandboxIsolation } from '../capabilities/sandbox'
 import { codePoolStatus, codeQuotaSnapshot, resetCodeQuota, runPython } from '../capabilities/code'
 import { languageAvailability } from '../capabilities/code-multi'
 import { activateLocalEmbedding } from '../capabilities/kb'
@@ -343,7 +344,13 @@ app.put('/api/v1/settings/pricing', async (c) => {
   return c.json({ ok: true, voice: voicePrices(p.store) })
 })
 
-app.get('/api/v1/code/languages', (c) => c.json({ languages: languageAvailability() }))
+app.get('/api/v1/code/languages', (c) =>
+  c.json({
+    languages: languageAvailability(),
+    // Say how candidate code is confined, so "it runs" is never mistaken for "it is isolated".
+    sandbox: sandboxIsolation(),
+  }),
+)
 
 app.get('/api/v1/code/pool', (c) => {
   profileOf(c)

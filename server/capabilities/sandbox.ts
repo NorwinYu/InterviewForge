@@ -3,6 +3,101 @@
  * it must not inherit the host's secrets, and it must not be able to ask for unlimited time.
  */
 import { spawn, spawnSync } from 'node:child_process'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { config } from '../config'
+
+/**
+ * OS-level isolation for candidate programs.
+ *
+ * Redirecting HOME and clearing the environment is not isolation: a program can still read an
+ * absolute path (the Profile databases hold interview history, tokens and personal notes) and
+ * can still open a socket. On macOS the kernel sandbox is available and cheap, and a
+ * *targeted* profile is far safer than a blanket one — interpreters keep working, while the
+ * data directory and the network are denied:
+ *
+ *   (allow default) (deny network*) and a read/write deny on <dataDir>
+ *
+ * `IFG_SANDBOX=off` disables it (debugging), `IFG_SANDBOX=require` makes a missing mechanism a
+ * hard error instead of a silent downgrade.
+ */
+export interface SandboxIsolation {
+  enabled: boolean
+  kind: 'macos-seatbelt' | 'none'
+  reason?: string
+}
+
+/** Paths a candidate program must not read: the Profile data (tokens, transcripts, notes). */
+export function protectedPaths(): string[] {
+  const paths = new Set<string>()
+  if (config.dataDir) paths.add(config.dataDir)
+  // macOS temp dirs live under a symlink (/var → /private/var). Seatbelt matches the real
+  // path, so denying only the written form silently protects nothing.
+  for (const p of [...paths]) {
+    try {
+      paths.add(fs.realpathSync(p))
+    } catch {
+      /* directory may not exist yet */
+    }
+  }
+  return [...paths]
+}
+
+/** The SBPL profile text. Exported so a test can assert the deny rules without a kernel. */
+export function seatbeltProfile(paths: string[] = protectedPaths()): string {
+  const rules = [
+    '(version 1)',
+    '(allow default)',
+    // No network for candidate programs: there is no legitimate reason for a coding answer to
+    // open a socket, and the host has no egress rules to fall back on.
+    '(deny network*)',
+  ]
+  for (const p of paths) {
+    const quoted = JSON.stringify(p)
+    rules.push(`(deny file-read* (subpath ${quoted}))`)
+    rules.push(`(deny file-write* (subpath ${quoted}))`)
+  }
+  return rules.join('\n') + '\n'
+}
+
+let isolationCache: SandboxIsolation | null = null
+
+export function sandboxIsolation(): SandboxIsolation {
+  if (isolationCache) return isolationCache
+  const mode = String(process.env.IFG_SANDBOX ?? '').toLowerCase()
+  if (mode === 'off') return (isolationCache = { enabled: false, kind: 'none', reason: 'IFG_SANDBOX=off' })
+  if (process.platform !== 'darwin') {
+    return (isolationCache = { enabled: false, kind: 'none', reason: 'no seatbelt on this platform (Linux: run under bwrap)' })
+  }
+  const bin = '/usr/bin/sandbox-exec'
+  if (!fs.existsSync(bin)) return (isolationCache = { enabled: false, kind: 'none', reason: 'sandbox-exec not found' })
+  return (isolationCache = { enabled: true, kind: 'macos-seatbelt' })
+}
+
+/** Command + args wrapped for the active isolation, or unchanged when there is none. */
+export function sandboxCommand(cmd: string, args: string[]): { cmd: string; args: string[] } {
+  const iso = sandboxIsolation()
+  if (!iso.enabled) {
+    if (String(process.env.IFG_SANDBOX ?? '').toLowerCase() === 'require') {
+      throw Object.assign(new Error(`sandbox isolation required but unavailable: ${iso.reason ?? 'unknown'}`), { code: 'sandbox_unavailable' })
+    }
+    return { cmd, args }
+  }
+  const dir = path.join(os.tmpdir(), 'ifg-sandbox')
+  fs.mkdirSync(dir, { recursive: true })
+  const file = path.join(dir, 'profile.sb')
+  const text = seatbeltProfile()
+  // Rewrite only when the content changes: writing per spawn would race between concurrent runs.
+  let current = ''
+  try {
+    current = fs.readFileSync(file, 'utf8')
+  } catch {
+    /* not written yet */
+  }
+  if (current !== text) fs.writeFileSync(file, text)
+  return { cmd: '/usr/bin/sandbox-exec', args: ['-f', file, cmd, ...args] }
+}
 
 /** Upper bound on a single program run, regardless of what the request asks for. */
 export const MAX_RUN_MS = 10_000
@@ -44,7 +139,8 @@ export function runSandboxed(
   opts: { cwd: string; timeMs?: number; input?: string; maxBuffer?: number } = { cwd: process.cwd() },
 ) {
   const timeMs = clampTimeout(opts.timeMs)
-  const result = spawnSync(cmd, args, {
+  const wrapped = sandboxCommand(cmd, args)
+  const result = spawnSync(wrapped.cmd, wrapped.args, {
     cwd: opts.cwd,
     env: sandboxEnv(opts.cwd),
     input: opts.input,
@@ -79,7 +175,8 @@ export function runSandboxedAsync(
   const timeMs = clampTimeout(opts.timeMs, opts.capMs ?? MAX_RUN_MS)
   const maxBuffer = Math.min(opts.maxBuffer ?? MAX_OUTPUT_BYTES, MAX_OUTPUT_BYTES)
   return new Promise((resolve) => {
-    const child = spawn(cmd, args, { cwd: opts.cwd, env: sandboxEnv(opts.cwd), detached: true })
+    const wrapped = sandboxCommand(cmd, args)
+    const child = spawn(wrapped.cmd, wrapped.args, { cwd: opts.cwd, env: sandboxEnv(opts.cwd), detached: true })
     const outChunks: Buffer[] = []
     const errChunks: Buffer[] = []
     let outBytes = 0

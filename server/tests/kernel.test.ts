@@ -2621,3 +2621,42 @@ test('concurrent sessions are capped, while one session keeps its own 409', asyn
     else process.env.IFG_MAX_CONCURRENT_SESSIONS = prev
   }
 })
+
+test('candidate code is confined: data dir unreadable, network denied', async () => {
+  const sb = await import('../capabilities/sandbox')
+  const { config } = await import('../config')
+  const profile = sb.seatbeltProfile(['/tmp/EXAMPLE data'])
+  assert.match(profile, /^\(version 1\)/m)
+  assert.match(profile, /\(deny network\*\)/)
+  // Quoted subpaths: a data directory with a space would silently break an unquoted rule.
+  assert.match(profile, /\(deny file-read\* \(subpath "\/tmp\/EXAMPLE data"\)\)/)
+  assert.match(profile, /\(deny file-write\* \(subpath "\/tmp\/EXAMPLE data"\)\)/)
+
+  const iso = sb.sandboxIsolation()
+  if (!iso.enabled) {
+    // Other platforms: nothing to assert about a kernel we do not have, but the downgrade
+    // must be *visible* rather than silent.
+    assert.ok(iso.reason, 'a disabled sandbox explains why')
+    return
+  }
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ifg-sbx-'))
+  const target = path.join(dir, 'main.py')
+  fs.writeFileSync(
+    target,
+    [
+      'import socket',
+      'try:',
+      '    socket.create_connection(("1.1.1.1", 443), timeout=2); print("NETWORK_OPEN")',
+      'except Exception: print("network blocked")',
+      'try:',
+      `    open(${JSON.stringify(path.join(config.dataDir, 'system.db'))},"rb").read(4); print("DATA_READABLE")`,
+      'except Exception: print("data blocked")',
+      'print("program ran")',
+    ].join('\n'),
+  )
+  const out = await sb.runSandboxedAsync('python3', ['-I', target], { cwd: dir, timeMs: 10_000 })
+  assert.match(out.stdout, /program ran/, 'the interpreter still works inside the sandbox')
+  assert.doesNotMatch(out.stdout, /NETWORK_OPEN/, 'candidate code cannot open a socket')
+  assert.doesNotMatch(out.stdout, /DATA_READABLE/, 'candidate code cannot read the Profile data directory')
+  fs.rmSync(dir, { recursive: true, force: true })
+})

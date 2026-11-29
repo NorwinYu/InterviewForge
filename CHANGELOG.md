@@ -4,6 +4,10 @@
 
 ## [Unreleased]
 
+### Security
+- **候选代码沙箱补上内核级隔离**：原来只有「独立进程 + 清理环境变量 + HOME 指向临时目录」——程序仍可用绝对路径读取 Profile 数据库（面试记录、令牌、个人笔记），也仍可开 socket 外发。现在 macOS 上叠加 seatbelt：`(allow default)` 下**拒绝网络**、**拒绝读写数据目录**（含 realpath 变体，否则 `/var` → `/private/var` 的软链会绕过规则）。定点拒绝而不是全盘拒绝，是因为全盘 profile 会让解释器直接 abort——实测 python/node/cpp/java 四种语言在隔离下都照常运行。`GET /code/languages` 返回 `sandbox{enabled,kind,reason}`，`IFG_SANDBOX=off` 可关、`=require` 让缺失机制变硬错误。测试里同时断言「解释器还能跑」与「网络/数据读不到」——只断言后者会用崩溃换来「看起来安全」。
+
+
 ### Added
 - **并发闸门**：`IFG_MAX_CONCURRENT_SESSIONS`（默认 4）。每场面试都可能花预算并占用一个 provider 请求，per-session 锁只能挡住「同一场」的并发，挡不住「同时开十场」。超出上限返回 429 `too_many_sessions` 并说明当前上限；同一场仍然返回原来的 409「仍在评分」，两种冲突不会混为一谈。
 
