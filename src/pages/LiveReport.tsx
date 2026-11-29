@@ -22,6 +22,7 @@ import {
   X,
 } from 'lucide-react'
 import { navigate } from '../state'
+import type { SessionReport } from '../api/types'
 import { Button, Callout, Chip, Modal, Select, Tabs, useToast } from '../components/ui'
 import { useConfirm } from '../components/confirm'
 import { Radar, Ring } from '../components/charts'
@@ -70,7 +71,7 @@ export default function LiveReport({ sessionId }: { sessionId: string }) {
   const confirm = useConfirm()
   const [session, setSession] = useState<any>(null)
   const [webSnap, setWebSnap] = useState<any>(null)
-  const [report, setReport] = useState<any>(null)
+  const [report, setReport] = useState<SessionReport | null>(null)
   const [jdAnalysis, setJdAnalysis] = useState<any>(null)
   const [events, setEvents] = useState<any[]>([])
   const [calls, setCalls] = useState<any[]>([])
@@ -99,6 +100,60 @@ export default function LiveReport({ sessionId }: { sessionId: string }) {
   const [citationCoverage, setCitationCoverage] = useState<number | null>(null)
   const [validationStats, setValidationStats] = useState<any>(null)
   const [recordings, setRecordings] = useState<{ id: string; url: string; bytes: number; createdAt: string; questionId?: string }[]>([])
+
+  /**
+   * Id → label map for inline citations. `report.citations` never existed on the wire, so the
+   * chip renderer always received undefined and silently printed raw ids. The per-question
+   * sources carry the labels, so the index is built from data already on screen.
+   */
+  const citeIndex = useMemo(() => {
+    const index: Record<string, { id: string; kind?: string; label?: string }> = {}
+    for (const q of report?.questions ?? []) {
+      for (const src of q.sources ?? []) {
+        if (src?.id) index[src.id] = { id: src.id, kind: src.kind, label: src.label }
+      }
+    }
+    return index
+  }, [report])
+
+  /**
+   * Prose cites ids the report itself does not carry (a summary claim may reference a chunk
+   * that no single question's `sources` list includes). Those are resolved through the KB ref
+   * endpoint, bounded, so every id in the text becomes a readable chip instead of a bare code.
+   */
+  const [refLabels, setRefLabels] = useState<Record<string, { id: string; kind?: string; label?: string }>>({})
+  /** Everything the renderer knows: what the report carried plus what the KB resolved. */
+  const mergedIndex = useMemo(() => ({ ...citeIndex, ...refLabels }), [citeIndex, refLabels])
+  useEffect(() => {
+    if (!report) return
+    let alive = true
+    const text = [
+      report.summary ?? '',
+      ...(report.strengths ?? []),
+      ...(report.improvements ?? []),
+      ...(report.questions ?? []).flatMap((q) => [q.answer ?? '', q.referenceAnswer?.text ?? '']),
+    ].join('\n')
+    const ids = [...new Set(text.match(/\b([KSL]\d{1,5}|S[0-9a-f]{8,12})\b/gi) ?? [])]
+    const missing = ids.filter((id) => !citeIndex[id] && !refLabels[id.toUpperCase()]).slice(0, 24)
+    if (!missing.length) return
+    Promise.all(
+      missing.map((id) =>
+        api
+          .kbRef(id)
+          .then((r) => [id, { id, kind: 'kb' as const, label: (r.chunk as any)?.heading ?? id }] as const)
+          .catch(() => null),
+      ),
+    ).then((pairs) => {
+      if (!alive) return
+      const next: Record<string, { id: string; kind?: string; label?: string }> = {}
+      for (const pair of pairs) if (pair) next[pair[0]] = pair[1]
+      if (Object.keys(next).length) setRefLabels((prev) => ({ ...prev, ...next }))
+    })
+    return () => {
+      alive = false
+    }
+    // citeIndex is derived from report, so depending on report alone is enough.
+  }, [report])
 
   useEffect(() => {
     api.validation(sessionId).then(setValidationStats).catch(() => setValidationStats(null))
@@ -432,7 +487,7 @@ export default function LiveReport({ sessionId }: { sessionId: string }) {
           )}
 
           <p className="report-summary">
-            <CiteText text={report.summary} index={report.citations} sessionId={sessionId} />
+            <CiteText text={report.summary ?? ''} index={mergedIndex} sessionId={sessionId} />
           </p>
           {report.degraded && (
             <Callout tone="warn" style={{ marginTop: 10 }}>
@@ -515,13 +570,13 @@ export default function LiveReport({ sessionId }: { sessionId: string }) {
                 <div className="summary-col good">
                   <h4><CheckCircle2 size={13} /> 三条亮点</h4>
                   {(report.strengths ?? []).map((s: string, i: number) => (
-                    <div className="summary-item" key={s}><span className="idx">0{i + 1}</span><span><CiteText text={s} index={report.citations} sessionId={sessionId} /></span></div>
+                    <div className="summary-item" key={s}><span className="idx">0{i + 1}</span><span><CiteText text={s} index={mergedIndex} sessionId={sessionId} /></span></div>
                   ))}
                 </div>
                 <div className="summary-col improve">
                   <h4><Lightbulb size={13} /> 三条改进</h4>
                   {(report.improvements ?? []).map((s: string, i: number) => (
-                    <div className="summary-item" key={s}><span className="idx">0{i + 1}</span><span><CiteText text={s} index={report.citations} sessionId={sessionId} /></span></div>
+                    <div className="summary-item" key={s}><span className="idx">0{i + 1}</span><span><CiteText text={s} index={mergedIndex} sessionId={sessionId} /></span></div>
                   ))}
                 </div>
               </div>
@@ -535,7 +590,7 @@ export default function LiveReport({ sessionId }: { sessionId: string }) {
                   <Chip tone="brass">rubric backend-p6</Chip>
                 </div>
                 <div className="card-body" style={{ display: 'flex', gap: 28, flexWrap: 'wrap' }}>
-                  {(report.questions ?? []).map((q: any) => (
+                  {(report.questions ?? []).map((q) => (
                     <div key={q.questionId} className="row gap-3">
                       <Ring value={q.score} size={58} stroke={4} />
                       <div>
@@ -576,7 +631,7 @@ export default function LiveReport({ sessionId }: { sessionId: string }) {
 
           {tab === 'questions' && (
             <div className="col gap-3">
-              {(report.questions ?? []).map((q: any) => (
+              {(report.questions ?? []).map((q) => (
                 <div className={`q-card ${open[q.questionId] ? 'open' : ''}`} key={q.questionId}>
                   <div className="q-card-head" onClick={() => setOpen((prev) => ({ ...prev, [q.questionId]: !prev[q.questionId] }))}>
                     <span className="q-index">{Number(q.questionId.replace(/\D/g, '')) || '·'}</span>
@@ -626,7 +681,7 @@ export default function LiveReport({ sessionId }: { sessionId: string }) {
                           )}
                           {q.codeReview && (
                             <div style={{ fontSize: 11.5, lineHeight: 1.7 }}>
-                              {q.codeReview.verdict && <div className="row gap-2" style={{ marginBottom: 4 }}><Chip tone={q.codeReview.verdict === '通过' ? 'ok' : q.codeReview.verdict === '部分通过' ? 'warn' : 'bad'}>{q.codeReview.verdict}</Chip>{q.review && <span className="tiny">{q.review}</span>}</div>}
+                              {q.codeReview.verdict && <div className="row gap-2" style={{ marginBottom: 4 }}><Chip tone={q.codeReview.verdict === '通过' ? 'ok' : q.codeReview.verdict === '部分通过' ? 'warn' : 'bad'}>{q.codeReview.verdict}</Chip></div>}
                               {q.codeReview.style && <div><b>风格</b> · {q.codeReview.style}</div>}
                               {q.codeReview.approach && <div><b>思路</b> · {q.codeReview.approach}</div>}
                               {q.codeReview.edgeCases && <div><b>边界</b> · {q.codeReview.edgeCases}</div>}
@@ -664,7 +719,7 @@ export default function LiveReport({ sessionId }: { sessionId: string }) {
                         <div className="ref-answer">
                           <div className="ref-item">
                             <span className="rn">1</span>
-                            <span className="rt"><CiteText text={q.referenceAnswer?.text || '（无）'} index={report.citations} sessionId={sessionId} /></span>
+                            <span className="rt"><CiteText text={q.referenceAnswer?.text || '（无）'} index={mergedIndex} sessionId={sessionId} /></span>
                             <span className="rs">{(q.referenceAnswer?.sources ?? []).map((s: any) => (
                               <SourceChip key={s.id + s.label} source={s} onOpen={openSnapshot} sessionId={sessionId} />
                             ))}</span>
@@ -676,7 +731,7 @@ export default function LiveReport({ sessionId }: { sessionId: string }) {
                           <div className="q-section-title"><Lightbulb size={11} /> 改进建议</div>
                           <div className="improve-list">
                             {q.improvements.map((s: string) => (
-                              <div className="improve-item" key={s}><span><CiteText text={s} index={report.citations} sessionId={sessionId} /></span></div>
+                              <div className="improve-item" key={s}><span><CiteText text={s} index={mergedIndex} sessionId={sessionId} /></span></div>
                             ))}
                           </div>
                         </div>
@@ -819,7 +874,7 @@ export default function LiveReport({ sessionId }: { sessionId: string }) {
                     {(report?.citationCoverage ?? citationCoverage) != null && (
                       <Chip tone={(report?.citationCoverage ?? citationCoverage)! >= 60 ? 'ok' : 'warn'}>
                         {/* Coverage is per question: every question has ≥1 verified claim. */}
-                        {__tf('题目覆盖 {n}%', { n: report?.citationCoverage ?? citationCoverage })}
+                        {__tf('题目覆盖 {n}%', { n: report?.citationCoverage ?? citationCoverage ?? 0 })}
                       </Chip>
                     )}
                     {report?.citationCounts && (

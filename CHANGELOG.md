@@ -4,6 +4,19 @@
 
 ## [Unreleased]
 
+### Added
+- **共享契约 + 编译期守卫**（路线图 ④）：新增 `shared/contracts.ts`（zod）描述客户端真正消费的线格式，配两道锁：
+  - **运行时**：`server/tests/contracts` 用真实 DTO 校验（会话 DTO、考点树、检索命中、报告逐题）；
+  - **编译期**：`src/api/contract-guard.ts` 逐字段断言客户端类型与契约类型完全一致——`tsc` 直接失败，零运行时成本。已实测：故意把 `score` 改成 `string` 立刻编译报错。
+
+### Fixed
+- **契约一上手就抓出 3 个真缺陷**（都属于「UI 读的字段服务端没有」）：
+  - `report.citations` **从来不存在**：报告页把 `index={undefined}` 传给引用渲染器，所以摘要/要点/答案里的引用角标一直是死的，只显示原始 id。现在索引由报告自带的 `sources`（含 label）构建，角标真正可点；
+  - `q.objective` / `q.codeReview` 服务端从未写入报告，代码题的「测试通过数 / 评审结论」区块永远空白。现在评分卡把这两项带入报告（服务端类型、引擎、客户端类型、契约四处对齐）；
+  - 报告页 `report` 状态是 `useState<any>`，逐题渲染 8 处 `q: any`。现在 `SessionReport` / `ReportQuestion` 完整声明，编译器开始检查这张最重要的页面。
+- **测试进程无法退出**：契约测试导入了 `http.ts`，而该模块在加载时就创建运行时单例——构造函数里有 `setInterval`，于是每次跑测试都多一个后台运行时把进程钉住。DTO 成型不该拥有运行时，已抽到 `server/dto.ts`，`http.ts` 仅再导出保持兼容。
+
+
 ### Security
 - **候选代码沙箱补上内核级隔离**：原来只有「独立进程 + 清理环境变量 + HOME 指向临时目录」——程序仍可用绝对路径读取 Profile 数据库（面试记录、令牌、个人笔记），也仍可开 socket 外发。现在 macOS 上叠加 seatbelt：`(allow default)` 下**拒绝网络**、**拒绝读写数据目录**（含 realpath 变体，否则 `/var` → `/private/var` 的软链会绕过规则）。定点拒绝而不是全盘拒绝，是因为全盘 profile 会让解释器直接 abort——实测 python/node/cpp/java 四种语言在隔离下都照常运行。`GET /code/languages` 返回 `sandbox{enabled,kind,reason}`，`IFG_SANDBOX=off` 可关、`=require` 让缺失机制变硬错误。测试里同时断言「解释器还能跑」与「网络/数据读不到」——只断言后者会用崩溃换来「看起来安全」。
 

@@ -46,7 +46,7 @@ Agent Host (Hono :8787)
 ```text
 server/
   api.ts           962 行 · 中间件、错误映射、健康检查、Profile 与 MCP 入口、挂载各路由
-  http.ts          230 行 · 共享依赖：runtime、token 签发、profileOf、sessionDto、readJson
+  http.ts         192 行 · 共享依赖：runtime、token 签发、profileOf、sessionDto、readJson
   routes/
     sessions.ts    691 行 · 开始/作答/提示/暂停/代码/评分/报告/导出
     knowledge.ts    717 行 · 私有库、考点、共享库、评测集、导入、审计
@@ -55,7 +55,7 @@ server/
     provenance.ts  195 行 · 调用链、引用、谱系图、导出的脱敏 JSON
     memory.ts      201 行 · 记忆块、事实、反思、复习、简历
   interview/
-    engine.ts       1450 行 · 会话状态机、逐题评分、结束与重评、暂停/继续、代码运行
+    engine.ts       1458 行 · 会话状态机、逐题评分、结束与重评、暂停/继续、代码运行
     scoring.ts             · 逐题评分的唯一入口（面板、修复、失败标 unavailable）
     report-builder.ts 92 行 · 报告的唯一组装点（首评与重评共用，签名前先装满派生字段）
   capabilities/
@@ -64,7 +64,7 @@ server/
     resume-structure.ts    · PDF 简历的模型结构化（失败不影响导入）
 ```
 
-拆分前 `api.ts` 是 2962 行。每个路由模块只依赖 `http.ts`，没有互相引用；`register*(app)` 在 `api.ts` 里按顺序挂载，路由行为与拆分前逐条一致（249 项测试覆盖）。
+拆分前 `api.ts` 是 2962 行。每个路由模块只依赖 `http.ts`，没有互相引用；`register*(app)` 在 `api.ts` 里按顺序挂载，路由行为与拆分前逐条一致（250 项测试覆盖）。
 
 ## 4. 会话生命周期（当前实现）
 

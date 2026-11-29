@@ -204,6 +204,11 @@ export interface SessionReport {
     referenceAnswer: ReferenceAnswer
     improvements: string[]
     sources: SourceRef[]
+    /** Coding questions: test outcome and the reviewer's verdict, read by the report screen. */
+    objective?: QuestionScore['objective']
+    codeReview?: QuestionScore['codeReview']
+    meta?: QuestionScore['meta']
+    dimensions?: QuestionScore['dimensions']
   }[]
   dimensions: { name: string; value: number; previous: number }[]
   costUsd: number

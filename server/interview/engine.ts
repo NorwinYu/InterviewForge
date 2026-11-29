@@ -1225,6 +1225,10 @@ export class InterviewEngine {
         sources: q.sources,
         meta: s.meta,
         dimensions: s.dimensions,
+        // Carried onto the report: the coding card shows tests passed / reviewer verdict, and
+        // without these the block rendered nothing at all.
+        objective: s.objective,
+        codeReview: s.codeReview,
       }
     })
     const coachRaw = (coach.json ?? {}) as any
@@ -1362,6 +1366,10 @@ export class InterviewEngine {
         sources: q.sources,
         meta: s.meta,
         dimensions: s.dimensions,
+        // Carried onto the report: the coding card shows tests passed / reviewer verdict, and
+        // without these the block rendered nothing at all.
+        objective: s.objective,
+        codeReview: s.codeReview,
       }
     })
     const coachRaw = (coach.json ?? {}) as any

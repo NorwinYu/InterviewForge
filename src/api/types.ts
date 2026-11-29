@@ -23,8 +23,11 @@ export interface SessionQuestion {
   type: 'fundamentals' | 'project' | 'coding' | string
   topic?: string
   stem: string
+  difficulty?: number
   keyPoints?: { point: string; sources?: string[] }[]
   sources?: { id: string; kind: string; label: string }[]
+  /** Present on scored/reviewed questions: the answer is an object so it can carry citations. */
+  referenceAnswer?: { text: string; sources?: { id: string; kind?: string; label?: string }[] } | null
   coding?: { language?: string; mode?: string; signature?: string; tests?: unknown[]; timeLimitMs?: number }
 }
 
@@ -43,6 +46,27 @@ export interface SessionState {
   report?: SessionReport
 }
 
+/** One scored question inside a report — mirrors the server's report builder. */
+export interface ReportQuestion {
+  questionId: string
+  stem: string
+  type: string
+  topic: string
+  score: number
+  confidence: string
+  answer: string
+  keyPoints: { point: string; verdict: string; evidence: string; basis?: unknown }[]
+  referenceAnswer: { text: string; sources?: { id: string; kind?: string; label?: string }[] } | null
+  improvements: string[]
+  sources: { id: string; kind?: string; label?: string }[]
+  /** Coding questions: test outcome and the reviewer's verdict (shown on the coding card). */
+  objective?: { testsPassed: number; testsTotal: number; hintsUsed: number; durationSec: number }
+  codeReview?: { verdict?: string; style?: string; approach?: string; edgeCases?: string; issues?: string[] }
+  meta?: { judgeEngine?: string; promptVersion?: string; rubricVersion?: string }
+  dimensions?: { name: string; level: number; rationale: string }[]
+  unavailable?: { reason: string }
+}
+
 export interface SessionReport {
   score: number
   verdict?: string
@@ -51,7 +75,7 @@ export interface SessionReport {
   improvements?: string[]
   dimensions?: { name: string; value: number; previous?: number }[]
   typeScores?: { label: string; value: number }[]
-  questions?: (QuestionScore & { topic?: string; type?: string; unavailable?: { reason: string } })[]
+  questions?: ReportQuestion[]
   progress?: { planned: number; scored: number; skipped?: { questionId: string; topic: string }[] }
   costUsd?: number
   tokens?: number

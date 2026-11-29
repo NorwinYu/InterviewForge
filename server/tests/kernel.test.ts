@@ -2660,3 +2660,85 @@ test('candidate code is confined: data dir unreadable, network denied', async ()
   assert.doesNotMatch(out.stdout, /DATA_READABLE/, 'candidate code cannot read the Profile data directory')
   fs.rmSync(dir, { recursive: true, force: true })
 })
+
+test('wire contracts match what the routes actually send', async () => {
+  const { check, SessionDtoSchema, TopicTreeSchema, KbHitSchema } = await import('../../shared/contracts')
+  const { sessionDto } = await import('../dto')
+  const { topicTree } = await import('../capabilities/kb-topics-store')
+  const { importDocument, searchKb } = await import('../capabilities/kb')
+  const p = rt.get('lin')
+  const now = new Date().toISOString()
+
+  // Self-contained fixture: a contract test must not depend on what earlier tests happened to
+  // leave behind, or it passes in a full run and fails when run alone.
+  const state: any = {
+    phase: 'round',
+    index: 0,
+    questions: [
+      {
+        id: 'q_contract',
+        stem: '线程池的核心参数有哪些？',
+        type: 'fundamentals',
+        topic: '线程池',
+        difficulty: 3,
+        keyPoints: [{ point: '核心线程数' }],
+        referenceAnswer: { text: '核心线程数、最大线程数、队列、拒绝策略。', sources: [{ id: 'K1', kind: 'kb', label: '线程池' }] },
+      },
+    ],
+    answers: [],
+    scores: [{ questionId: 'q_contract', score: 7, confidence: 'high', keyPoints: [], dimensions: [] }],
+    counters: { steps: 3, toolCalls: 1, tokens: 1200, costUsd: 0.004 },
+    hints: [],
+    config: { rounds: [], services: {} },
+    updatedAt: now,
+  }
+  const id = p.store.createSession({ title: '契约', role: 'backend', type: 'mixed', config: { rounds: [], services: {} } as any, state })
+  p.store.updateSession(id, {
+    score: 7,
+    status: 'completed',
+    endedAt: now,
+    report: {
+      score: 7,
+      questions: [
+        {
+          questionId: 'q_contract',
+          stem: '线程池的核心参数有哪些？',
+          type: 'fundamentals',
+          topic: '线程池',
+          score: 7,
+          confidence: 'high',
+          answer: '核心线程数…',
+          keyPoints: [{ point: '核心线程数', verdict: 'hit', evidence: '答出来了' }],
+          referenceAnswer: { text: '核心线程数、最大线程数。', sources: [] },
+          improvements: [],
+          sources: [],
+          objective: { testsPassed: 2, testsTotal: 3, hintsUsed: 0, durationSec: 12 },
+          codeReview: { verdict: '部分通过', issues: ['边界没处理'] },
+          dimensions: [{ name: '准确性', level: 2, rationale: '基本正确' }],
+          meta: { promptVersion: 'judge.v1' },
+        },
+      ],
+    } as any,
+  })
+
+  const dto = sessionDto(p.store, p.store.getSession(id))!
+  check(SessionDtoSchema, dto, 'sessionDto')
+  assert.equal(typeof dto.durationSec, 'number')
+
+  // The report the UI renders must carry the fields the report screen reads.
+  const report = p.store.getSession(id)!.report ? JSON.parse(p.store.getSession(id)!.report!) : null
+  assert.ok(report?.questions?.[0]?.objective, 'coding outcome survives into the report')
+  assert.equal(report.questions[0].codeReview.verdict, '部分通过')
+
+  check(TopicTreeSchema, topicTree(p.store), 'topicTree')
+
+  importDocument(p.store, {
+    collectionId: 'inbox',
+    path: 'contract.md',
+    title: '契约样本',
+    content: '# 线程池\n\n核心线程数与最大线程数决定并发度，队列决定排队策略，拒绝策略决定过载行为。\n\n## 参数\n\nkeepAliveTime 控制空闲线程存活。',
+  })
+  const hits = searchKb(p.store, '线程池 参数', { topK: 3 })
+  assert.ok(hits.length > 0, 'the imported document is searchable')
+  for (const hit of hits) check(KbHitSchema, hit, 'searchKb hit')
+})

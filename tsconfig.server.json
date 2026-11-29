@@ -14,5 +14,5 @@
     "types": ["node"],
     "baseUrl": "."
   },
-  "include": ["server"]
+  "include": ["server", "shared"]
 }
