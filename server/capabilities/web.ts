@@ -173,6 +173,28 @@ export async function assertFetchableUrl(raw: string): Promise<URL> {
   return parsed
 }
 
+/**
+ * Follow redirects hop by hop, re-running the SSRF guard on every Location.
+ * A plain fetch() follows redirects internally, so a public page could 302 into
+ * http://127.0.0.1:8787/ or the LAN after only the initial URL was checked.
+ * Residual risk: DNS rebinding between lookup and connect (would need connection-level
+ * IP pinning); the Host/Origin allowlist on the API itself limits what such a hop can reach.
+ */
+async function fetchGuarded(url: URL, init: RequestInit, maxHops = 5): Promise<Response> {
+  let current = url
+  for (let hop = 0; ; hop++) {
+    const res = await fetch(current, { ...init, redirect: 'manual' })
+    const location = res.headers.get('location')
+    if (res.status >= 300 && res.status < 400 && location) {
+      if (hop >= maxHops) throw new Error('web.fetch: too many redirects')
+      await res.body?.cancel()
+      current = await assertFetchableUrl(new URL(location, current).toString())
+      continue
+    }
+    return res
+  }
+}
+
 export async function webFetch(store: ProfileStore, url: string, sessionId?: string, creds?: WebCredentials): Promise<WebSnapshot> {
   const parsed = await assertFetchableUrl(url)
   let raw = ''
@@ -184,7 +206,7 @@ export async function webFetch(store: ProfileStore, url: string, sessionId?: str
     title = page.title || parsed.hostname
     raw = page.content
   } else {
-    const res = await fetch(parsed, { headers: { 'user-agent': 'Mozilla/5.0 InterviewForge/0.4' }, signal: AbortSignal.timeout(20_000) })
+    const res = await fetchGuarded(parsed, { headers: { 'user-agent': 'Mozilla/5.0 InterviewForge/0.4' }, signal: AbortSignal.timeout(20_000) })
     if (!res.ok) throw new Error(`fetch HTTP ${res.status}`)
     raw = (await res.text()).slice(0, 2_000_000)
     text = stripHtml(raw)

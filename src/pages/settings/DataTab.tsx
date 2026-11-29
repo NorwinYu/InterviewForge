@@ -191,7 +191,7 @@ export default function DataTab() {
                       setInboxBusy(true)
                       try {
                         const out = await api.saveInbox(inboxPath.trim(), inboxExclude, inboxInclude)
-                        setInboxPath(out.path)
+                        setInboxPath(out.path ?? inboxPath.trim())
                         setInboxDirs(out.watchedDirs ?? [])
                         toast({ title: '收件箱已更新', desc: `已监听 ${out.watchedDirs?.length ?? 0} 个目录`, tone: 'ok' })
                       } catch (err: any) {

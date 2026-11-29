@@ -662,7 +662,10 @@ app.post('/api/v1/sessions/:id/verify-citations', async (c) => {
   const id = c.req.param('id')
   const row = p.store.getSession(id)
   if (!row) return c.json({ code: 'not_found', message: 'session not found', retryable: false }, 404)
-  const out = verifySessionCitations(p.store, p.ledger, id)
+  // Scope to the latest report version so earlier scorings' claims are not double-counted.
+  const latest = p.store.db.prepare('SELECT MAX(version) AS v FROM report_versions WHERE session_id = ?').get(id) as any
+  const suffix = Number(latest?.v ?? 1) > 1 ? `:v${latest.v}` : ''
+  const out = verifySessionCitations(p.store, p.ledger, id, suffix)
   persistCitationCoverage(p.store, id, out)
   return c.json({ ok: true, ...out })
 })

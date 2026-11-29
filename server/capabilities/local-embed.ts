@@ -65,7 +65,7 @@ export class LocalOnnxEmbedder {
   private async load(): Promise<Loaded> {
     if (this.loaded) return this.loaded
     if (this.loading) return this.loading
-    this.loading = (async () => {
+    const pending = (async () => {
       const modelFile = this.findModel()
       if (!fs.existsSync(modelFile)) throw new Error(`embedding model not found: ${modelFile}`)
       const tokenizerFile = path.join(this.dir, 'tokenizer.json')
@@ -77,7 +77,13 @@ export class LocalOnnxEmbedder {
       this.loaded = loaded
       return loaded
     })()
-    return this.loading
+    this.loading = pending
+    // A failed load (missing file, bad ONNX) must not poison every later call: drop the
+    // rejected promise so the next embed retries once the model is installed/fixed.
+    pending.catch(() => {
+      if (this.loading === pending) this.loading = undefined
+    })
+    return pending
   }
 
   /** bge models are trained with CLS pooling; others use mean pooling. */

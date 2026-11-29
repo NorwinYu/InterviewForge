@@ -42,13 +42,23 @@ app.get('/api/v1/runs/:id/events', async (c) => {
   return streamSSE(c, async (stream) => {
     let cursor = from
     let idle = 0
-    while (!stream.aborted) {
+    let closed = false
+    while (!stream.aborted && !closed) {
       const events = p.store.eventsSince(run.session_id, cursor, audience as any).filter((e) => e.runId === run.id)
       for (const e of events) {
         cursor = e.seq
         idle = 0
-        await stream.writeSSE({ id: String(e.seq), event: e.type, data: JSON.stringify(e) })
+        // A disconnected client leaves the writer pending forever; bound each write.
+        const written = await Promise.race([
+          stream.writeSSE({ id: String(e.seq), event: e.type, data: JSON.stringify(e) }).then(() => true),
+          new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 5000)),
+        ])
+        if (!written) {
+          closed = true
+          break
+        }
       }
+      if (closed) break
       const current = p.store.getRun(run.id)
       if (!events.length) idle += 1
       if (current?.status !== 'running' && idle > 4) break
@@ -346,7 +356,8 @@ app.get('/api/v1/code/quota', (c) => {
 })
 
 app.post('/api/v1/code/quota/reset', (c) => {
-  const p = profileOf(c)
+  // Self-service reset made the per-Profile run quota meaningless; only admins may reset.
+  const p = adminProfile(c)
   resetCodeQuota(p.store.profileId)
   return c.json({ ok: true })
 })
@@ -357,11 +368,13 @@ app.post('/api/v1/code/run', async (c) => {
     c,
     z.object({
       code: z.string().min(1),
-      functionName: z.string().optional(),
+      // Identifiers only: ids are interpolated into C++/Java harness source and used as
+      // side-file names, so anything outside this charset is injection/traversal.
+      functionName: z.string().regex(/^[A-Za-z_$][A-Za-z0-9_$]{0,127}$/).optional(),
       language: z.enum(['python', 'javascript', 'cpp', 'java']).optional(),
       mode: z.enum(['function', 'class', 'stdin']).optional(),
-      tests: z.array(z.object({ id: z.string(), args: z.array(z.any()).optional(), ops: z.array(z.string()).optional(), arguments: z.array(z.array(z.any())).optional(), input: z.any().optional(), expected: z.any().optional(), hidden: z.boolean().optional(), perf: z.object({ kind: z.enum(['range_sum', 'sorted_array', 'lru_ops']), n: z.number().int().positive(), q: z.number().int().positive().optional(), seed: z.number().int() }).optional() })).optional(),
-      limits: z.object({ timeMs: z.number().optional(), outputKb: z.number().optional() }).optional(),
+      tests: z.array(z.object({ id: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/), args: z.array(z.any()).optional(), ops: z.array(z.string().regex(/^[A-Za-z_$][A-Za-z0-9_$]{0,127}$/)).optional(), arguments: z.array(z.array(z.any())).optional(), input: z.any().optional(), expected: z.any().optional(), hidden: z.boolean().optional(), perf: z.object({ kind: z.enum(['range_sum', 'sorted_array', 'lru_ops']), n: z.number().int().positive().max(1_000_000), q: z.number().int().positive().max(1_000_000).optional(), seed: z.number().int() }).optional() })).max(30).optional(),
+      limits: z.object({ timeMs: z.number().int().min(100).max(10_000).optional(), outputKb: z.number().int().min(1).max(16_384).optional() }).optional(),
     }),
   )
   return c.json(await runPython({ ...(input as any), quotaKey: p.store.profileId }))

@@ -74,8 +74,21 @@ export class ProviderGateway {
     const adapter = this.adapter(route.providerId)!
     const model = route.model || (provider?.protocol === 'anthropic' ? 'claude-sonnet-4-5' : 'deepseek-chat')
     await this.limiter.acquire(route.providerId)
+    // Track whether any real token reached the audience: once text has streamed, a mock
+    // fallback would append a second full answer under the same messageId.
+    let emitted = false
+    const wrapped = {
+      onText: (d: string) => {
+        emitted = true
+        handlers.onText?.(d)
+      },
+      onReasoning: (d: string) => {
+        emitted = true
+        handlers.onReasoning?.(d)
+      },
+    }
     try {
-      const result = await adapter.stream({ ...req, model, provider: route.providerId }, handlers, signal)
+      const result = await adapter.stream({ ...req, model, provider: route.providerId }, wrapped, signal)
       return {
         ...result,
         engine: route.providerId,
@@ -87,7 +100,13 @@ export class ProviderGateway {
       // An aborted request (shutdown, cancel, timeout of the whole run) must not be "retried"
       // against the mock: that hides the abort, burns another step, and made a healthy
       // session look like a failed preparation.
-      if (signal?.aborted || /abort/i.test(String(err?.message ?? err))) throw err
+      if (signal?.aborted || err?.name === 'AbortError' || err?.name === 'TimeoutError' || /abort/i.test(String(err?.message ?? err))) throw err
+      if (emitted) {
+        throw Object.assign(new Error(`provider ${route.providerId} failed mid-stream: ${String(err?.message ?? err).slice(0, 200)}`), {
+          code: 'provider_midstream',
+          retryable: false,
+        })
+      }
       const result = await this.mock.stream({ ...req, model: 'mock-fast' }, handlers, signal)
       return {
         ...result,

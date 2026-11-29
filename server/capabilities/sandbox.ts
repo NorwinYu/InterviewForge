@@ -28,10 +28,10 @@ export function sandboxEnv(home: string, extra: Record<string, string> = {}): Re
   return { ...env, ...extra }
 }
 
-export function clampTimeout(requested?: number): number {
+export function clampTimeout(requested?: number, capMs = MAX_RUN_MS): number {
   const n = Number(requested ?? 0)
-  if (!Number.isFinite(n) || n <= 0) return 3000
-  return Math.min(Math.max(500, Math.round(n)), MAX_RUN_MS)
+  if (!Number.isFinite(n) || n <= 0) return Math.min(3000, capMs)
+  return Math.min(Math.max(500, Math.round(n)), capMs)
 }
 
 /**
@@ -72,20 +72,28 @@ export function runSandboxed(
 export function runSandboxedAsync(
   cmd: string,
   args: string[],
-  opts: { cwd: string; timeMs?: number; input?: string; maxBuffer?: number } = { cwd: process.cwd() },
+  opts: { cwd: string; timeMs?: number; input?: string; maxBuffer?: number; capMs?: number } = { cwd: process.cwd() },
 ): Promise<{ status: number | null; stdout: string; stderr: string; timedOut: boolean; error?: string }> {
-  const timeMs = clampTimeout(opts.timeMs)
+  // capMs lets compilation (g++/javac on template-heavy code) exceed the run budget;
+  // candidate programs themselves stay under MAX_RUN_MS.
+  const timeMs = clampTimeout(opts.timeMs, opts.capMs ?? MAX_RUN_MS)
   const maxBuffer = Math.min(opts.maxBuffer ?? MAX_OUTPUT_BYTES, MAX_OUTPUT_BYTES)
   return new Promise((resolve) => {
     const child = spawn(cmd, args, { cwd: opts.cwd, env: sandboxEnv(opts.cwd), detached: true })
-    let stdout = ''
-    let stderr = ''
+    const outChunks: Buffer[] = []
+    const errChunks: Buffer[] = []
+    let outBytes = 0
+    let errBytes = 0
     let timedOut = false
     let settled = false
     const finish = (status: number | null, error?: string) => {
       if (settled) return
       settled = true
       clearTimeout(timer)
+      // Concat raw bytes and cut once: per-chunk String() used to split multi-byte UTF-8
+      // and let output overshoot the cap by a whole chunk.
+      const stdout = Buffer.concat(outChunks).subarray(0, maxBuffer).toString('utf8')
+      const stderr = Buffer.concat(errChunks).subarray(0, maxBuffer).toString('utf8')
       resolve({ status, stdout, stderr, timedOut, error })
     }
     const timer = setTimeout(() => {
@@ -98,11 +106,17 @@ export function runSandboxedAsync(
       }
       finish(null, 'ETIMEDOUT')
     }, timeMs)
-    child.stdout?.on('data', (chunk) => {
-      if (stdout.length < maxBuffer) stdout += String(chunk)
+    child.stdout?.on('data', (chunk: Buffer) => {
+      if (outBytes < maxBuffer) {
+        outChunks.push(chunk)
+        outBytes += chunk.length
+      }
     })
-    child.stderr?.on('data', (chunk) => {
-      if (stderr.length < maxBuffer) stderr += String(chunk)
+    child.stderr?.on('data', (chunk: Buffer) => {
+      if (errBytes < maxBuffer) {
+        errChunks.push(chunk)
+        errBytes += chunk.length
+      }
     })
     child.on('error', (err: any) => finish(null, String(err?.code ?? err?.message ?? err)))
     child.on('close', (code) => finish(code))

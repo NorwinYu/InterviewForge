@@ -12,7 +12,7 @@ import path from 'node:path'
 const ROOT = process.cwd()
 const CJK = /[\u4e00-\u9fff]/
 const ATTRS = new Set(['title', 'placeholder', 'aria-label', 'alt', 'label', 'subtitle', 'hint', 'description', 'emptyLabel', 'unit', 'centerBottom', 'sub'])
-const SKIP = /(i18n\.tsx|i18n\.en\.ts|data\/(types|mock)\.ts)$/
+const SKIP = /(i18n\.tsx|i18n\.en\.ts|data\/(types|mock)\.ts|\.test\.tsx?)$/
 
 function walk(dir, out = []) {
   for (const e of readdirSync(dir, { withFileTypes: true })) {

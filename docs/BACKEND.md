@@ -35,8 +35,8 @@ It creates a session, runs Planner → Question Smith → Interviewer → Turn A
 Tests and evaluation:
 
 ```bash
-pnpm verify          # 13 gates: fs health, privacy, lint, types, a11y, docs check/claims/review, mermaid, i18n, coverage, eval, build
-pnpm test:coverage   # 232 backend tests
+pnpm verify          # 14 gates: fs health, privacy, lint, types, a11y, docs check/claims/review, mermaid, i18n, coverage, web tests, eval, build
+pnpm test:coverage   # 241 backend tests
 pnpm test:server     # kernel, provenance, pause/resume and token tests
 pnpm eval            # 30 deterministic trajectory checks
 pnpm smoke           # temporary host + real browser, 5 checks
@@ -328,7 +328,7 @@ curl -s "http://127.0.0.1:8787/api/v1/sessions/$SID/report" | jq '.report | {sco
 | Provider scope | enforced | private providers masked for members at gateway + `/providers` + media endpoints |
 | Judge panel | full | `services.judgePanel` 1–3 with median scoring and a UI toggle in new-interview |
 | PDF export | server-side | `/report.html` + `/report.pdf` (headless Chromium), plus browser print |
-| Rate limiting | basic | `fetchWithRetry` backoff + gateway token bucket; PIN unlock locks after 5 misses; no global QPS cap |
+| Rate limiting | basic | `fetchWithRetry` backoff + per-provider token bucket (`IFG_PROVIDER_QPS`, default 20/s); PIN unlock locks after 5 misses |
 | Import/restore | full | `ifg export` (tar.gz, embeds PIN) + `ifg import` (--force) round-trip |
 | Coding runtime | python/js/cpp/java | all four: function / class / stdin; stress cases for complexity; non-unique answers validated semantically (`two_sum`) |
 | Multi-Profile identity | reconciled | shell re-reads the live Profile row on mount (rename/onboarding reflected after reload) |
@@ -338,9 +338,9 @@ curl -s "http://127.0.0.1:8787/api/v1/sessions/$SID/report" | jq '.report | {sco
 
 ## 6. Next steps
 
-1. `ifg import` (restore from `ifg export` tarball).
-2. DeepSeek OCR and TTS adapters (same key, same `/v1/tools/*` pattern).
-3. Expose `judgePanel` in the new-interview UI.
-4. Enforce per-Profile budget and provider `scope`.
-5. Server-side PDF export.
-6. Local QPS guard + retry/backoff surface for provider 429s.
+Done since the first draft: `ifg import`, DeepSeek OCR/TTS adapters, `judgePanel` toggle in the new-interview UI, server-side PDF export, session-level cost/token budgets (`kernel/policy.ts`), provider retry/backoff (`fetchWithRetry`), per-provider QPS cap and provider `scope` enforcement (private providers resolve to Mock for members).
+
+Still open:
+
+1. Per-Profile (cross-session) budget — today the budget is per session.
+2. A cross-provider aggregate rate cap — the token bucket is per provider, so N configured providers can emit N × QPS.

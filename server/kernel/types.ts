@@ -373,6 +373,8 @@ export interface AgentDef {
   interactive: boolean
   maxSteps: number
   maxTokens?: number
+  /** Sampling temperature; judges pin 0 so the same answer scores reproducibly. */
+  temperature?: number
   streamText: boolean
   context: {
     memory: boolean

@@ -91,7 +91,10 @@ export async function judgeQuestion(deps: JudgeDeps, sessionId: string, state: S
       } as QuestionScore
     }
     if (runs.length > 1) {
-      const results = [result, ...(await Promise.all(runs.slice(1).map((r) => r.done)))]
+      // A panel member that throws (budget, outage) must not sink the whole judgment:
+      // take the median of whoever actually answered.
+      const members = await Promise.all(runs.slice(1).map((r) => r.done.catch(() => null)))
+      const results = [result, ...members.filter((r): r is NonNullable<typeof r> => r !== null)]
       const scored = results
         .map((r) => Number(((r.json ?? {}) as any).score))
         .filter((n) => Number.isFinite(n))

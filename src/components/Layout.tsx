@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import {
   ArrowUpRight,
-  Bell,
   ChevronsUpDown,
   CloudDownload,
   Command,
@@ -48,7 +47,7 @@ const navGroups = [
   {
     label: '训练',
     items: [
-      { route: 'review', label: '回顾中心', icon: History, badge: '15' },
+      { route: 'review', label: '回顾中心', icon: History },
       { route: 'heatmap', label: '知识热点图', icon: Grid2X2 },
       { route: 'knowledge', label: '知识库', icon: Library },
       { route: 'resume', label: '简历', icon: FileText },
@@ -95,7 +94,6 @@ export function Layout({ children }: { children: ReactNode }) {
   const [mobileNav, setMobileNav] = useState(false)
   const [online, setOnline] = useState(true)
   const [liveCount, setLiveCount] = useState<number | null>(null)
-  const toast = useToast()
   const [downloading, setDownloading] = useState<{ name: string; progress: number; speed: string } | null>(null)
   useEffect(() => subscribeConnection(setOnline), [])
 
@@ -201,10 +199,8 @@ export function Layout({ children }: { children: ReactNode }) {
                     >
                       <Icon />
                       {__t(item.label)}
-                      {((item.route === 'review' && liveCount !== null ? liveCount : 'badge' in item ? item.badge : null) as any) ? (
-                        <span className="nav-badge warm">
-                          {item.route === 'review' && liveCount !== null ? liveCount : (item as any).badge}
-                        </span>
+                      {item.route === 'review' && liveCount ? (
+                        <span className="nav-badge warm">{liveCount}</span>
                       ) : null}
                     </button>
                   )
@@ -357,11 +353,6 @@ export function Layout({ children }: { children: ReactNode }) {
               )}
             </div>
 
-            <button className="icon-btn" aria-label="通知" onClick={() => toast({ title: '回顾已生成', desc: '「示例科技 · 后端开发（P6）」的报告可以查看了。', tone: 'ok' })}>
-              <Bell />
-              <span className="dot-badge" />
-            </button>
-
             <button
               className="lang-toggle"
               aria-label={lang === 'zh' ? 'Switch to English' : '切换到中文'}
@@ -478,53 +469,60 @@ function CommandPalette({ open, onClose }: { open: boolean; onClose: () => void 
       return
     }
     let alive = true
-    api
-      .kbSearch(query.trim(), 5)
-      .then((d) => {
-        if (!alive) return
-        setKbItems(
-          (d.hits ?? []).map((h: any) => ({
-            id: `kb-${h.id}`,
-            label: h.heading || h.path || h.id,
-            hint: String(h.text ?? '').slice(0, 80),
-            icon: <Library size={13} />,
-            group: '知识库',
-            remote: true,
-            run: () => {
-              sessionStorage.setItem('ifg-kb-query', query.trim())
-              navigate('knowledge')
-            },
-          })),
-        )
-      })
-      .catch(() => {})
+    // Debounce: without it every keystroke fires a KB search and a session search.
+    const timer = setTimeout(() => {
+      api
+        .kbSearch(query.trim(), 5)
+        .then((d) => {
+          if (!alive) return
+          setKbItems(
+            (d.hits ?? []).map((h: any) => ({
+              id: `kb-${h.id}`,
+              label: h.heading || h.path || h.id,
+              hint: String(h.text ?? '').slice(0, 80),
+              icon: <Library size={13} />,
+              group: '知识库',
+              remote: true,
+              run: () => {
+                sessionStorage.setItem('ifg-kb-query', query.trim())
+                navigate('knowledge')
+              },
+            })),
+          )
+        })
+        .catch(() => {})
+    }, 200)
     return () => {
       alive = false
+      clearTimeout(timer)
     }
   }, [open, query])
 
   useEffect(() => {
     if (!open) return
     let alive = true
-    api
-      .searchSessions(query.trim())
-      .then((d) => {
-        if (!alive) return
-        setSessionItems(
-          (d.sessions ?? []).filter((s: any) => !query.trim() || `${s.title ?? ''}`.toLowerCase().includes(query.toLowerCase())).map((s: any) => ({
-            id: `session-${s.id}`,
-            label: s.title ?? s.id,
-            hint: s.score != null ? `${s.score} 分 · ${s.startedAt ?? ''}` : s.id,
-            icon: <Search size={13} />,
-            group: '面试记录',
-            remote: true,
-            run: () => navigate(`live-report/${s.id}`),
-          })),
-        )
-      })
-      .catch(() => {})
+    const timer = setTimeout(() => {
+      api
+        .searchSessions(query.trim())
+        .then((d) => {
+          if (!alive) return
+          setSessionItems(
+            (d.sessions ?? []).filter((s: any) => !query.trim() || `${s.title ?? ''}`.toLowerCase().includes(query.toLowerCase())).map((s: any) => ({
+              id: `session-${s.id}`,
+              label: s.title ?? s.id,
+              hint: s.score != null ? `${s.score} 分 · ${s.startedAt ?? ''}` : s.id,
+              icon: <Search size={13} />,
+              group: '面试记录',
+              remote: true,
+              run: () => navigate(`live-report/${s.id}`),
+            })),
+          )
+        })
+        .catch(() => {})
+    }, 200)
     return () => {
       alive = false
+      clearTimeout(timer)
     }
   }, [open, query])
 
@@ -677,7 +675,25 @@ export function ProfilesPage() {
   // The gate used to print a hardcoded version, port and profile count.
   const [hostInfo, setHostInfo] = useState<{ host?: string; port?: number; version?: string; embedding?: string } | null>(null)
   useEffect(() => {
-    api.profiles().then((d) => { setAvailable(d.profiles ?? []); setOnboardingDone(d.onboardingDone !== false) }).catch(() => setAvailable([]))
+    // One fetch, one shape: two parallel requests used to race and whichever resolved
+    // last decided whether rows had initials/accent/role fields at all.
+    api
+      .profiles()
+      .then((d) => {
+        const rows = (d.profiles ?? []).map((p: any, i: number) => ({
+          id: p.id,
+          name: p.name,
+          initials: String(p.name ?? '?').slice(0, 1),
+          role: p.role === 'admin' ? '管理员' : '成员',
+          title: p.title ?? '',
+          pin: Boolean(p.hasPin),
+          lastUsed: p.lastUsed ?? '—',
+          accent: p.avatar ?? ['#d3a066', '#7ea3d6', '#7db493'][i % 3],
+        }))
+        setAvailable(rows)
+        setOnboardingDone(d.onboardingDone !== false)
+      })
+      .catch(() => setAvailable([]))
     api
       .health()
       .then((h: any) => setHostInfo({ host: h?.host, port: h?.port, version: h?.version, embedding: h?.embedding }))
@@ -693,27 +709,6 @@ export function ProfilesPage() {
   const restoreRef = useRef<HTMLInputElement | null>(null)
   const toast = useToast()
   const candidate = available.find((p) => p.id === selected) ?? available[0]
-
-  useEffect(() => {
-    api
-      .profiles()
-      .then((d) => {
-        const rows = (d.profiles ?? []).map((p: any, i: number) => ({
-          id: p.id,
-          name: p.name,
-          initials: String(p.name ?? '?').slice(0, 1),
-          role: p.role === 'admin' ? '管理员' : '成员',
-          title: p.title ?? '',
-          pin: Boolean(p.hasPin),
-          lastUsed: p.lastUsed ?? '—',
-          sessions: 0,
-          disk: '—',
-          accent: p.avatar ?? ['#d3a066', '#7ea3d6', '#7db493'][i % 3],
-        }))
-        if (rows.length) setAvailable(rows)
-      })
-      .catch(() => setAvailable([]))
-  }, [])
 
   const unlock = async () => {
     setBusy(true)

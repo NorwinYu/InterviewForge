@@ -21,10 +21,10 @@ import {
   Sparkles} from 'lucide-react'
 import { navigate } from '../state'
 import { __t, __tf } from '../i18n'
-import { Button, Callout, Checkbox, Chip, Drawer, Field, Modal, Select, Toggle, useToast } from '../components/ui'
+import { Button, Callout, Chip, Drawer, Field, Modal, Select, Toggle, useToast } from '../components/ui'
 import { useConfirm } from '../components/confirm'
-import { Progress } from '../components/ui'
 import { api } from '../api/client'
+import type { KbTopicsResponse, TopicCuratePreview, TopicMergeSuggestion, TopicProposal } from '../api/types'
 import type { KbSearchHit, KbSource } from '../data/types'
 
 const typeLabels: Record<KbSource['type'], string> = {
@@ -48,7 +48,6 @@ export default function Knowledge() {
   const [searching, setSearching] = useState(false)
   const [hit, setHit] = useState<KbSearchHit | null>(null)
   const [rerank, setRerank] = useState(true)
-  const [chunking, setChunking] = useState('structure')
   const [live, setLive] = useState<any>(null)
   const [hits, setHits] = useState<KbSearchHit[]>([])
   const [importContent, setImportContent] = useState('# 系统设计笔记\n\n## 限流\n\n令牌桶与漏桶的取舍……')
@@ -85,15 +84,15 @@ export default function Knowledge() {
   const [historyRows, setHistoryRows] = useState<any[]>([])
   const [historyCollection, setHistoryCollection] = useState<any>(null)
   const [diffView, setDiffView] = useState<any>(null)
-  const [topicTree, setTopicTree] = useState<any>(null)
-  const [topicMerges, setTopicMerges] = useState<any[]>([])
-  const [recentMerges, setRecentMerges] = useState<any[]>([])
+  const [topicTree, setTopicTree] = useState<KbTopicsResponse | null>(null)
+  const [topicMerges, setTopicMerges] = useState<TopicMergeSuggestion[]>([])
+  const [recentMerges, setRecentMerges] = useState<TopicMergeSuggestion[]>([])
   const [openTheme, setOpenTheme] = useState<string | null>(null)
   const [topicBusy, setTopicBusy] = useState(false)
   const [curateOpen, setCurateOpen] = useState(false)
-  const [curatePreview, setCuratePreview] = useState<any>(null)
+  const [curatePreview, setCuratePreview] = useState<TopicCuratePreview | null>(null)
   const [curateBusy, setCurateBusy] = useState(false)
-  const [proposal, setProposal] = useState<any>(null)
+  const [proposal, setProposal] = useState<TopicProposal | null>(null)
 
   const loadTopics = useCallback(async () => {
     try {
@@ -229,12 +228,14 @@ export default function Knowledge() {
           setHits(
             (d.hits ?? []).map((h: any) => ({
               id: h.id,
-              heading: h.heading ?? h.path,
-              text: h.text,
+              path: h.heading || h.path,
+              snippet: h.text,
               bm25: Number(h.bm25 ?? 0),
               vector: Number(h.vector ?? 0),
               rerank: Number(h.score ?? 0),
-              score: Number(h.score ?? 0) })),
+              score: Number(h.score ?? 0),
+              note: h.path,
+              docId: h.documentId })),
           )
         })
         .catch(() => {})
@@ -455,7 +456,8 @@ export default function Knowledge() {
         vector: Number(h.vector ?? h.score ?? 0),
         rerank: Number(h.score ?? 0),
         score: Number(h.score ?? 0),
-        note: h.path }))
+        note: h.path,
+        docId: h.documentId }))
       setHits(mapped)
       toast({ title: '检索完成', desc: `混合检索命中 ${mapped.length} 条 · ${Math.round(performance.now() - started)}ms · FTS5 + 本地向量` })
     } catch (err: any) {
@@ -948,7 +950,7 @@ export default function Knowledge() {
                       {__t('系统把标题相近的考点合并了；下面这些还需要你确认。')}
                     </div>
                   </div>
-                  {topicMerges.slice(0, 3).map((m: any) => (
+                  {topicMerges.slice(0, 3).map((m) => (
                     <div key={m.id} className="list-row" style={{ padding: '6px 0' }}>
                       <div className="grow">
                         <div className="tiny" style={{ color: 'var(--ink-1)' }}>
@@ -975,7 +977,7 @@ export default function Knowledge() {
               {recentMerges.length > 0 && (
                 <div className="col gap-1" style={{ marginTop: 8 }}>
                   <div className="tiny" style={{ color: 'var(--ink-4)' }}>{__t('最近合并')}</div>
-                  {recentMerges.map((m: any) => (
+                  {recentMerges.map((m) => (
                     <div key={m.id} className="row-between">
                       <span className="tiny" style={{ color: 'var(--ink-3)' }}>
                         {m.fromName.slice(0, 14)} → {m.intoName.slice(0, 14)}
@@ -1000,17 +1002,17 @@ export default function Knowledge() {
                       })}
                     </div>
                     <div className="col gap-1" style={{ marginTop: 6 }}>
-                      {(proposal.groups ?? []).slice(0, 3).map((g: any, i: number) => (
+                      {(proposal.groups ?? []).slice(0, 3).map((g, i) => (
                         <div key={`g${i}`} className="tiny" style={{ color: 'var(--ink-2)' }}>
                           {__tf('合并为「{name}」', { name: g.name })} · {g.members.length} 个考点
                         </div>
                       ))}
-                      {(proposal.renames ?? []).slice(0, 3).map((r: any, i: number) => (
+                      {(proposal.renames ?? []).slice(0, 3).map((r, i) => (
                         <div key={`r${i}`} className="tiny" style={{ color: 'var(--ink-2)' }}>
                           {__tf('改名为「{name}」', { name: r.name })}
                         </div>
                       ))}
-                      {(proposal.junk ?? []).slice(0, 3).map((j: any, i: number) => (
+                      {(proposal.junk ?? []).slice(0, 3).map((j, i) => (
                         <div key={`j${i}`} className="tiny" style={{ color: 'var(--ink-3)' }}>
                           {__tf('忽略：{reason}', { reason: j.reason.slice(0, 30) })}
                         </div>
@@ -1342,8 +1344,8 @@ export default function Knowledge() {
             <div className="tiny" style={{ color: 'var(--ink-3)' }}>
               {curatePreview.usesModel
                 ? __tf('通过 {provider} / {model} 处理——这些考点名称会离开本机。正文、简历与作答不会发送。', {
-                    provider: curatePreview.providerId,
-                    model: curatePreview.model,
+                    provider: curatePreview.providerId ?? '—',
+                    model: curatePreview.model ?? '—',
                   })
                 : __t('没有可用的模型 Key：请先在「服务与密钥」配置并切换对话路由。')}
             </div>
@@ -1440,23 +1442,12 @@ export default function Knowledge() {
               options={displayCollections.map((c) => ({ value: c.id, label: c.name, meta: c.shared ? '共享' : '私有' }))}
             />
           </Field>
-          <Field label="切分策略" hint="结构感知：按标题层级、代码块与表格边界切分。">
-            <Select
-              value={chunking}
-              onChange={setChunking}
-              options={[
-                { value: 'structure', label: '结构感知切分', meta: '推荐' },
-                { value: 'semantic', label: '语义切分', meta: '较慢' },
-                { value: 'fixed', label: '固定长度', meta: '兼容' },
-              ]}
-            />
+          <Field label="切分策略" hint="当前仅支持结构感知切分：按标题层级、代码块与表格边界切分。">
+            <input className="input" value="结构感知切分" disabled />
           </Field>
         </div>
-        <div style={{ marginTop: 14 }}>
-          <Checkbox checked label="导入后自动向量化（本地 bge-m3）" onChange={() => {}} />
-        </div>
-        <div style={{ marginTop: 8 }}>
-          <Checkbox checked label="监听目录，文件变化时增量同步" onChange={() => {}} />
+        <div className="tiny" style={{ marginTop: 14, color: 'var(--ink-3)' }}>
+          导入后自动建立本地向量索引；inbox 目录由后台任务监听并增量同步。
         </div>
         {importStep > 0 && importResult && (
           <div className="file-progress" style={{ marginTop: 18 }}>
@@ -1476,45 +1467,23 @@ export default function Knowledge() {
           <div style={{ marginTop: 18 }}>
             <div className="panel-head">
               <h3>导入进度</h3>
-              <span className="tiny" style={{ marginLeft: 'auto' }}>
-                {importStep >= 4 ? '完成' : '正在处理…'}
-              </span>
+              <span className="tiny" style={{ marginLeft: 'auto' }}>正在处理…</span>
             </div>
-            {[
-              { name: '分布式系统笔记.md', size: '84 KB', chunks: 42 },
-              { name: '论文 · Raft 共识.pdf', size: '2.4 MB', chunks: 68 },
-              { name: '项目复盘 2026Q3.docx', size: '512 KB', chunks: 18 },
-            ].map((f) => (
-              <div className="file-progress" key={f.name}>
-                <span className="source-icon">
-                  <FileText size={12} />
-                </span>
-                <div className="fp-main">
-                  <div className="fp-name">{f.name}</div>
-                  <div className="fp-meta">
-                    <span className="type-badge md">{f.name.split('.').pop()?.toUpperCase()}</span>
-                    <span className="tiny">{f.size}</span>
-                    <span className="tiny">{f.chunks} 个片段</span>
-                  </div>
+            <div className="file-progress">
+              <span className="source-icon"><FileText size={12} /></span>
+              <div className="fp-main">
+                <div className="fp-name">{importUrl.trim() || importFile?.name || importTitle}</div>
+                <div className="fp-meta">
+                  <span className="tiny">{importUrl.trim() ? '网址抓取' : importFile ? '文件解析' : importPath}</span>
                 </div>
-                {importStep >= 4 ? (
-                  <Chip tone="ok">
-                    <CheckCircle2 size={10} /> 已索引
-                  </Chip>
-                ) : (
-                  <div style={{ width: 120 }}>
-                    <Progress value={importStep === 1 ? 30 : importStep === 2 ? 68 : 92} size="sm" />
-                  </div>
-                )}
               </div>
-            ))}
+              <Chip tone="info">处理中…</Chip>
+            </div>
           </div>
         )}
-        {importStep >= 4 && (
+        {importStep >= 4 && importResult && (
           <Callout tone="info">
-            {importResult
-              ? `已写入 ${(importResult.chunks ?? []).length} 个片段并建立 FTS5 索引；向量由本地确定性模型生成，可随时替换为 bge-m3。`
-              : '已生成 128 个片段并完成向量化。术语表新增 6 个专有名词，可用于语音识别纠错。'}
+            已写入 {(importResult.chunks ?? []).length} 个片段并建立 FTS5 索引；向量由本地确定性模型生成，可随时替换为 bge-m3。
           </Callout>
         )}
       </Modal>
@@ -1529,9 +1498,20 @@ export default function Knowledge() {
               variant="primary"
               block
               icon={<ArrowUpRight size={14} />}
-              onClick={() => {
+              onClick={async () => {
+                const target = hit
                 setHit(null)
-                toast({ title: '已定位到原文', desc: '在文档视图中高亮该片段，可查看前后文与完整标题路径。' })
+                if (!target?.docId) {
+                  toast({ title: '无法定位原文', desc: '该片段没有可打开的源文档（可能来自共享知识库）。' })
+                  return
+                }
+                try {
+                  const out = await api.documentChunks(target.docId)
+                  setDocView(out.document)
+                  setDocChunks(out.chunks ?? [])
+                } catch (err: any) {
+                  toast({ title: '读取原文失败', desc: String(err?.message ?? err).slice(0, 140) })
+                }
               }}
             >
               回跳原文
@@ -1555,14 +1535,9 @@ export default function Knowledge() {
             <div className="row gap-2 wrap" style={{ marginBottom: 16 }}>
               <Chip tone="info">{hit.id}</Chip>
               <Chip>{hit.note ?? '本地知识库'}</Chip>
-              <Chip tone="ok">向量已就绪</Chip>
-              <Chip>版本哈希 82ac4f</Chip>
             </div>
             <div className="prompt-box" style={{ maxHeight: 'none', fontSize: 11.5, lineHeight: 1.8, fontFamily: 'var(--font-ui)' }}>
               {hit.snippet}
-              <br />
-              <br />
-              片段位置：文档第 3 节 · 第 42–61 行。切分器按标题边界切分，未跨越代码块。引用校验状态为「已验证」。
             </div>
             <div className="panel-head" style={{ marginTop: 22 }}>
               <h3>检索得分</h3>
@@ -1572,32 +1547,12 @@ export default function Knowledge() {
               <span className="v">{hit.bm25.toFixed(3)}</span>
             </div>
             <div className="metric-row">
-              <span className="k">向量相似度（bge-m3 · 本地）</span>
+              <span className="k">向量相似度（本地模型）</span>
               <span className="v">{hit.vector.toFixed(3)}</span>
-            </div>
-            <div className="metric-row">
-              <span className="k">重排（交叉编码器）</span>
-              <span className="v">{hit.rerank.toFixed(3)}</span>
             </div>
             <div className="metric-row">
               <span className="k">融合得分（RRF）</span>
               <span className="v" style={{ color: 'var(--brass)' }}>{hit.score.toFixed(3)}</span>
-            </div>
-            <div className="panel-head" style={{ marginTop: 22 }}>
-              <h3>被引用情况</h3>
-              <span className="tiny" style={{ marginLeft: 'auto' }}>近 30 天</span>
-            </div>
-            <div className="metric-row">
-              <span className="k">被面试官引用</span>
-              <span className="v">18 次</span>
-            </div>
-            <div className="metric-row">
-              <span className="k">被参考答案引用</span>
-              <span className="v">38 次</span>
-            </div>
-            <div className="metric-row">
-              <span className="k">相关考点</span>
-              <span className="v">Redis · AOF 重写 / 持久化</span>
             </div>
           </>
         )}

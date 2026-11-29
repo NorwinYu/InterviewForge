@@ -365,20 +365,39 @@ export function getChunk(store: ProfileStore, id: string): KbChunk | undefined {
   }
 }
 
-function allChunks(store: ProfileStore, collectionIds?: string[]): (KbChunk & { embedding: Float32Array })[] {
-  const rows = collectionIds?.length
-    ? (store.db.prepare(`SELECT * FROM kb_chunks WHERE collection_id IN (${collectionIds.map(() => '?').join(',')})`).all(...collectionIds) as any[])
-    : (store.db.prepare('SELECT * FROM kb_chunks').all() as any[])
-  return rows.map((r) => ({
-    id: r.id,
-    documentId: r.document_id,
-    collectionId: r.collection_id,
-    path: r.heading,
-    heading: r.heading,
-    text: r.text,
-    ordinal: r.ordinal,
-    embedding: new Float32Array(r.embedding.buffer, r.embedding.byteOffset, r.embedding.byteLength / 4),
-  }))
+type CachedChunk = KbChunk & { embedding: Float32Array }
+// Search is a hot path (every agent kb.search call): loading every chunk's text and
+// embedding from SQLite per query dominates once the KB grows. Cache the matrix per
+// Profile and validate it against kb_meta.version, which triggers bump on ANY write.
+// WeakMap so an unloaded Profile's cache is garbage-collected with its store.
+const chunkCache = new WeakMap<ProfileStore, { version: number; chunks: CachedChunk[] }>()
+
+function kbVersion(store: ProfileStore): number {
+  const row = store.db.prepare('SELECT version FROM kb_meta WHERE id = 1').get() as { version: number } | undefined
+  return row?.version ?? 0
+}
+
+function allChunks(store: ProfileStore, collectionIds?: string[]): CachedChunk[] {
+  const version = kbVersion(store)
+  let entry = chunkCache.get(store)
+  if (!entry || entry.version !== version) {
+    const rows = store.db.prepare('SELECT * FROM kb_chunks').all() as any[]
+    const chunks: CachedChunk[] = rows.map((r) => ({
+      id: r.id,
+      documentId: r.document_id,
+      collectionId: r.collection_id,
+      path: r.heading,
+      heading: r.heading,
+      text: r.text,
+      ordinal: r.ordinal,
+      embedding: new Float32Array(r.embedding.buffer, r.embedding.byteOffset, r.embedding.byteLength / 4),
+    }))
+    entry = { version, chunks }
+    chunkCache.set(store, entry)
+  }
+  if (!collectionIds?.length) return entry.chunks
+  const allow = new Set(collectionIds)
+  return entry.chunks.filter((c) => allow.has(c.collectionId))
 }
 
 export function searchKb(
@@ -391,7 +410,10 @@ export function searchKb(
   if (opts.vectorOnly) {
     const qVec = embed(expanded)
     return allChunks(store, opts.collectionIds)
-      .map((c) => ({ ...c, bm25: 0, vector: Math.max(0, cosine(qVec, c.embedding)), score: Math.max(0, cosine(qVec, c.embedding)) }))
+      .map((c) => {
+        const v = Math.max(0, cosine(qVec, c.embedding))
+        return { ...c, bm25: 0, vector: v, score: v }
+      })
       .sort((a, b) => b.score - a.score)
       .slice(0, opts.topK ?? 6)
   }
@@ -488,10 +510,14 @@ export function inboxIncludes(store: ProfileStore) {
 
 export function matchesGlob(file: string, pattern: string) {
   const normalized = file.split(path.sep).join('/')
+  // Collapse star runs and repeated `**/` first: `**/**/**/x` would otherwise compile to
+  // nested overlapping `.*` groups and backtrack catastrophically on a non-matching path.
   const globToRegex = (glob: string) =>
     glob
+      .slice(0, 256)
       .replace(/[.+^${}()|[\]\\]/g, '\\$&')
-      .replace(/\*\*\//g, '\u0001')
+      .replace(/\*{2,}/g, '**')
+      .replace(/(\*\*\/)+/g, '\u0001')
       .replace(/\*\*/g, '\u0002')
       .replace(/\*/g, '[^/]*')
       .replace(/\?/g, '[^/]')

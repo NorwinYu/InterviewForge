@@ -14,10 +14,19 @@ export interface CitationVerification {
   questions: { questionId: string; verified: number; partial: number; unsupported: number; total: number }[]
 }
 
-/** Verify every claim for a session against its cited KB chunks. */
-export function verifySessionCitations(store: ProfileStore, ledger: ProvenanceLedger, sessionId: string): CitationVerification {
+/**
+ * Verify every claim for a session against its cited KB chunks.
+ * `artifactSuffix` scopes the pass to one report version ('' = initial, ':vN' = rescore N);
+ * without it, claims from earlier scorings of the same question are counted again and
+ * overwrite each other's verification.
+ */
+export function verifySessionCitations(store: ProfileStore, ledger: ProvenanceLedger, sessionId: string, artifactSuffix = ''): CitationVerification {
   ledger.flush()
-  const claims = store.lineage.prepare('SELECT * FROM claims WHERE session_id = ? OR session_id IS NULL').all(sessionId) as any[]
+  const claims = (store.lineage.prepare('SELECT * FROM claims WHERE session_id = ? OR session_id IS NULL').all(sessionId) as any[]).filter((cl) => {
+    const aid = String(cl.artifact_id ?? '')
+    if (!aid.startsWith('score:')) return true
+    return artifactSuffix ? aid.endsWith(artifactSuffix) : aid.split(':').length === 2
+  })
   let verified = 0
   let partial = 0
   let unsupported = 0

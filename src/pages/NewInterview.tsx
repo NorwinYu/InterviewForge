@@ -17,6 +17,7 @@ import {
 import { navigate } from '../state'
 import { __t, __tf, useLang } from '../i18n'
 import { api } from '../api/client'
+import type { TopicThemeGroup } from '../api/types'
 import { Button, Callout, Chip, Field, Segmented, Select, Toggle, useToast } from '../components/ui'
 import { interviewTypes } from '../data/mock'
 import type { InterviewType } from '../data/types'
@@ -57,7 +58,7 @@ const basisOptions = [
     desc: '不检索资料，题目与评分全部来自模型，结论标注「未经资料验证」。',
     tag: '不推荐',
   },
-]
+] as const
 
 type CollectionOption = { id: string; name: string; meta: string; shared: boolean }
 const DEFAULT_COLLECTIONS: CollectionOption[] = []
@@ -95,7 +96,7 @@ export default function NewInterview() {
   const [counts, setCounts] = useState({ fundamentals: 3, project: 1, coding: 1 })
   // 八股专项：从知识库抽出的考点，选中的会作为出题依据
   const [focusKps, setFocusKps] = useState<string[]>([])
-  const [topicGroups, setTopicGroups] = useState<{ theme: string; total?: number; topics: { id: string; name: string; displayName?: string; chunks: number; merged?: number; path: string; sources?: { heading: string }[] }[] }[]>([])
+  const [topicGroups, setTopicGroups] = useState<TopicThemeGroup[]>([])
   const [topicStats, setTopicStats] = useState<{ total: number; merged: number; counts?: { technical: number; project: number } }>({ total: 0, merged: 0 })
   // Project-story headings ("我的角色与决策") are useful but they are not drillable knowledge
   // points; the picker leads with technical ones and folds the rest behind a toggle.
@@ -129,7 +130,7 @@ export default function NewInterview() {
 
   const [resume, setResume] = useState('')
   const [resumeOptions, setResumeOptions] = useState<{ id: string; name: string; active?: boolean }[]>([])
-  const [basis, setBasis] = useState('kb_first')
+  const [basis, setBasis] = useState<(typeof basisOptions)[number]['key']>('kb_first')
   const [webTiming, setWebTiming] = useState<'off' | 'prepare' | 'live' | 'auto'>('off')
   const [chatCheap, setChatCheap] = useState('deepseek-flash')
   const [chatStrong, setChatStrong] = useState('deepseek-v4-pro')
@@ -254,8 +255,6 @@ export default function NewInterview() {
             judgePanel,
           },
           title,
-          company: '示例科技',
-          recruiterRole: '后端开发（P6）',
           jd,
         })
         navigate(`live/${out.sessionId}`)
@@ -278,7 +277,7 @@ export default function NewInterview() {
     <div className="page">
       <div className="page-head">
         <div>
-          <div className="eyebrow">新建面试 · 第 16 场</div>
+          <div className="eyebrow">新建面试</div>
           <h1 className="page-title">配置本场面试</h1>
           <p className="page-sub">流程、时间与预算由确定性代码控制；追问与评分交给智能体。每一步都可以在开始前调整。</p>
           <div className="row gap-2" style={{ marginTop: 10 }}>
@@ -541,9 +540,9 @@ export default function NewInterview() {
                                   key={t.id}
                                   className={`chip ${on ? 'chip-on' : ''}`}
                                   title={
-                                    t.sources?.length
-                                      ? `${t.sources.map((x) => x.heading).slice(0, 4).join(' / ')}${t.merged && t.merged > 1 ? `（合并 ${t.merged} 个同类标题）` : ''}`
-                                      : t.path
+                                    t.sources.length
+                                      ? `${t.sources.map((x) => x.heading).slice(0, 4).join(' / ')}${t.mergedFrom.length > 1 ? `（合并 ${t.mergedFrom.length + 1} 个同类标题）` : ''}`
+                                      : t.name
                                   }
                                   onClick={() =>
                                     setFocusKps((prev) => (prev.includes(label) ? prev.filter((x) => x !== label) : prev.length >= 8 ? prev : [...prev, label]))

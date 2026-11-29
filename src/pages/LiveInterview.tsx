@@ -350,12 +350,8 @@ export default function LiveInterview({ sessionId }: { sessionId: string }) {
     scroll()
   }, [messages.length, busy])
 
-  const handleEvent = useCallback(
+  const applyEvent = useCallback(
     (e: LiveEvent) => {
-      if (seen.current.has(e.seq)) return
-      seen.current.add(e.seq)
-      setConnected(true)
-      lastSeq.current = Math.max(lastSeq.current, e.seq)
       setEvents((prev) => [...prev.slice(-260), e])
 
       if (e.type === 'text.delta') {
@@ -425,6 +421,30 @@ export default function LiveInterview({ sessionId }: { sessionId: string }) {
     [toast],
   )
 
+  // Coalesce event bursts (stream deltas, reconnect replay) into one render per ~16 ms
+  // instead of one render per event. React batches all setStates inside the flush.
+  const pendingEvents = useRef<LiveEvent[]>([])
+  const flushTimer = useRef(0)
+  const handleEvent = useCallback(
+    (e: LiveEvent) => {
+      if (seen.current.has(e.seq)) return
+      seen.current.add(e.seq)
+      lastSeq.current = Math.max(lastSeq.current, e.seq)
+      pendingEvents.current.push(e)
+      if (!flushTimer.current) {
+        flushTimer.current = window.setTimeout(() => {
+          flushTimer.current = 0
+          const batch = pendingEvents.current
+          pendingEvents.current = []
+          if (!batch.length) return
+          setConnected(true)
+          for (const ev of batch) applyEvent(ev)
+        }, 16)
+      }
+    },
+    [applyEvent],
+  )
+
   useEffect(() => {
     if (!sessionId) return
     const controller = new AbortController()
@@ -434,11 +454,12 @@ export default function LiveInterview({ sessionId }: { sessionId: string }) {
       let retry = 0
       while (!cancelled && !finishedRef.current) {
         try {
-          setConnected(true)
-          await streamSessionEvents(sessionId, 'debug', handleEvent, controller.signal, lastSeq.current)
+          await streamSessionEvents(sessionId, 'debug', handleEvent, controller.signal, lastSeq.current, () => setConnected(true))
           setConnected(false)
-        } catch {
+        } catch (err: any) {
           setConnected(false)
+          // An expired/invalid token will not heal by retrying; the auth gate takes over.
+          if (err?.status === 401) break
         }
         if (cancelled) break
         retry += 1
@@ -449,6 +470,9 @@ export default function LiveInterview({ sessionId }: { sessionId: string }) {
     return () => {
       cancelled = true
       controller.abort()
+      if (flushTimer.current) window.clearTimeout(flushTimer.current)
+      flushTimer.current = 0
+      pendingEvents.current = []
     }
   }, [sessionId, handleEvent])
 

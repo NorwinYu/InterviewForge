@@ -46,7 +46,6 @@ export function ReviewCenter() {
         return {
           id: s.id,
           title: s.title,
-          company: '示例科技',
           role: s.role ?? '后端开发',
           date: start.toISOString().slice(0, 10),
           dateLabel: start.toLocaleDateString('zh-CN'),

@@ -132,15 +132,30 @@ export default function Kernel() {
         services: { debug: true, verifyCitations: true },
       })
       setSessionId(out.sessionId)
-      setState(out.state)
+      setState(null)
       connect(out.sessionId)
-      toast({ title: '内核运行已启动', desc: `${out.state.questions.length} 道题 · ${out.firstQuestion.topic}`, tone: 'ok' })
+      toast({ title: '内核运行已启动', desc: '题目准备中，就绪后自动显示', tone: 'ok' })
     } catch (e: any) {
       toast({ title: '内核未连接', desc: String(e?.message ?? e).slice(0, 160) })
     } finally {
       setBusy(false)
     }
   }
+
+  // POST /sessions returns before questions are prepared; poll like LiveInterview does.
+  useEffect(() => {
+    if (!sessionId || state?.questions?.length || state?.phase === 'paused' || state?.phase === 'failed') return
+    const id = window.setInterval(async () => {
+      try {
+        const out = await api.session(sessionId)
+        const st = out.session.state
+        if (st?.questions?.length || st?.phase === 'paused' || st?.phase === 'failed') setState(st)
+      } catch {
+        /* keep polling */
+      }
+    }, 1200)
+    return () => window.clearInterval(id)
+  }, [sessionId, state?.questions?.length, state?.phase])
 
   const submit = async () => {
     if (!sessionId || !answer.trim()) return

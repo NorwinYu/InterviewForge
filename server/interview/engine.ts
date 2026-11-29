@@ -35,7 +35,7 @@ import { consolidateSession, snapshotLearner, updateLearnerModel } from '../capa
 import { runPython } from '../capabilities/code'
 import { defaultTimeLimitMs, languageAvailability } from '../capabilities/code-multi'
 import { analyzeJd } from '../capabilities/jd'
-import { persistCitationCoverage, verifySessionCitations } from '../capabilities/citation'
+import { verifySessionCitations } from '../capabilities/citation'
 import { pickCodingQuestion } from '../providers/mock-data'
 import { transition } from './graph'
 import { shortenTopic } from './validate'
@@ -237,7 +237,7 @@ export class InterviewEngine {
    */
   reconcileInterrupted(): { paused: number; finished: number } {
     const rows = this.store.db
-      .prepare("SELECT id, status, phase, state FROM sessions WHERE status IN ('preparing','active','paused')")
+      .prepare("SELECT id, status, phase, state FROM sessions WHERE status IN ('preparing','active','paused','completed')")
       .all() as any[]
     let paused = 0
     let finished = 0
@@ -550,32 +550,39 @@ export class InterviewEngine {
       if (!row) return
       const latest = JSON.parse(row.state) as SessionState
       if (!latest.prepare) return // cancelled or already complete
-      let fresh: Question[]
+      const baseline = { ...latest.counters }
+      let fresh: Question[] = []
       try {
         fresh = await this.generateQuestions(sessionId, latest, config, plan, batch)
       } catch (err) {
         softError('engine.prepareQuestion', err)
-        continue
       }
       await this.withSessionLock(sessionId, '出题', () => {
         const currentRow = this.store.getSession(sessionId)
         if (!currentRow) return
         const current = JSON.parse(currentRow.state) as SessionState
-        if (!current.prepare) return
-        const key = (value: unknown) => String(value ?? '').toLowerCase().replace(/[\s\p{P}]/gu, '')
-        for (const question of fresh) {
-          const wanted = key(question.topic)
-          const clash = current.questions.some((existing) => {
-            const seen = key(existing.topic)
-            return Boolean(seen && wanted) && (seen === wanted || (seen.length >= 4 && wanted.length >= 4 && (seen.startsWith(wanted) || wanted.startsWith(seen))))
-          })
-          if (clash) continue
-          current.questions.push(question)
-          current.prepare!.done = Math.min(current.prepare!.total, current.prepare!.done + 1)
+        // Generation ran against `latest`, a detached copy: carry its spend onto the live
+        // state, otherwise background preparation is invisible to the session budget.
+        current.counters.steps += latest.counters.steps - baseline.steps
+        current.counters.toolCalls += latest.counters.toolCalls - baseline.toolCalls
+        current.counters.tokens += latest.counters.tokens - baseline.tokens
+        current.counters.costUsd += latest.counters.costUsd - baseline.costUsd
+        if (current.prepare) {
+          const key = (value: unknown) => String(value ?? '').toLowerCase().replace(/[\s\p{P}]/gu, '')
+          for (const question of fresh) {
+            const wanted = key(question.topic)
+            const clash = current.questions.some((existing) => {
+              const seen = key(existing.topic)
+              return Boolean(seen && wanted) && (seen === wanted || (seen.length >= 4 && wanted.length >= 4 && (seen.startsWith(wanted) || wanted.startsWith(seen))))
+            })
+            if (clash) continue
+            current.questions.push(question)
+            current.prepare!.done = Math.min(current.prepare!.total, current.prepare!.done + 1)
+          }
+          if (current.prepare!.done >= current.prepare!.total) delete current.prepare
         }
-        if (current.prepare!.done >= current.prepare!.total) delete current.prepare
         current.updatedAt = nowIso()
-        this.store.setSessionState(sessionId, current)
+        this.store.updateSession(sessionId, { state: current, cost: current.counters.costUsd, tokens: current.counters.tokens })
       })
     }
   }
@@ -825,6 +832,7 @@ export class InterviewEngine {
       },
       allowTool: true,
     }
+    const countersBefore = { ...state.counters }
     const run = await this.kernel.start({
       agent: 'interviewer',
       sessionId,
@@ -840,6 +848,28 @@ export class InterviewEngine {
       type: eventType,
       data: { questionId: q.id, index: state.index, stem: q.stem, text: result.text, followUp: Boolean(opts.followUp), direction: opts.followUp ?? null },
     })
+    // Background preparation appends questions under the session lock while this run is in
+    // flight. Adopt them so this whole-state write does not drop them; counters merge
+    // monotonically so neither side's spend is ever rolled back.
+    const row = this.store.getSession(sessionId)
+    if (row) {
+      const latest = JSON.parse(row.state) as SessionState
+      if ((latest.questions?.length ?? 0) > state.questions.length) state.questions = latest.questions
+      if (latest.prepare) state.prepare = latest.prepare
+      else delete state.prepare
+      const spent = {
+        steps: state.counters.steps - countersBefore.steps,
+        toolCalls: state.counters.toolCalls - countersBefore.toolCalls,
+        tokens: state.counters.tokens - countersBefore.tokens,
+        costUsd: state.counters.costUsd - countersBefore.costUsd,
+      }
+      state.counters = {
+        steps: Math.max(state.counters.steps, latest.counters.steps + spent.steps),
+        toolCalls: Math.max(state.counters.toolCalls, latest.counters.toolCalls + spent.toolCalls),
+        tokens: Math.max(state.counters.tokens, latest.counters.tokens + spent.tokens),
+        costUsd: Math.max(state.counters.costUsd, latest.counters.costUsd + spent.costUsd),
+      }
+    }
     state.updatedAt = nowIso()
     state.pending = undefined
     this.store.setSessionState(sessionId, state)
@@ -1178,8 +1208,9 @@ export class InterviewEngine {
     const coachRaw = (coach.json ?? {}) as any
     this.noteValidation(sessionId, 'coach', validateCoachReport(coachRaw))
     const c = normalizeCoachReport(coachRaw, questionsDetail)
+    // Citations are injected into the new version by assembleAndSave; persisting here would
+    // UPDATE-and-resign the *previous* version, breaking report-version immutability.
     const citations = verifySessionCitations(this.store, this.ledger, sessionId)
-    persistCitationCoverage(this.store, sessionId, citations)
     const report: SessionReport = assembleAndSave({
       store: this.store,
       sessionId,
@@ -1200,40 +1231,46 @@ export class InterviewEngine {
     this.store.updateSession(sessionId, { state, status: 'completed', score: report.score, report, endedAt: nowIso(), cost: report.costUsd, tokens: report.tokens })
     this.store.appendEvent({ sessionId, audience: 'candidate', type: 'ScoreSubmitted', data: { score: report.score, verdict: report.verdict } })
 
-    const curatorRun = await this.kernel.start({
-      agent: 'memory-curator',
-      sessionId,
-      state,
-      input: { task: { report, sessionId }, taskLabel: '记忆沉淀' },
-    })
-    const curator = await curatorRun.done
-    const curatorRaw = (curator.json ?? {}) as any
-    this.noteValidation(sessionId, 'memory-curator', validateCuratorOutput(curatorRaw))
-    const cu = normalizeCuratorOutput(curatorRaw)
+    // Memory curation is best-effort: the report is already saved, and a curator outage must
+    // not leave the session stuck in `consolidating` with no way to reach `ended`.
     try {
-      for (const q of state.questions) {
-        const s = state.scores.find((x) => x.questionId === q.id)
-        if (s) updateLearnerModel(this.store, sessionId, q, s)
+      const curatorRun = await this.kernel.start({
+        agent: 'memory-curator',
+        sessionId,
+        state,
+        input: { task: { report, sessionId }, taskLabel: '记忆沉淀' },
+      })
+      const curator = await curatorRun.done
+      const curatorRaw = (curator.json ?? {}) as any
+      this.noteValidation(sessionId, 'memory-curator', validateCuratorOutput(curatorRaw))
+      const cu = normalizeCuratorOutput(curatorRaw)
+      try {
+        for (const q of state.questions) {
+          const s = state.scores.find((x) => x.questionId === q.id)
+          if (s) updateLearnerModel(this.store, sessionId, q, s)
+        }
+        consolidateSession(this.store, sessionId, report, state.config.jd ? analyzeJd(this.store, state.config.jd, state.config.resumeId).missing.slice(0, 2) : [])
+        snapshotLearner(this.store, sessionId)
+        if (cu.episode) {
+          this.store.db
+            .prepare('INSERT INTO episodes(id,session_id,summary,importance,created_at) VALUES (?,?,?,?,?)')
+            .run(shortId('ep'), sessionId, String(cu.episode), Number(cu.importance ?? 0.6), nowIso())
+        }
+        if (cu.reflection) {
+          this.store.db
+            .prepare('INSERT INTO reflections(id,text,session_id,tags,created_at) VALUES (?,?,?,?,?)')
+            .run(shortId('refl'), String(cu.reflection), sessionId, JSON.stringify(['curator']), nowIso())
+        }
+        for (const f of cu.facts ?? []) {
+          this.store.db
+            .prepare('INSERT INTO facts(id,text,entity,valid_from,valid_to,confidence,source,created_at) VALUES (?,?,?,?,?,?,?,?)')
+            .run(shortId('f'), String(f.text), f.entity ?? null, nowIso(), null, Number(f.confidence ?? 0.7), sessionId, nowIso())
+        }
+      } catch (err) {
+        this.store.appendEvent({ sessionId, audience: 'debug', type: 'error', data: { code: 'consolidation', message: String(err), retryable: true } })
       }
-      consolidateSession(this.store, sessionId, report, state.config.jd ? analyzeJd(this.store, state.config.jd, state.config.resumeId).missing.slice(0, 2) : [])
-      snapshotLearner(this.store, sessionId)
-      if (cu.episode) {
-        this.store.db
-          .prepare('INSERT INTO episodes(id,session_id,summary,importance,created_at) VALUES (?,?,?,?,?)')
-          .run(shortId('ep'), sessionId, String(cu.episode), Number(cu.importance ?? 0.6), nowIso())
-      }
-      if (cu.reflection) {
-        this.store.db
-          .prepare('INSERT INTO reflections(id,text,session_id,tags,created_at) VALUES (?,?,?,?,?)')
-          .run(shortId('refl'), String(cu.reflection), sessionId, JSON.stringify(['curator']), nowIso())
-      }
-      for (const f of cu.facts ?? []) {
-        this.store.db
-          .prepare('INSERT INTO facts(id,text,entity,valid_from,valid_to,confidence,source,created_at) VALUES (?,?,?,?,?,?,?,?)')
-          .run(shortId('f'), String(f.text), f.entity ?? null, nowIso(), null, Number(f.confidence ?? 0.7), sessionId, nowIso())
-      }
-    } catch (err) {
-      this.store.appendEvent({ sessionId, audience: 'debug', type: 'error', data: { code: 'consolidation', message: String(err), retryable: true } })
+    } catch (err: any) {
+      this.store.appendEvent({ sessionId, audience: 'debug', type: 'error', data: { code: 'curator_failed', message: String(err?.message ?? err).slice(0, 300), retryable: true } })
     }
     transition(state, 'ended')
     this.store.updateSession(sessionId, { state, status: 'completed', phase: 'ended' })
@@ -1309,8 +1346,7 @@ export class InterviewEngine {
     this.noteValidation(sessionId, 'coach', validateCoachReport(coachRaw))
     const c = normalizeCoachReport(coachRaw, questionsDetail)
     state.scores = scores
-    const citations = verifySessionCitations(this.store, this.ledger, sessionId)
-    persistCitationCoverage(this.store, sessionId, citations)
+    const citations = verifySessionCitations(this.store, this.ledger, sessionId, `:v${version}`)
     const report: SessionReport = assembleAndSave({
       store: this.store,
       sessionId,
@@ -1340,6 +1376,9 @@ export class InterviewEngine {
     const session = this.store.getSession(sessionId)
     if (!session) throw Object.assign(new Error('session not found'), { status: 404, code: 'not_found' })
     const state = JSON.parse(session.state) as SessionState
+    if (state.phase !== 'round') {
+      throw Object.assign(new Error(`当前阶段（${state.phase}）不能暂停，只有答题中可以暂停`), { status: 409, code: 'bad_phase' })
+    }
     transition(state, 'paused')
     state.pauseReason = reason
     state.pausedAt = nowIso()
@@ -1357,6 +1396,11 @@ export class InterviewEngine {
     const session = this.store.getSession(sessionId)
     if (!session) throw Object.assign(new Error('session not found'), { status: 404, code: 'not_found' })
     const state = JSON.parse(session.state) as SessionState
+    // Resuming a planning/ended session used to fall through to `round`, skipping preparation
+    // or resurrecting a finished interview.
+    if (state.phase !== 'paused') {
+      throw Object.assign(new Error(`会话未处于暂停状态（${state.phase}），无法继续`), { status: 409, code: 'bad_phase' })
+    }
     // Accumulate the paused window so the timer and every duration report stay honest.
     if (state.pausedAt) {
       const pausedFor = Math.max(0, Date.now() - Date.parse(state.pausedAt))

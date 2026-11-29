@@ -2,7 +2,7 @@ import type { ProfileStore } from '../store/profile-store'
 import type { ProviderGateway } from '../providers/gateway'
 import { parseModelJson } from '../kernel/json'
 import { nowIso, shortId } from '../config'
-import { listStoredTopics, mergeTopics, updateTopic, type StoredTopic } from './kb-topics-store'
+import { listStoredTopics, mergeTopics, updateTopic } from './kb-topics-store'
 
 /**
  * Model-assisted topic curation.

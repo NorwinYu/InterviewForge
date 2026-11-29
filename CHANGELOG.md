@@ -4,6 +4,25 @@
 
 ## [Unreleased]
 
+### Security
+- **外部审查的 13 项缺陷全部修复**（按严重度逐级）：
+  - **边界**：SSRF 重定向改为逐跳复检（原实现只校验初始 URL，302 即可打内网）；`IFG_TOKEN` 未设置时改为**拒绝**（原 `undefined !== undefined` 恒过）；请求体上限覆盖 chunked 编码；开发模式封堵客户端伪造 `x-ifg-profile` 提权；备份恢复拒绝 tar 内符号链接；录音路径校验以 Profile 目录为基准。
+  - **判题沙箱**：结果标记改为 `lastIndexOf` + 题目 id 交叉校验（原来取首个 `__IFG_RESULTS__`，考生代码抢先 print 即可全过）；Python 考生代码命名空间隔离，读不到隐藏用例；超时/编译时限钳制、输出按字节截断；`/code/quota/reset` 改为仅管理员。新增 7 个防作弊回归测试。
+  - **引擎**：引用校验按报告版本作用域（rescore 不再污染并重签历史版本）；OpenAI/Anthropic 流校验终止事件；中途断流不再静默降级 mock 续拼文本；重试识别 abort；评委 temperature 固定 0、seed 入 meta；未知模型按最高已知价计费；强制收尾计入预算；崩溃恢复覆盖 `completed+consolidating`。
+
+### Fixed
+- **前端移除全部硬编码演示数据**：知识库导入进度假文件列表、假「版本哈希/被引用次数」、假通知铃与徽标、假公司名与「第 16 场」；「回跳原文」接真实 `documentId`；SSE 401 自动登出且不再无限重连；录音 blob URL 泄漏守卫；报告版本切换竞态守卫。
+- **模型下载器完整性**：删除前 404 守卫防路径穿越、`If-Range` 续传校验、sha256 失败清除损坏文件（原来带坏字节重试成死循环）、下载前 SSRF 守卫。
+- **中危批**：embed 模型加载失败可重试（原来 rejected promise 永久卡死）；glob 嵌套量词 ReDoS 加固（kb + cli）；memory 全表查询限幅；命令面板 200ms 防抖；`runs` SSE 有界写入（sessions 同构问题曾卡死整个进程）；`uncaughtException` 优雅停机；500 不再泄漏内部细节。
+
+### Changed
+- **API client 类型化**：约 110 个端点脱离 `request<any>`，逐字段对照服务端核实。类型化本身抓出 6 处真实缺陷：DataTab 把 `undefined` 塞进 string、AgentCall 读不存在的 fallback 字段、Review 页死占位 company、考点 tooltip 回退读已不存在的 `t.path`（路径在 `sources[].path` 上）、MCP 工具开关未判空 `out.server`（该路由缺失时不 404）、模型整理文案把 `string | null` 传给插值。
+- **依赖对齐**：`@eslint/js` 与 eslint 9 跨大版本错配修正；新增 vitest（此前前端零单元测试）。
+
+### Added
+- **前端单元测试**（vitest）：API client 请求路径/鉴权头、全局 state（hash 路由、token 失效登出）共 9 项；服务端 241 项。
+
+
 ### Added
 - **用模型整理考点（可审阅、会告知）**：确定性聚类只能看拼写，看不出「高速缓存击穿」与「缓存穿透有什么区别」该不该合并，也认不出整句标题。新增 `POST /kb/topics/curate`：把最活跃的（默认 ≤90 个）**考点名称**发给模型，返回**合并 / 改名 / 忽略**三类建议，存进 `kb_topic_proposals` 等人工确认；接受时走与界面完全相同的入口（`mergeTopics`/`updateTopic`），所以合并依然可撤销。
   - **告知**：`GET /kb/topics/curate/preview` 返回将发送的条数、provider 与 model，弹窗里明说「这些考点名称会离开本机；正文、简历与作答不会发送」，无 Key 时按钮禁用并说明原因。

@@ -8,7 +8,7 @@
 ## 1. 自动化门禁（每次改动都跑）
 
 ```bash
-pnpm verify      # 13 道门禁串联，CI 用的就是它
+pnpm verify      # 14 道门禁串联，CI 用的就是它
 pnpm smoke       # 起临时 Host + 真浏览器，5 项检查
 ```
 
@@ -24,7 +24,8 @@ pnpm smoke       # 起临时 Host + 真浏览器，5 项检查
 | `docs:claims` | README 声明的页面/智能体/工具数 = 源码实际 | 0 stale |
 | `check:mermaid` | 所有 Mermaid 图能解析 | 12/12 |
 | `i18n:strict` | 中文字面量与 JSX 文本零缺失 | 0 缺失 |
-| `test:coverage` | 后端测试 + 覆盖率阈值（75/60/65） | 233 项，约 84% / 69% / 80%（精确值看运行输出） |
+| `test:coverage` | 后端测试 + 覆盖率阈值（75/60/65） | 241 项，约 84% / 69% / 80%（精确值看运行输出） |
+| `test:web` | 前端单元测试（vitest + jsdom）：SSE 解析/鉴权失效、hash 路由 | 9 项 |
 | `eval` | 30 条轨迹不变量（泄露 / 引用 / 图完整） | 30/30 |
 | `build` | 前端构建 | 通过 |
 
@@ -84,6 +85,7 @@ pnpm smoke       # 起临时 Host + 真浏览器，5 项检查
 - **只有 DeepSeek 一家真实供应商**。Anthropic / OpenAI 兼容协议只在 mock adapter 下验证过。
 - **无障碍只做了静态扫描**。没有真实的屏幕阅读器走查，键盘导航只覆盖了 Modal / Drawer 的焦点陷阱。
 - **迁移测试只覆盖「缺列 / 缺表」**。有回归用例（`schema: an older database is repaired on open`）与手工演练，但没有覆盖**列类型变更、数据回填语义变化**这类更复杂的迁移。
+- **前端单测刚起步**。SSE 客户端（解析/401 登出）与 hash 路由已有 vitest 单测（9 项），但组件级渲染逻辑（面试间合帧、报告页竞态守卫等）仍只靠 E2E 兜底。
 - **没有故障注入的系统性测试**。除启动失败与 provider 超时外，磁盘满、时钟回拨、进程被 SIGKILL 后的极端组合没有系统覆盖。
 
 ## 5. 想补测时怎么做

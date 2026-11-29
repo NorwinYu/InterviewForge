@@ -127,6 +127,13 @@ CREATE TABLE IF NOT EXISTS kb_chunks (
   embedding BLOB
 );
 CREATE VIRTUAL TABLE IF NOT EXISTS kb_fts USING fts5(chunk_id UNINDEXED, search_text);
+-- Change counter for the in-process search cache: triggers fire on ANY write to
+-- kb_chunks (including raw SQL), so a cached vector matrix can never go stale.
+CREATE TABLE IF NOT EXISTS kb_meta (id INTEGER PRIMARY KEY CHECK (id = 1), version INTEGER NOT NULL DEFAULT 0);
+INSERT OR IGNORE INTO kb_meta(id, version) VALUES (1, 0);
+CREATE TRIGGER IF NOT EXISTS kb_chunks_version_ins AFTER INSERT ON kb_chunks BEGIN UPDATE kb_meta SET version = version + 1 WHERE id = 1; END;
+CREATE TRIGGER IF NOT EXISTS kb_chunks_version_upd AFTER UPDATE ON kb_chunks BEGIN UPDATE kb_meta SET version = version + 1 WHERE id = 1; END;
+CREATE TRIGGER IF NOT EXISTS kb_chunks_version_del AFTER DELETE ON kb_chunks BEGIN UPDATE kb_meta SET version = version + 1 WHERE id = 1; END;
 CREATE TABLE IF NOT EXISTS resumes (
   id TEXT PRIMARY KEY,
   version TEXT NOT NULL,
@@ -468,6 +475,7 @@ export function openSystemDb() {
     'ALTER TABLE mcp_servers ADD COLUMN command TEXT',
     'ALTER TABLE providers ADD COLUMN default_model TEXT',
     'ALTER TABLE models ADD COLUMN extra_files TEXT',
+    'ALTER TABLE models ADD COLUMN etag TEXT',
   ]) {
     try {
       db.exec(sql)

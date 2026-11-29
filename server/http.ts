@@ -47,7 +47,13 @@ export function profileOf(c: any) {
     return rt.get(bound)
   }
   // No Profile named: use the one this machine actually has, not a seeded demo id.
-  return rt.get(requested ?? rt.system.profiles()[0]?.id ?? config.defaultProfile)
+  const id = requested ?? rt.system.profiles()[0]?.id ?? config.defaultProfile
+  // Dev mode (IFG_REQUIRE_PROFILE_TOKEN=0) lets scripts pick a member Profile by header,
+  // but naming an admin Profile must never grant admin without a verified token.
+  if (requested && rt.system.getProfile(id)?.role === 'admin') {
+    throw Object.assign(new Error('Admin Profile requires an unlocked Profile token'), { status: 403, code: 'forbidden' })
+  }
+  return rt.get(id)
 }
 
 /** Admin-only guard. */

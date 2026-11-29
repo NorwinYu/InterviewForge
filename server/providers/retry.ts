@@ -43,6 +43,8 @@ export async function fetchWithRetry(
       res = await fetchWithHeadersTimeout(url, init)
     } catch (err: any) {
       lastError = err
+      // A caller-initiated abort (cancel/shutdown) is final: retrying hides it and burns budget.
+      if (init.signal?.aborted || err?.name === 'AbortError') throw err
       if (attempt < maxRetries) {
         const delay = Math.min(8000, 300 * 2 ** attempt) + Math.random() * 200
         opts.onRetry?.(attempt + 1, delay, 0)

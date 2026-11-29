@@ -17,7 +17,7 @@ const { ProfileAuth } = await import('../auth')
 const { buildTools, ToolRuntime } = await import('../kernel/tools')
 const { getRetention, setRetention, cleanupRetention, retentionStats } = await import('../retention')
 const { parseResumeText, createResumeVersion, forkResumeVersion, activateResume, listResumes, getResume, updateResume } = await import('../capabilities/resume')
-const { deleteDocument, embed, expandQuery, fuseHybrid, importDocument, listDocumentChunks, matchesGlob, reindexKb, syncKbInbox } = await import('../capabilities/kb')
+const { deleteDocument, embed, expandQuery, fuseHybrid, importDocument, listDocumentChunks, matchesGlob, reindexKb, searchKb, syncKbInbox } = await import('../capabilities/kb')
 const { completeReview, consolidateSession } = await import('../capabilities/memory')
 const { webFetch } = await import('../capabilities/web')
 const { transcribeDeepSeek } = await import('../capabilities/asr')
@@ -324,21 +324,27 @@ test('retention policy is persisted and cleanup is idempotent', () => {
 })
 
 test('model manager downloads to the local model directory', async () => {
+  process.env.IFG_ALLOW_PRIVATE_FETCH = '1'
   const payload = Buffer.alloc(128 * 1024, 5)
   const server = http.createServer((req, res) => {
     res.writeHead(200, { 'content-type': 'application/octet-stream', 'content-length': payload.length })
     res.end(payload)
   })
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
-  const port = (server.address() as any).port
-  const model = rt.models.add({ name: 'unit-model', capability: 'embedding', url: `http://127.0.0.1:${port}/unit.bin` })
-  await rt.models.download(model.id)
-  const stored = rt.models.get(model.id)
-  assert.equal(stored.status, 'installed')
-  assert.equal(stored.downloaded_bytes, payload.length)
-  assert.ok(fs.existsSync(path.join(rt.models.dir, model.id, 'unit.bin')))
-  rt.models.remove(model.id)
-  await new Promise<void>((resolve) => server.close(() => resolve()))
+  try {
+    const port = (server.address() as any).port
+    const model = rt.models.add({ name: 'unit-model', capability: 'embedding', url: `http://127.0.0.1:${port}/unit.bin` })
+    await rt.models.download(model.id)
+    const stored = rt.models.get(model.id)
+    assert.equal(stored.status, 'installed')
+    assert.equal(stored.downloaded_bytes, payload.length)
+    assert.ok(fs.existsSync(path.join(rt.models.dir, model.id, 'unit.bin')))
+    rt.models.remove(model.id)
+  } finally {
+    // An open server keeps the event loop alive and would hang the whole test runner.
+    await new Promise<void>((resolve) => server.close(() => resolve()))
+    delete process.env.IFG_ALLOW_PRIVATE_FETCH
+  }
 })
 
 test('daily job scheduler runs and persists maintenance history', async () => {
@@ -602,6 +608,19 @@ test('deleting a KB document removes chunks and FTS rows', () => {
   assert.ok(deleteDocument(p.store, doc.documentId))
   assert.equal((p.store.db.prepare('SELECT COUNT(*) AS n FROM kb_documents WHERE id = ?').get(doc.documentId) as any).n, 0)
   assert.equal((p.store.db.prepare('SELECT COUNT(*) AS n FROM kb_chunks WHERE document_id = ?').get(doc.documentId) as any).n, 0)
+})
+
+test('kb search cache stays fresh across raw SQL writes', () => {
+  const p = rt.get('lin')
+  const doc = importDocument(p.store, { collectionId: 'backend', path: 'cache-test.md', title: '缓存测试', content: '# 缓存测试\n\n## 唯一词\n\nzzcacheunique 内容' })
+  const hit = () => searchKb(p.store, 'zzcacheunique', { topK: 5 }).some((h) => h.documentId === doc.documentId)
+  assert.ok(hit())
+  // Raw SQL bypasses importDocument/deleteDocument: the version triggers must still
+  // invalidate the cached vector matrix, or search keeps returning deleted chunks.
+  p.store.db.prepare('DELETE FROM kb_fts WHERE chunk_id IN (SELECT id FROM kb_chunks WHERE document_id = ?)').run(doc.documentId)
+  p.store.db.prepare('DELETE FROM kb_chunks WHERE document_id = ?').run(doc.documentId)
+  assert.equal(hit(), false)
+  p.store.db.prepare('DELETE FROM kb_documents WHERE id = ?').run(doc.documentId)
 })
 
 test('shared KB documents can be removed by a collection admin', () => {

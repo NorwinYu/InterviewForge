@@ -77,10 +77,15 @@ function rpcResult(id: any, result: any) {
   return { jsonrpc: '2.0', id: id ?? null, result }
 }
 
-function profileId(c: Context, params?: any) {
+function profileId(c: Context, rt: Runtime, params?: any) {
   const bound = (c as any).get('ifgProfile') as string | undefined
   if (bound) return bound
-  return params?.profile ?? c.req.header('x-ifg-profile') ?? c.req.query('profile') ?? config.defaultProfile
+  const requested = params?.profile ?? c.req.header('x-ifg-profile') ?? c.req.query('profile')
+  // Dev mode must not let an unauthenticated caller name an admin Profile.
+  if (requested && rt.system.getProfile(requested)?.role === 'admin') {
+    throw Object.assign(new Error('Admin Profile requires an unlocked Profile token'), { status: 403, code: 'forbidden' })
+  }
+  return requested ?? config.defaultProfile
 }
 
 export async function handleMcp(c: Context, rt: Runtime) {
@@ -149,7 +154,7 @@ export async function handleMcp(c: Context, rt: Runtime) {
 
   if (method === 'resources/read') {
     const uri = String(params?.uri ?? '')
-    const p = rt.get(profileId(c, params))
+    const p = rt.get(profileId(c, rt, params))
     if (uri === 'interviewforge://sessions') {
       return c.json(
         rpcResult(id, {
@@ -172,7 +177,7 @@ export async function handleMcp(c: Context, rt: Runtime) {
   if (!(name in toolSchemas)) return c.json(rpcError(id, -32602, `Unknown tool: ${name}`))
 
   try {
-    const p = rt.get(profileId(c, params))
+    const p = rt.get(profileId(c, rt, params))
     switch (name) {
       case 'start_interview': {
         const out = await p.engine.start({

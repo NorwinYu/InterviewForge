@@ -14,9 +14,9 @@ React 19 · TypeScript 5.7 · Vite 6 · Bilingual UI · Local-first · No cloud 
 
 Keep your résumé, knowledge base and API keys on your machine. Meet an interviewer who knows your projects and keeps digging — with every question, score and claim traceable to its source.
 
-This repository contains **two layers**: a high-fidelity UI covering every screen in chapter 10 of the *InterviewForge Technical Design v0.4*, and a **real local Agent Kernel backend** with an event log, tool runtime, provenance, memory and SSE. Every screen reads and writes the real API — there is no offline demo mode, no mocked page and no preset value behind a control. See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for the module/storage/API inventory and isolation test, See [`docs/BACKEND.md`](docs/BACKEND.md) for the design-to-code map and the honest list of what is not production-ready, and [`docs/OPERATIONS.md`](docs/OPERATIONS.md)、验证范围与未覆盖的边界见 [`docs/TESTING.md`](docs/TESTING.md) for the data-source/API map, on-disk layout and a step-by-step guide to running it for real.
+This repository contains **two layers**: a high-fidelity UI covering every screen in chapter 10 of the *InterviewForge Technical Design v0.4*, and a **real local Agent Kernel backend** with an event log, tool runtime, provenance, memory and SSE. Every screen reads and writes the real API — there is no offline demo mode, no mocked page and no preset value behind a control. See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for the module/storage/API inventory and isolation test, [`docs/BACKEND.md`](docs/BACKEND.md) for the design-to-code map and the honest list of what is not production-ready, [`docs/OPERATIONS.md`](docs/OPERATIONS.md) for the data-source/API map, on-disk layout and a step-by-step guide to running it for real, and [`docs/TESTING.md`](docs/TESTING.md) for test coverage and the boundaries it does not cover.
 
-**Status** — 233 backend tests, 30 trajectory checks, report hash + HMAC signature verified, `ifg doctor` green. What is *not* bundled: cloud API keys and larger embedding models — configure the DeepSeek key in Providers (one key drives chat/ASR/TTS/Search/Vision/OCR), and install `bge-small-zh` (or a larger bge) for semantic search. 
+**Status** — 241 backend tests, 9 web unit tests, 30 trajectory checks, report hash + HMAC signature verified, `ifg doctor` green. What is *not* bundled: cloud API keys and larger embedding models — configure the DeepSeek key in Providers (one key drives chat/ASR/TTS/Search/Vision/OCR), and install `bge-small-zh` (or a larger bge) for semantic search. 
 
 UI highlights:
 
@@ -99,7 +99,7 @@ Full architecture, API reference and design mapping: [`docs/BACKEND.md`](docs/BA
 ```mermaid
 flowchart TB
   subgraph UI["Browser · React 19 + Vite"]
-    pages["15 screens<br/>live room · report · reviews · knowledge<br/>heatmap · lineage · providers · settings"]
+    pages["16 screens<br/>live room · report · reviews · knowledge<br/>heatmap · lineage · providers · settings"]
     i18n["i18n layer<br/>__t / __tf + dictionaries"]
   end
 
@@ -224,7 +224,7 @@ pnpm preview
 | 6.10 Scoring | Report: rubric, key-point verdicts, evidence, confidence, re-score |
 | 6.13 Knowledge heatmap | Map: treemap/sunburst, session replay, coverage & mastery |
 | 7.7 Provenance console | Waterfall, lineage graph, citation checks, source stats, search |
-| 10.1 Page inventory | All 15 screens |
+| 10.1 Page inventory | All 16 screens |
 | 10.2 Per-session services | Provider routing, local/cloud-cost badges, egress notice |
 | 10.3 Interview layout | Conversation, voice control, timers, code/debug rail |
 | 10.4 Frontend architecture | Language/theme state, event-driven UI, command palette, light/dark |
@@ -258,7 +258,7 @@ InterviewForge/
 │  │  ├─ Layout.tsx          # sidebar, top bar, palette, profile gate
 │  │  ├─ charts.tsx          # radar / ring / line / treemap / sunburst / DAG
 │  │  └─ ui.tsx              # buttons, chips, select, modal, tabs…
-│  ├─ pages/                 # 15 screens
+│  ├─ pages/                 # 16 screens
 │  ├─ data/                  # shared types and bootstrap data
 │  └─ styles/                # tokens and page styles
 └─ vite.config.ts

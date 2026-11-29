@@ -128,16 +128,16 @@ app.get('/api/v1/memory', (c) => {
   const limit = Math.min(200, Math.max(1, Number(c.req.query('limit') ?? 50)))
   const offset = Math.max(0, Number(c.req.query('offset') ?? 0))
   const review = sessionId
-    ? p.store.db.prepare('SELECT * FROM review_queue WHERE session_id = ? ORDER BY due_at ASC').all(sessionId)
-    : p.store.db.prepare('SELECT * FROM review_queue ORDER BY due_at ASC').all()
+    ? p.store.db.prepare('SELECT * FROM review_queue WHERE session_id = ? ORDER BY due_at ASC LIMIT 200').all(sessionId)
+    : null
   return c.json({
     blocks: coreBlocks(p.store),
-    facts: p.store.db.prepare('SELECT * FROM facts ORDER BY created_at DESC').all(),
+    facts: p.store.db.prepare('SELECT * FROM facts ORDER BY created_at DESC LIMIT 500').all(),
     episodes: p.store.db.prepare('SELECT * FROM episodes ORDER BY created_at DESC LIMIT 50').all(),
     reflections: p.store.db.prepare('SELECT * FROM reflections ORDER BY created_at DESC LIMIT 50').all(),
     review: sessionId ? review : (p.store.db.prepare('SELECT * FROM review_queue ORDER BY due_at ASC LIMIT ? OFFSET ?').all(limit, offset) as any[]),
     reviewTotal: (p.store.db.prepare('SELECT COUNT(*) AS n FROM review_queue').get() as any).n,
-    learner: p.store.db.prepare('SELECT * FROM learner_kp ORDER BY importance DESC').all(),
+    learner: p.store.db.prepare('SELECT * FROM learner_kp ORDER BY importance DESC LIMIT 500').all(),
     reviewLog: p.store.db.prepare('SELECT * FROM review_log ORDER BY created_at DESC LIMIT ? OFFSET ?').all(limit, offset),
     reviewLogTotal: (p.store.db.prepare('SELECT COUNT(*) AS n FROM review_log').get() as any).n,
     reviewStats: (() => {

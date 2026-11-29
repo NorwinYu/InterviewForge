@@ -12,6 +12,7 @@ const EXT: Record<string, string> = {
 }
 
 export function saveRecording(store: ProfileStore, sessionId: string, buffer: Buffer, mime = 'audio/webm', questionId?: string) {
+  if (!/^[\w+-]+$/.test(sessionId)) throw Object.assign(new Error('invalid session id'), { status: 400 })
   const id = shortId('rec')
   const ext = EXT[mime.split(';')[0]] ?? 'webm'
   const dir = path.join(profileDir(store.profileId), 'recordings', sessionId)
@@ -31,7 +32,12 @@ export function listRecordings(store: ProfileStore, sessionId: string) {
 export function recordingFile(store: ProfileStore, id: string) {
   const row = store.db.prepare('SELECT * FROM recordings WHERE id = ?').get(id) as any
   if (!row) return undefined
-  const full = path.join(profileDir(store.profileId), row.path)
+  const base = profileDir(store.profileId)
+  const root = path.join(base, 'recordings')
+  const full = path.resolve(base, row.path)
+  // row.path comes from the DB; a restored bundle could carry '../../' rows pointing at
+  // arbitrary host files, so the resolved path must stay inside recordings/.
+  if (!full.startsWith(root + path.sep)) return undefined
   if (!fs.existsSync(full)) return undefined
   return { row, buffer: fs.readFileSync(full) }
 }

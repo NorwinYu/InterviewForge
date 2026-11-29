@@ -21,6 +21,26 @@ export interface ProfileBundleMeta {
 const SAFE_ID = /^[a-z0-9_+-]+$/i
 
 /**
+ * A bundle may not contain symlinks: copyFileSync dereferences them, so a link like
+ * data/leak -> ~/.ssh/id_rsa would pull arbitrary host files into the Profile (readable
+ * again through KB import/export). Directory symlinks would survive cpSync the same way.
+ */
+function assertNoSymlinks(root: string) {
+  const stack = [root]
+  while (stack.length) {
+    const dir = stack.pop()!
+    for (const entry of fs.readdirSync(dir)) {
+      const p = path.join(dir, entry)
+      const st = fs.lstatSync(p)
+      if (st.isSymbolicLink()) {
+        throw Object.assign(new Error(`bundle contains a symlink: ${path.relative(root, p)}`), { status: 400, code: 'unsafe_bundle' })
+      }
+      if (st.isDirectory()) stack.push(p)
+    }
+  }
+}
+
+/**
  * Export a profile's data files (app.db, lineage.db, inbox/) plus its system.db
  * registration row into a self-contained .tar.gz. Caller must checkpoint WAL first.
  */
@@ -52,7 +72,9 @@ export function exportProfile(system: SystemStore, profileId: string, destTgz: s
       if (entry.endsWith('-wal') || entry.endsWith('-shm')) continue
       const src = path.join(dir, entry)
       const dst = path.join(dataDir, entry)
-      if (fs.lstatSync(src).isDirectory()) fs.cpSync(src, dst, { recursive: true })
+      // Never follow or preserve symlinks out of the Profile (e.g. an inbox link to ~/.ssh).
+      if (fs.lstatSync(src).isSymbolicLink()) continue
+      if (fs.lstatSync(src).isDirectory()) fs.cpSync(src, dst, { recursive: true, filter: (s) => !fs.lstatSync(s).isSymbolicLink() })
       else fs.copyFileSync(src, dst)
     }
     const res = spawnSync('tar', ['-czf', destTgz, '-C', stage, '.'])
@@ -84,8 +106,9 @@ export function importProfile(
   if (!fs.existsSync(tgz)) throw new Error(`file not found: ${tgz}`)
   const stage = fs.mkdtempSync(path.join(os.tmpdir(), 'ifg-import-'))
   try {
-    const res = spawnSync('tar', ['-xzf', tgz, '-C', stage])
+    const res = spawnSync('tar', ['-xzf', tgz, '-C', stage, '--no-same-owner', '--no-same-permissions'])
     if (res.status !== 0) throw new Error(`tar failed: ${String(res.stderr ?? '').slice(0, 200)}`)
+    assertNoSymlinks(stage)
     const metaRaw = fs.readFileSync(path.join(stage, 'profile.json'), 'utf8')
     const meta = JSON.parse(metaRaw) as ProfileBundleMeta
     const id = String(meta.id ?? '')

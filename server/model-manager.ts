@@ -2,6 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import crypto from 'node:crypto'
 import type { SystemStore } from './store/system-store'
+import { assertFetchableUrl } from './capabilities/web'
 import { config, nowIso, shortId } from './config'
 
 /** Resumable HTTP model downloader with persisted progress. */
@@ -43,6 +44,9 @@ export class ModelManager {
   }
 
   remove(id: string) {
+    // Resolve through the DB first: a raw id like '../../..' must never reach rmSync.
+    const row = this.get(id)
+    if (!row) throw Object.assign(new Error('model not found'), { status: 404 })
     this.controllers.get(id)?.abort()
     this.controllers.delete(id)
     fs.rmSync(path.join(this.dir, id), { recursive: true, force: true })
@@ -73,8 +77,12 @@ export class ModelManager {
     this.system.db.prepare("UPDATE models SET status = 'downloading', error = NULL, downloaded_bytes = ? WHERE id = ?").run(existing, id)
 
     try {
+      await assertFetchableUrl(row.source_url)
       const res = await fetch(row.source_url, {
-        headers: existing > 0 ? { Range: `bytes=${existing}-` } : {},
+        headers:
+          existing > 0
+            ? { Range: `bytes=${existing}-`, ...(row.etag ? { 'If-Range': row.etag } : {}) }
+            : {},
         signal: controller.signal,
       })
       if (!res.ok && res.status !== 206) throw new Error(`HTTP ${res.status}`)
@@ -86,6 +94,10 @@ export class ModelManager {
       const resuming = existing > 0 && res.status === 206
       const total = range ? Number(range.split('/')[1]) : length ? (resuming ? existing + length : length) : row.size_bytes || 0
       if (total > 0) this.system.db.prepare('UPDATE models SET size_bytes = ? WHERE id = ?').run(total, id)
+      // Remember a validator so a later resume can ask the server (via If-Range) whether
+      // the partial bytes still belong to the same object version.
+      const validator = res.headers.get('etag') ?? res.headers.get('last-modified')
+      if (validator) this.system.db.prepare('UPDATE models SET etag = ? WHERE id = ?').run(validator, id)
       const out = fs.createWriteStream(file, { flags: resuming ? 'a' : 'w' })
       const reader = res.body.getReader()
       let written = resuming ? existing : 0
@@ -123,20 +135,31 @@ export class ModelManager {
       })
       const extras = row.extra_files ? (JSON.parse(row.extra_files) as { url: string; name: string }[]) : []
       for (const extra of extras) {
+        // extra.name comes from user/catalog input; keep it a plain file name inside dir.
+        if (!extra.name || extra.name !== path.basename(extra.name) || extra.name === '.' || extra.name === '..') {
+          throw new Error(`invalid extra file name: ${extra.name}`)
+        }
+        await assertFetchableUrl(extra.url)
         const dest = path.join(dir, extra.name)
         const res2 = await fetch(extra.url, { signal: controller.signal })
         if (!res2.ok || !res2.body) throw new Error(`extra file ${extra.name}: HTTP ${res2.status}`)
         const buf = Buffer.from(await res2.arrayBuffer())
         fs.writeFileSync(dest, buf)
       }
-      this.system.db.prepare('UPDATE models SET downloaded_bytes = ?, size_bytes = ?, installed_at = ? WHERE id = ?').run(written, written, nowIso(), id)
       if (row.sha256) {
         const digest = await new Promise<string>((resolve, reject) => {
           const h = crypto.createHash('sha256')
           fs.createReadStream(file).on('data', (d) => h.update(d)).on('end', () => resolve(h.digest('hex'))).on('error', reject)
         })
-        if (digest !== row.sha256) throw new Error('sha256 mismatch')
+        if (digest !== row.sha256) {
+          // The bytes on disk are corrupt; resuming from them can never pass the hash.
+          // Drop the file so the retry starts from byte 0.
+          fs.rmSync(file, { force: true })
+          this.system.db.prepare('UPDATE models SET downloaded_bytes = 0, etag = NULL WHERE id = ?').run(id)
+          throw new Error('sha256 mismatch')
+        }
       }
+      this.system.db.prepare('UPDATE models SET downloaded_bytes = ?, size_bytes = ?, installed_at = ? WHERE id = ?').run(written, written, nowIso(), id)
       this.attempts.delete(id)
       this.system.db.prepare("UPDATE models SET status = 'installed', error = NULL WHERE id = ?").run(id)
       return this.get(id)

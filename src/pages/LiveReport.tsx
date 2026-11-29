@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowLeft,
   ArrowUpRight,
@@ -69,7 +69,7 @@ export default function LiveReport({ sessionId }: { sessionId: string }) {
   const toast = useToast()
   const confirm = useConfirm()
   const [session, setSession] = useState<any>(null)
-  const [_snapshot, setSnapshot] = useState<any>(null)
+  const [webSnap, setWebSnap] = useState<any>(null)
   const [report, setReport] = useState<any>(null)
   const [jdAnalysis, setJdAnalysis] = useState<any>(null)
   const [events, setEvents] = useState<any[]>([])
@@ -149,11 +149,17 @@ export default function LiveReport({ sessionId }: { sessionId: string }) {
       .then(async (d) => {
         const out: { id: string; url: string; bytes: number; createdAt: string; questionId?: string }[] = []
         for (const r of d.recordings ?? []) {
+          // Unmounted mid-download: cleanup already ran, so any URL created now would leak.
+          if (!alive) break
           try {
             const blob = await api.recordingAudio(r.id)
             const url = URL.createObjectURL(blob)
+            if (!alive) {
+              URL.revokeObjectURL(url)
+              break
+            }
             urls.push(url)
-            out.push({ id: r.id, url, bytes: r.bytes, createdAt: r.created_at, questionId: r.question_id })
+            out.push({ id: r.id, url, bytes: r.bytes, createdAt: r.created_at, questionId: r.question_id ?? undefined })
           } catch {
             /* skip */
           }
@@ -182,16 +188,21 @@ export default function LiveReport({ sessionId }: { sessionId: string }) {
     return map
   }, [scopedClaims])
 
+  const viewReq = useRef(0)
   const viewVersion = async (version: number) => {
     if (version === activeVersion) return
+    const req = ++viewReq.current
     try {
       const out = await api.versionReport(sessionId, version)
+      // A newer click already won: applying this stale response would mismatch report/version.
+      if (req !== viewReq.current) return
       setReport(out.report)
       setCitationCoverage(out.report?.citationCoverage ?? null)
       setRetryCompare(null)
       setComparison(null)
       setActiveVersion(version)
     } catch (err: any) {
+      if (req !== viewReq.current) return
       toast({ title: '版本加载失败', desc: String(err?.message ?? err).slice(0, 140) })
     }
   }
@@ -204,6 +215,7 @@ export default function LiveReport({ sessionId }: { sessionId: string }) {
       setSession(out.session)
       setCitationCoverage(out.report?.citationCoverage ?? null)
       setActiveVersion(out.version)
+      setCurrentVersion(out.version)
       const vs = await api.versions(sessionId)
       setVersions(vs.versions ?? [])
       toast({ title: `报告 v${out.version} 已生成`, desc: `新总分 ${out.report.score}；旧版本保留可对比。`, tone: 'ok' })
@@ -217,7 +229,7 @@ export default function LiveReport({ sessionId }: { sessionId: string }) {
   const openSnapshot = async (source: any) => {
     try {
       const out = await api.webSnapshot(source.id)
-      setSnapshot(out.snapshot)
+      setWebSnap(out.snapshot)
     } catch (err: any) {
       toast({ title: '快照读取失败', desc: String(err?.message ?? err).slice(0, 140) })
     }
@@ -1035,6 +1047,33 @@ export default function LiveReport({ sessionId }: { sessionId: string }) {
         <span>{new Date().toLocaleString('zh-CN', { hour12: false })}</span>
       </div>
 
+      <Modal
+        open={!!webSnap}
+        onClose={() => setWebSnap(null)}
+        title={webSnap?.title ?? '网页快照'}
+        subtitle={webSnap?.url ?? ''}
+        width="wide"
+        footer={
+          <div className="row gap-2">
+            {webSnap?.url && (
+              <Button variant="outline" onClick={() => window.open(webSnap.url, '_blank', 'noopener')}>打开原网页</Button>
+            )}
+            <Button variant="outline" onClick={() => setWebSnap(null)}>关闭</Button>
+          </div>
+        }
+      >
+        {webSnap && (
+          <>
+            <div className="row gap-2 wrap" style={{ marginBottom: 14 }}>
+              <Chip tone="info">{webSnap.id}</Chip>
+              {webSnap.fetched_at && <Chip>{new Date(webSnap.fetched_at).toLocaleString('zh-CN', { hour12: false })}</Chip>}
+            </div>
+            <div className="prompt-box" style={{ maxHeight: 'none', fontSize: 11.5, lineHeight: 1.8 }}>
+              {webSnap.text?.slice(0, 12000)}
+            </div>
+          </>
+        )}
+      </Modal>
 
       <Modal
         open={!!coachFor}

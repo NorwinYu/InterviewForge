@@ -99,52 +99,68 @@ export class OpenAIProvider implements ModelPort {
     const toolAcc = new Map<number, { id: string; name: string; args: string }>()
     let usage: { input: number; output: number; cacheHit?: number; cacheMiss?: number } = { input: 0, output: 0 }
     let finishReason = 'stop'
+    let sawDone = false
+    let sawFinish = false
+    const handleLine = (line: string) => {
+      const trimmed = line.trim()
+      if (!trimmed.startsWith('data:')) return
+      const data = trimmed.slice(5).trim()
+      if (data === '[DONE]') {
+        sawDone = true
+        return
+      }
+      let chunk: any
+      try {
+        chunk = JSON.parse(data)
+      } catch {
+        return
+      }
+      if (chunk.usage) {
+        usage = {
+          input: chunk.usage.prompt_tokens ?? 0,
+          output: chunk.usage.completion_tokens ?? 0,
+          cacheHit: Number(chunk.usage.prompt_cache_hit_tokens ?? 0),
+          cacheMiss: Number(chunk.usage.prompt_cache_miss_tokens ?? 0),
+        }
+      }
+      const choice = chunk.choices?.[0]
+      if (!choice) return
+      if (choice.finish_reason) {
+        finishReason = choice.finish_reason
+        sawFinish = true
+      }
+      const delta = choice.delta ?? {}
+      if (delta.content) {
+        text += delta.content
+        handlers.onText?.(delta.content)
+      }
+      if (delta.reasoning_content) {
+        reasoning += delta.reasoning_content
+        handlers.onReasoning?.(delta.reasoning_content)
+      }
+      for (const tc of delta.tool_calls ?? []) {
+        const idx = tc.index ?? 0
+        const cur = toolAcc.get(idx) ?? { id: '', name: '', args: '' }
+        if (tc.id) cur.id = tc.id
+        if (tc.function?.name) cur.name += tc.function.name
+        if (tc.function?.arguments) cur.args += tc.function.arguments
+        toolAcc.set(idx, cur)
+      }
+    }
     while (true) {
       const { done, value } = await reader.read()
       if (done) break
       buffer += decoder.decode(value, { stream: true })
       const lines = buffer.split('\n')
       buffer = lines.pop() ?? ''
-      for (const line of lines) {
-        const trimmed = line.trim()
-        if (!trimmed.startsWith('data:')) continue
-        const data = trimmed.slice(5).trim()
-        if (data === '[DONE]') continue
-        let chunk: any
-        try {
-          chunk = JSON.parse(data)
-        } catch {
-          continue
-        }
-        if (chunk.usage) {
-          usage = {
-            input: chunk.usage.prompt_tokens ?? 0,
-            output: chunk.usage.completion_tokens ?? 0,
-            cacheHit: Number(chunk.usage.prompt_cache_hit_tokens ?? 0),
-            cacheMiss: Number(chunk.usage.prompt_cache_miss_tokens ?? 0),
-          }
-        }
-        const choice = chunk.choices?.[0]
-        if (!choice) continue
-        if (choice.finish_reason) finishReason = choice.finish_reason
-        const delta = choice.delta ?? {}
-        if (delta.content) {
-          text += delta.content
-          handlers.onText?.(delta.content)
-        }
-        if (delta.reasoning_content) {
-          reasoning += delta.reasoning_content
-          handlers.onReasoning?.(delta.reasoning_content)
-        }
-        for (const tc of delta.tool_calls ?? []) {
-          const idx = tc.index ?? 0
-          const cur = toolAcc.get(idx) ?? { id: '', name: '', args: '' }
-          if (tc.id) cur.id = tc.id
-          if (tc.function?.name) cur.name += tc.function.name
-          if (tc.function?.arguments) cur.args += tc.function.arguments
-          toolAcc.set(idx, cur)
-        }
-      }
+      for (const line of lines) handleLine(line)
+    }
+    // Flush the decoder and any trailing line without a final newline (usage often arrives there).
+    buffer += decoder.decode()
+    if (buffer.trim()) handleLine(buffer)
+    // A connection that drops mid-stream must not pass half a JSON answer off as complete.
+    if (!sawDone && !sawFinish) {
+      throw Object.assign(new Error(`provider ${this.providerId} stream ended without [DONE] (truncated response)`), { code: 'provider_truncated', retryable: true })
     }
     const toolCalls: ToolCall[] = [...toolAcc.entries()]
       .filter(([, v]) => v.name)

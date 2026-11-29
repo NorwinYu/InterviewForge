@@ -1,4 +1,4 @@
-import { runSandboxedAsync } from './sandbox'
+import { clampTimeout, runSandboxedAsync } from './sandbox'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -278,15 +278,18 @@ __out = []
 if not __TESTS:
     try:
         if __MODE == 'function':
-            exec(compile(__USER_CODE, '<user>', 'exec'), globals())
+            exec(compile(__USER_CODE, '<user>', 'exec'), {'__name__': '__main__'})
         else:
             exec(compile(__USER_CODE, '<user>', 'exec'), {'__name__': '__main__'})
     except Exception:
         print('__IFG_FATAL__' + traceback.format_exc()[-1600:])
 elif __MODE == 'class':
     try:
-        exec(compile(__USER_CODE, '<user>', 'exec'), globals())
-        __cls = globals().get(__FN_NAME)
+        # A dedicated namespace: with globals() the candidate could read __TESTS (hidden
+        # expected values included) or rewrite __out before the harness printed it.
+        __user_ns = {'__name__': '__main__'}
+        exec(compile(__USER_CODE, '<user>', 'exec'), __user_ns)
+        __cls = __user_ns.get(__FN_NAME)
         if __cls is None:
             raise RuntimeError('class not found: ' + __FN_NAME)
         for __t in __TESTS:
@@ -308,8 +311,9 @@ elif __MODE == 'class':
         __out = [{'id': '__compile__', 'passed': False, 'hidden': False, 'error': traceback.format_exc()[-1200:]}]
 elif __MODE == 'function':
     try:
-        exec(compile(__USER_CODE, '<user>', 'exec'), globals())
-        __fn = globals().get(__FN_NAME)
+        __user_ns = {'__name__': '__main__'}
+        exec(compile(__USER_CODE, '<user>', 'exec'), __user_ns)
+        __fn = __user_ns.get(__FN_NAME)
         if __fn is None:
             raise RuntimeError('function not found: ' + __FN_NAME)
         for __t in __TESTS:
@@ -349,13 +353,15 @@ print('__IFG_RESULTS__' + json.dumps(__out, default=str))
 `
 }
 
-function parseMarker(stdout: string, stderr: string, durationMs: number): RunReport {
-  const fatal = stdout.indexOf('__IFG_FATAL__')
-  if (fatal >= 0) {
-    return { status: 'runtime_error', cases: [], stdout: stdout.slice(0, fatal), stderr: stdout.slice(fatal + '__IFG_FATAL__'.length).trim(), durationMs }
-  }
-  const marker = stdout.indexOf('__IFG_RESULTS__')
+function parseMarker(stdout: string, stderr: string, durationMs: number, tests?: RunRequest['tests']): RunReport {
+  // The harness prints its marker last, so lastIndexOf keeps any marker the candidate
+  // printed earlier as plain stdout. The id cross-check below rejects forged payloads.
+  const marker = stdout.lastIndexOf('__IFG_RESULTS__')
+  const fatal = stdout.lastIndexOf('__IFG_FATAL__')
   if (marker < 0) {
+    if (fatal >= 0) {
+      return { status: 'runtime_error', cases: [], stdout: stdout.slice(0, fatal), stderr: stdout.slice(fatal + '__IFG_FATAL__'.length).trim(), durationMs }
+    }
     return { status: 'ok', cases: [], stdout, stderr, durationMs }
   }
   const raw = stdout.slice(marker + '__IFG_RESULTS__'.length).trim().split('\n')[0]
@@ -364,6 +370,22 @@ function parseMarker(stdout: string, stderr: string, durationMs: number): RunRep
     parsed = JSON.parse(raw)
   } catch {
     return { status: 'runtime_error', cases: [], stdout: stdout.slice(0, marker), stderr: `${stderr}\n无法解析测试结果`, durationMs }
+  }
+  if (!Array.isArray(parsed)) {
+    return { status: 'runtime_error', cases: [], stdout: stdout.slice(0, marker), stderr: `${stderr}\n无法解析测试结果`, durationMs }
+  }
+  // The no-tests harness prints __IFG_FATAL__ and then still falls through to the final
+  // empty results marker; a fatal traceback plus an empty payload is a runtime error.
+  if (parsed.length === 0 && fatal >= 0) {
+    return { status: 'runtime_error', cases: [], stdout: stdout.slice(0, fatal), stderr: stdout.slice(fatal + '__IFG_FATAL__'.length).trim(), durationMs }
+  }
+  const expectedIds = (tests ?? []).map((t) => String(t.id)).sort()
+  if (expectedIds.length) {
+    const gotIds = parsed.map((c) => String(c?.id)).sort()
+    const compileOnly = gotIds.length === 1 && gotIds[0] === '__compile__'
+    if (!compileOnly && (gotIds.length !== expectedIds.length || gotIds.some((id, i) => id !== expectedIds[i]))) {
+      return { status: 'runtime_error', cases: [], stdout: stdout.slice(0, marker), stderr: '测试结果与用例集不符', durationMs }
+    }
   }
   const cases = parsed.map((c) => ({ id: c.id, passed: Boolean(c.passed), hidden: Boolean(c.hidden), timeMs: 0, error: c.error }))
   const compile = parsed.find((c) => c.id === '__compile__')
@@ -405,7 +427,7 @@ export async function runPythonSubprocess(rawReq: RunRequest, opts: { fallbackRe
   if (result.status !== 0 && !stdout.includes('__IFG_RESULTS__')) {
     return { status: 'runtime_error', cases: [], stdout, stderr, durationMs }
   }
-  const parsed = parseMarker(stdout, stderr, durationMs)
+  const parsed = parseMarker(stdout, stderr, durationMs, req.tests)
   // Say why the slower path was used instead of silently switching engines.
   return opts.fallbackReason ? { ...parsed, engine: 'python3-subprocess', fallbackReason: opts.fallbackReason } : parsed
 }
@@ -477,7 +499,7 @@ export async function runPythonInProcess(req: RunRequest): Promise<RunReport> {
     }
     await py.runPythonAsync(buildFullCode(req))
     if (timedOut) return { status: 'timeout', cases: [], stdout, stderr: 'Pyodide timeout', durationMs: Date.now() - started }
-    return parseMarker(stdout, stderr, Date.now() - started)
+    return parseMarker(stdout, stderr, Date.now() - started, req.tests)
   } catch (err: any) {
     if (timedOut) {
       return { status: 'timeout', cases: [], stdout, stderr: 'Pyodide timeout', durationMs: Date.now() - started }
@@ -499,7 +521,8 @@ export async function runPythonInProcess(req: RunRequest): Promise<RunReport> {
 
 interface WarmWorker {
   worker: Worker
-  ready: Promise<void>
+  /** true only when Pyodide actually finished loading; false on error or boot timeout. */
+  ready: Promise<boolean>
 }
 
 const warmPool: WarmWorker[] = []
@@ -511,21 +534,21 @@ function spawnWorker(): WarmWorker {
     resourceLimits: { maxOldGenerationSizeMb: 512 },
   } as any)
   worker.unref()
-  // Resolve only when the worker says Pyodide is loaded. The old 1.2 s fallback marked a
-  // still-booting worker as ready, so the first run after `takeWarm()` charged the load time
-  // to the candidate's limit and reported a bogus timeout.
-  const ready = new Promise<void>((resolve) => {
-    const timer = setTimeout(resolve, 60_000)
+  // Resolve true only when the worker says Pyodide is loaded. Resolving on the boot timer
+  // or on error used to mark a broken worker as ready, so the first run after takeWarm()
+  // burned a full execution timeout before falling back.
+  const ready = new Promise<boolean>((resolve) => {
+    const timer = setTimeout(() => resolve(false), 60_000)
     const onMessage = (value: any) => {
       if (!value?.warm) return
       clearTimeout(timer)
       worker.off('message', onMessage)
-      resolve()
+      resolve(true)
     }
     worker.on('message', onMessage)
     worker.once('error', () => {
       clearTimeout(timer)
-      resolve()
+      resolve(false)
     })
   })
   worker.postMessage({ warm: true, fullCode: 'pass' })
@@ -562,7 +585,9 @@ async function runWorker(req: RunRequest): Promise<RunReport> {
     // explicit handshake: a pooled worker's `ready` promise could resolve before Pyodide had
     // actually finished loading, which then charged the load time to the user's limit and
     // surfaced as a spurious "Pyodide worker timeout".
-    if (warm) await warm.ready
+    if (warm) {
+      if (!(await warm.ready)) throw new Error('warm worker failed to load Pyodide')
+    }
     else await new Promise<void>((resolve, reject) => {
       let settled = false
       const done = (err?: Error) => {
@@ -591,7 +616,7 @@ async function runWorker(req: RunRequest): Promise<RunReport> {
       const timer = setTimeout(() => {
         worker.terminate()
         reject(Object.assign(new Error('Pyodide worker timeout'), { code: 'TIMEOUT' }))
-      }, Math.max(1000, req.limits?.timeMs ?? 5000))
+      }, Math.max(1000, clampTimeout(req.limits?.timeMs ?? 5000)))
       const onMessage = (value: any) => {
         if (value?.warm) return
         clearTimeout(timer)
@@ -615,7 +640,7 @@ async function runWorker(req: RunRequest): Promise<RunReport> {
     const stdout = String(message.stdout ?? '')
     const stderr = String(message.stderr ?? '')
     if (!message.ok) return { status: 'runtime_error', cases: [], stdout, stderr: stderr || message.error, durationMs }
-    const report = parseMarker(stdout, stderr, durationMs)
+    const report = parseMarker(stdout, stderr, durationMs, req.tests)
     return { ...report, warm: Boolean(warm) }
   } catch (err: any) {
     if (err?.code === 'TIMEOUT') {

@@ -169,7 +169,9 @@ export default function ExtensionsTab() {
                               onClick={async () => {
                                 try {
                                   const out = await api.setMcpTool(m.id, t.name, t.enabled === false)
-                                  setMcpTools((prev) => ({ ...prev, [m.id]: out.server.tools ?? [] }))
+                                  // The route does not 404 a missing server, so `server` can be
+                                  // undefined; without the guard this crashes the tab.
+                                  if (out.server) setMcpTools((prev) => ({ ...prev, [m.id]: out.server!.tools ?? [] }))
                                   toast({ title: t.enabled === false ? '工具已启用' : '工具已禁用', desc: t.name, tone: 'ok' })
                                 } catch (err: any) {
                                   toast({ title: '工具状态更新失败', desc: String(err?.message ?? err).slice(0, 140) })

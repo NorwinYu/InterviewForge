@@ -136,8 +136,13 @@ export class JobScheduler {
     try {
       const results: Record<string, any> = {}
       for (const profile of this.runtime.system.profiles()) {
-        const rt = this.runtime.get(profile.id)
-        results[profile.id] = cleanupRetention(rt.store)
+        // One broken profile (locked db, corrupt row) must not skip retention for the rest.
+        try {
+          const rt = this.runtime.get(profile.id)
+          results[profile.id] = cleanupRetention(rt.store)
+        } catch (err: any) {
+          results[profile.id] = { error: String(err?.message ?? err).slice(0, 200) }
+        }
       }
       this.finish(id, 'success', results)
       this.runtime.system.audit('system', 'job.retention', id, 'daily retention cleanup')

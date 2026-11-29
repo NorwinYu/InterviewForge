@@ -70,12 +70,15 @@ const server = serve({ fetch: app.fetch, hostname: config.host, port: config.por
     { mode: 0o600 },
   )
   // A background job (e.g. question preparation) must never take the host down.
-process.on('unhandledRejection', (reason: any) => {
-  console.error('[host] unhandled rejection:', String(reason?.message ?? reason).slice(0, 400))
-})
-process.on('uncaughtException', (err: any) => {
-  console.error('[host] uncaught exception:', String(err?.message ?? err).slice(0, 400))
-})
+  process.on('unhandledRejection', (reason: any) => {
+    console.error('[host] unhandled rejection:', String(reason?.message ?? reason).slice(0, 400))
+  })
+  // An uncaught exception leaves the process in an undefined state: log it fully and drain
+  // gracefully instead of swallowing it and serving on with possibly corrupted internals.
+  process.on('uncaughtException', (err: any) => {
+    console.error('[host] uncaught exception — shutting down:', err)
+    void shutdown('uncaughtException')
+  })
 
 console.log(`\nInterviewForge Agent Host`)
   console.log(`  HTTP  http://${config.host}:${info.port}`)

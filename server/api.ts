@@ -1,8 +1,10 @@
 import fs from 'node:fs'
+import crypto from 'node:crypto'
 import Database from 'better-sqlite3'
 import path from 'node:path'
 import { Hono } from 'hono'
 import { compress } from 'hono/compress'
+import { bodyLimit } from 'hono/body-limit'
 import { serveStatic } from '@hono/node-server/serve-static'
 import { z } from 'zod'
 import { config, ROOT, VERSION, nowIso, shortId } from './config'
@@ -74,23 +76,25 @@ app.use('*', async (c, next) => {
 app.use('*', compress())
 
 // A single request may not buffer an unbounded body: multipart uploads are read into
-// memory, so a 2 GB file would take the whole host down.
+// memory, so a 2 GB file would take the whole host down. bodyLimit also counts streamed
+// (chunked) bodies, which carry no Content-Length to check.
 const MAX_BODY_BYTES = Math.max(1, Number(process.env.IFG_MAX_BODY_MB ?? 32)) * 1024 * 1024
 
-app.use('*', async (c, next) => {
-  const declared = Number(c.req.header('content-length') ?? 0)
-  if (Number.isFinite(declared) && declared > MAX_BODY_BYTES) {
-    return c.json(
-      {
-        code: 'body_too_large',
-        message: `request body exceeds ${MAX_BODY_BYTES / 1024 / 1024} MB (set IFG_MAX_BODY_MB to raise it)`,
-        retryable: false,
-      },
-      413,
-    )
-  }
-  await next()
-})
+app.use(
+  '*',
+  bodyLimit({
+    maxSize: MAX_BODY_BYTES,
+    onError: (c) =>
+      c.json(
+        {
+          code: 'body_too_large',
+          message: `request body exceeds ${MAX_BODY_BYTES / 1024 / 1024} MB (set IFG_MAX_BODY_MB to raise it)`,
+          retryable: false,
+        },
+        413,
+      ),
+  }),
+)
 
 app.use('*', async (c, next) => {
   const host = (c.req.header('host') ?? '').split(':')[0]
@@ -109,8 +113,14 @@ app.use('*', async (c, next) => {
   }
   if (c.req.method === 'OPTIONS') return c.body(null, 204)
   if (config.requireToken && (c.req.path.startsWith('/api/') || c.req.path === '/mcp') && c.req.path !== '/api/v1/health') {
-    const token = c.req.header('x-ifg-token')
-    if (token !== process.env.IFG_TOKEN) return c.json({ code: 'unauthorized', message: 'Missing or invalid token', retryable: false }, 401)
+    const expected = process.env.IFG_TOKEN ?? ''
+    const got = Buffer.from(c.req.header('x-ifg-token') ?? '')
+    const want = Buffer.from(expected)
+    // Fail closed when IFG_REQUIRE_TOKEN=1 but IFG_TOKEN is unset: `undefined !== undefined`
+    // used to let header-less requests straight through.
+    if (!expected || got.length !== want.length || !crypto.timingSafeEqual(got, want)) {
+      return c.json({ code: 'unauthorized', message: 'Missing or invalid token', retryable: false }, 401)
+    }
   }
 
   const bearer = c.req.header('authorization')?.match(/^Bearer\s+(.+)$/i)?.[1]
@@ -171,7 +181,13 @@ app.onError((err, c) => {
             : status >= 500
               ? 'internal'
               : 'bad_request'
-  const message = timedOut ? `模型响应超时，请稍后重试（${raw.slice(0, 120)}）` : raw
+  // Internal failures keep their detail in the host log (correlated by requestId); the
+  // response must not leak SQL, filesystem paths or provider internals to the client.
+  const message = timedOut
+    ? `模型响应超时，请稍后重试（${raw.slice(0, 120)}）`
+    : status >= 500
+      ? '服务器内部错误，详情见 Host 日志。'
+      : raw
   const requestId = String((c as any).get('requestId') ?? '')
   return c.json({ code, message, retryable: timedOut || status >= 500, ...(requestId ? { requestId } : {}) }, status)
 })
@@ -217,6 +233,7 @@ app.get('/api/v1/health', (c) => {
 
 
 app.get('/api/v1/system/storage', (c) => {
+  adminProfile(c)
   const size = (f: string) => {
     try {
       return fs.statSync(f).size
@@ -287,6 +304,9 @@ app.get('/api/v1/embed/info', (c) => {
 app.post('/api/v1/embed', async (c) => {
   const _p = profileOf(c)
   const input = await readJson(c, z.object({ texts: z.array(z.string().min(1)).min(1).max(32), dir: z.string().optional() }))
+  // Loading an ONNX model from an arbitrary directory is an admin operation: a member must
+  // not be able to probe the filesystem or load files outside the configured model dir.
+  if (input.dir && input.dir !== rt.system.settings().embeddingModelDir) adminProfile(c)
   const dir = input.dir ?? rt.system.settings().embeddingModelDir
   if (!dir) return c.json({ code: 'bad_request', message: 'no embedding model directory configured', retryable: false }, 400)
   try {
@@ -552,7 +572,9 @@ app.post('/api/v1/profiles/:id/reset-pin', async (c) => {
   return c.json({ ok: true })
 })
 
-/* Brute-force guard for 4-digit PINs: after a few misses the Profile is temporarily locked. */
+/* Brute-force guard for 4-digit PINs: after a few misses the Profile is temporarily locked.
+   In-memory by design: restarting the host needs local shell access, which already bypasses
+   the PIN (the SQLite files are readable), so persisting the lockout adds no security. */
 const pinFailures = new Map<string, { count: number; until: number }>()
 const PIN_FREE_ATTEMPTS = 5
 

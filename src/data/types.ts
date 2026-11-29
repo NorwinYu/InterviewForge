@@ -98,7 +98,7 @@ export interface QuestionReview {
 export interface SessionSummary {
   id: string
   title: string
-  company: string
+  company?: string
   role: string
   date: string
   dateLabel: string
@@ -156,6 +156,7 @@ export interface KbSearchHit {
   rerank: number
   score: number
   note?: string
+  docId?: string
 }
 
 export interface HeatPoint {

@@ -9,7 +9,7 @@ import path from 'node:path'
 
 const ROOT = process.cwd()
 const CJK = /[\u4e00-\u9fff]/
-const SKIP = [/i18n\.tsx$/, /i18n\.en\.ts$/, /data\/types\.ts$/, /data\/mock\.ts$/]
+const SKIP = [/i18n\.tsx$/, /i18n\.en\.ts$/, /data\/types\.ts$/, /data\/mock\.ts$/, /\.test\.tsx?$/]
 
 function walk(dir, out = []) {
   for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {

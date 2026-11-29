@@ -172,6 +172,7 @@ export class AgentKernel {
             tools: tools.schemas(def.tools),
             json: !def.streamText,
             maxTokens: def.maxTokens,
+            temperature: def.temperature,
             meta: { profileId: store.profileId, sessionId, runId, step, streamText: def.streamText, chatService: def.tier === 'strong' ? state.config.services?.chatStrong : state.config.services?.chatFast, reasoningEffort: state.config.services?.reasoningEffort ?? 'auto' },
           },
           {
@@ -350,8 +351,9 @@ export class AgentKernel {
       // If every step was spent on tool calls, the run ends with no answer at all and the
       // caller parses `{}` — the judge then looked like it "failed validation" and its score
       // was replaced by a neutral one. Ask once more with tools disabled so the model has to
-      // produce the JSON it was asked for.
-      if (!String(text ?? '').trim() && toolMessages.length && !signal.aborted) {
+      // produce the JSON it was asked for. Skipped when the budget already failed: the forced
+      // final is a real provider call and must not escape budget or cancellation.
+      if (!String(text ?? '').trim() && toolMessages.length && !signal.aborted && !runError) {
         try {
           const assembled = context.assemble(def, state, { ...input, toolMessages, retrievalRefs })
           const final = await gateway.stream(
@@ -365,29 +367,45 @@ export class AgentKernel {
               tools: [],
               json: !def.streamText,
               maxTokens: def.maxTokens,
+              temperature: def.temperature,
               meta: { profileId: store.profileId, sessionId, runId, step: step + 1, streamText: false, reasoningEffort: 'auto' },
             },
             {},
-            AbortSignal.timeout(60_000),
+            AbortSignal.any([signal, AbortSignal.timeout(60_000)]),
           )
           text = String(final.text ?? '').trim()
           if (text) {
             const cost = costOf(final.model, final.usage)
+            state.counters.tokens += final.usage.input + final.usage.output
+            state.counters.costUsd += cost
+            state.counters.steps += 1
             ledger.recordCall({
               sessionId,
               runId,
               agent: def.id,
-              engine: 'gateway',
+              engine: final.engine,
               model: final.model,
               protocol: final.protocol ?? 'openai',
               promptVersion: def.promptVersion,
               startedAt: nowIso(),
               durationMs: 0,
-              usage: { input: final.usage?.input ?? 0, output: final.usage?.output ?? 0 },
+              usage: final.usage,
               cost,
               manifest,
               request: { forcedFinal: true },
               response: text,
+            })
+            store.recordUsage({
+              sessionId,
+              runId,
+              agent: def.id,
+              engine: final.engine,
+              model: final.model,
+              inputTokens: final.usage.input,
+              outputTokens: final.usage.output,
+              cacheHit: final.usage.cacheHit,
+              cacheMiss: final.usage.cacheMiss,
+              cost,
             })
             store.appendEvent({ sessionId, runId, audience: 'debug', type: 'step.finished', data: { step: step + 1, agent: def.id, forcedFinal: true } })
           }

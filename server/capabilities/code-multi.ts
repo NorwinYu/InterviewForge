@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process'
-import { runSandboxedAsync } from './sandbox'
+import { clampTimeout, runSandboxedAsync } from './sandbox'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -69,9 +69,18 @@ function errReport(message: string, durationMs = 0): RunReport {
 function jsHarness(req: RunRequest, mode: 'function' | 'class'): string {
   const tests = JSON.stringify(req.tests ?? [])
   const fn = JSON.stringify(req.functionName ?? 'solve')
-  return `const __TESTS = ${tests}\nconst __FN_NAME = ${fn}\n${req.code}\n
+  const fnIdent = req.functionName ?? 'solve'
+  // new Function runs in global scope, so candidate code cannot close over the harness's
+  // module-level __TESTS (hidden expected values) or __out. console.log/JSON.stringify are
+  // captured up front so overriding them cannot forge the result marker.
+  const userSource = JSON.stringify(`${req.code}\n;return typeof ${fnIdent} !== 'undefined' ? ${fnIdent} : undefined`)
+  return `const __print = console.log.bind(console)
+const __stringify = JSON.stringify.bind(JSON)
+const __TESTS = ${tests}
+const __FN_NAME = ${fn}
+
 function __cmp(got, exp) {
-  if (JSON.stringify(got) === JSON.stringify(exp)) return true
+  if (__stringify(got) === __stringify(exp)) return true
   const norm = (v) => String(v ?? '').trim().split('\\n').map((l) => l.replace(/\\s+$/, '')).join('\\n')
   const g = norm(got), e = norm(exp)
   if (g === e) return true
@@ -101,7 +110,7 @@ const __checkTwoSum = (got, args) => {
 }
 const __out = []
 try {
-  const __FN = eval(__FN_NAME)
+  const __FN = new Function(${userSource})()
   if (typeof __FN !== 'function') throw new Error('function or class not found: ' + __FN_NAME)
   for (const __t of __TESTS) {
     try {
@@ -133,7 +142,7 @@ try {
 } catch (e) {
   __out.push({ id: '__compile__', passed: false, hidden: false, error: String(e && e.stack || e).slice(-1200) })
 }
-console.log('__IFG_RESULTS__' + JSON.stringify(__out))
+__print('__IFG_RESULTS__' + __stringify(__out))
 `
 }
 
@@ -651,7 +660,7 @@ export async function runMultiLanguage(rawReq: RunRequest): Promise<RunReport> {
   if (language === 'python') return errReport('runMultiLanguage does not handle python')
   const started = Date.now()
   const mode = req.mode ?? (req.functionName ? 'function' : 'stdin')
-  const timeMs = Math.max(500, req.limits?.timeMs ?? 3000)
+  const timeMs = clampTimeout(req.limits?.timeMs ?? 3000)
   const tests = req.tests ?? []
   const avail = languageAvailability()
   if (language === 'javascript' && !avail.javascript) return errReport('node runtime not found')
@@ -682,10 +691,18 @@ export async function runMultiLanguage(rawReq: RunRequest): Promise<RunReport> {
       const r = await runSandboxedAsync('node', [file], { cwd: dir, timeMs, maxBuffer: 8 * 1024 * 1024 })
       if (r.timedOut) return { status: 'timeout', cases: [], stdout: '', stderr: 'timeout', durationMs: Date.now() - started }
       const out = String(r.stdout ?? '')
-      const marker = out.indexOf('__IFG_RESULTS__')
+      // Last marker wins: anything the candidate printed earlier stays plain stdout.
+      const marker = out.lastIndexOf('__IFG_RESULTS__')
       if (marker < 0) return baseReport([], out, String(r.stderr ?? ''), Date.now() - started)
       try {
         const parsed = JSON.parse(out.slice(marker + '__IFG_RESULTS__'.length).trim().split('\n')[0])
+        if (!Array.isArray(parsed)) throw new Error('not an array')
+        const expectedIds = tests.map((t) => String(t.id)).sort()
+        const gotIds = parsed.map((c: any) => String(c?.id)).sort()
+        const compileOnly = gotIds.length === 1 && gotIds[0] === '__compile__'
+        if (expectedIds.length && !compileOnly && (gotIds.length !== expectedIds.length || gotIds.some((id: string, i: number) => id !== expectedIds[i]))) {
+          return errReport('测试结果与用例集不符', Date.now() - started)
+        }
         const cases = parsed.map((c: any) => ({ id: c.id, passed: Boolean(c.passed), hidden: Boolean(c.hidden), timeMs: 0, error: c.error }))
         const compile = parsed.find((c: any) => c.id === '__compile__')
         return { status: compile ? 'compile_error' : 'ok', cases, stdout: out.slice(0, marker), stderr: compile?.error ?? String(r.stderr ?? ''), durationMs: Date.now() - started }
@@ -700,7 +717,8 @@ export async function runMultiLanguage(rawReq: RunRequest): Promise<RunReport> {
         const csrc = cppHarness(req, mode as 'function' | 'class', dir)
         fs.writeFileSync(src, csrc)
         const bin = path.join(dir, 'harness')
-        const cc = await runSandboxedAsync('g++', ['-O2', '-std=c++17', src, '-o', bin], { cwd: dir, timeMs: 25_000 })
+        const cc = await runSandboxedAsync('g++', ['-O2', '-std=c++17', src, '-o', bin], { cwd: dir, timeMs: 25_000, capMs: 45_000 })
+        if (cc.timedOut) return { status: 'timeout', cases: [], stdout: '', stderr: 'compilation timed out (25s)', durationMs: Date.now() - started }
         if (cc.status !== 0) return { status: 'compile_error', cases: [], stdout: '', stderr: String(cc.stderr ?? '').slice(0, 2000), durationMs: Date.now() - started }
         const r = await runSandboxedAsync(bin, [], { cwd: dir, timeMs, maxBuffer: 16 * 1024 * 1024 })
         if (r.timedOut) return { status: 'timeout', cases: [], stdout: '', stderr: 'timeout', durationMs: Date.now() - started }
@@ -709,7 +727,8 @@ export async function runMultiLanguage(rawReq: RunRequest): Promise<RunReport> {
       const src = path.join(dir, 'main.cpp')
       fs.writeFileSync(src, req.code)
       const bin = path.join(dir, 'main')
-      const cc = await runSandboxedAsync('g++', ['-O2', '-std=c++17', src, '-o', bin], { cwd: dir, timeMs: 20_000 })
+      const cc = await runSandboxedAsync('g++', ['-O2', '-std=c++17', src, '-o', bin], { cwd: dir, timeMs: 20_000, capMs: 45_000 })
+      if (cc.timedOut) return { status: 'timeout', cases: [], stdout: '', stderr: 'compilation timed out (20s)', durationMs: Date.now() - started }
       if (cc.status !== 0) return { status: 'compile_error', cases: [], stdout: '', stderr: String(cc.stderr ?? '').slice(0, 2000), durationMs: Date.now() - started }
       const cases: { id: string; passed: boolean; hidden: boolean; timeMs: number; error?: string; stdout?: string }[] = []
       for (const t of tests) {
@@ -725,7 +744,8 @@ export async function runMultiLanguage(rawReq: RunRequest): Promise<RunReport> {
       const src = path.join(dir, 'Harness.java')
       const jsrc = javaHarness(req, mode as 'function' | 'class', dir)
       fs.writeFileSync(src, jsrc)
-      const jc = await runSandboxedAsync('javac', ['-encoding', 'UTF-8', '-d', dir, src], { cwd: dir, timeMs: 40_000 })
+      const jc = await runSandboxedAsync('javac', ['-encoding', 'UTF-8', '-d', dir, src], { cwd: dir, timeMs: 40_000, capMs: 60_000 })
+      if (jc.timedOut) return { status: 'timeout', cases: [], stdout: '', stderr: 'compilation timed out (40s)', durationMs: Date.now() - started }
       if (jc.status !== 0) return { status: 'compile_error', cases: [], stdout: '', stderr: String(jc.stderr ?? '').slice(0, 2000), durationMs: Date.now() - started }
       const r = await runSandboxedAsync('java', ['-cp', dir, 'Harness'], { cwd: dir, timeMs, maxBuffer: 16 * 1024 * 1024 })
       if (r.timedOut) return { status: 'timeout', cases: [], stdout: '', stderr: 'timeout', durationMs: Date.now() - started }
@@ -733,7 +753,8 @@ export async function runMultiLanguage(rawReq: RunRequest): Promise<RunReport> {
     }
     const src = path.join(dir, 'Main.java')
     fs.writeFileSync(src, req.code)
-    const jc = await runSandboxedAsync('javac', ['-d', dir, src], { cwd: dir, timeMs: 30_000 })
+    const jc = await runSandboxedAsync('javac', ['-d', dir, src], { cwd: dir, timeMs: 30_000, capMs: 60_000 })
+    if (jc.timedOut) return { status: 'timeout', cases: [], stdout: '', stderr: 'compilation timed out (30s)', durationMs: Date.now() - started }
     if (jc.status !== 0) return { status: 'compile_error', cases: [], stdout: '', stderr: String(jc.stderr ?? '').slice(0, 2000), durationMs: Date.now() - started }
     const cases: { id: string; passed: boolean; hidden: boolean; timeMs: number; error?: string; stdout?: string }[] = []
     for (const t of tests) {

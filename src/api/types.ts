@@ -65,17 +65,21 @@ export interface SessionReport {
 export interface SessionRow {
   id: string
   title: string
-  role?: string
-  type?: string
+  retryOf: string | null
+  role: string | null
+  type: string | null
   status: string
   phase: Phase
-  score?: number
-  startedAt?: string
-  endedAt?: string
-  cost?: number
-  tokens?: number
+  startedAt: string | null
+  endedAt: string | null
+  score: number | null
+  costUsd: number | null
+  tokens: number | null
+  config: SessionConfig
   state: SessionState
-  report?: SessionReport
+  durationSec: number
+  report: SessionReport | null
+  events: number
 }
 
 export interface SessionResponse {
@@ -99,6 +103,32 @@ export interface AnswerResponse {
 export interface EndResponse {
   state: SessionState
   report: SessionReport
+  session: SessionRow
+}
+
+export interface StartResponse {
+  sessionId: string
+  preparing: boolean
+  session: SessionRow
+}
+
+export interface RetryResponse {
+  sessionId: string
+  retryOf: string
+  session: SessionRow
+  state: SessionState
+  firstQuestion: SessionQuestion
+}
+
+export interface HintResponse {
+  hint: string
+  level: number
+  state: SessionState
+  session: SessionRow
+}
+
+export interface StateResponse {
+  state: SessionState
   session: SessionRow
 }
 
@@ -201,18 +231,24 @@ export interface UsageResponse {
 
 export interface AgentCall {
   id: string
-  run_id: string
-  session_id: string
-  agent: string
-  engine: string
-  model: string
-  protocol?: string
-  prompt_version?: string
-  started_at: string
-  input_tokens?: number
-  output_tokens?: number
-  cost?: number
-  fallback?: string | null
+  run_id: string | null
+  session_id: string | null
+  agent: string | null
+  engine: string | null
+  model: string | null
+  protocol: string | null
+  prompt_version: string | null
+  started_at: string | null
+  duration_ms: number | null
+  input_tokens: number | null
+  output_tokens: number | null
+  cost: number | null
+  context: unknown[]
+  saw: unknown[]
+  request_ref: string | null
+  response_ref: string | null
+  thinking: string | null
+  error: string | null
 }
 
 export interface CallsResponse {
@@ -235,4 +271,800 @@ export interface HeatmapResponse {
   themes: { name: string; points: HeatmapPoint[] }[]
   metrics?: { coverage: number; avgMastery: number; attempts: number; outside?: number }
   snapshots?: { at: string; coverage: number; avgMastery: number }[]
+}
+
+/** Mirrors configSchema in server/routes/sessions.ts. */
+export interface SessionConfig {
+  type?: 'mixed' | 'fundamentals' | 'project' | 'coding'
+  mode?: 'simulation' | 'practice'
+  durationMin?: number
+  difficulty?: number
+  basis?: 'kb_strict' | 'kb_first' | 'kb_web' | 'llm_only'
+  webTiming?: 'off' | 'prepare' | 'live' | 'auto'
+  locale?: 'zh-CN' | 'en-US'
+  collections?: string[]
+  resumeId?: string
+  counts?: { fundamentals: number; project: number; coding: number }
+  services?: Record<string, unknown>
+  title?: string
+  company?: string
+  recruiterRole?: string
+  jd?: string
+  focusKp?: string
+  focusKps?: string[]
+}
+
+/** Mirrors the POST /providers schema in server/routes/providers.ts. */
+export interface ProviderInput {
+  name: string
+  protocol: string
+  baseUrl?: string
+  key?: string
+  capabilities?: string[]
+  scope?: string
+}
+
+export interface CapabilityRoute {
+  providerId: string
+  engine: string
+  model: string
+  locality: string
+}
+
+export interface ProviderSummary {
+  id: string
+  name: string
+  protocol: string
+  baseUrl: string | null
+  keyMasked: string | null
+  capabilities: string[]
+  default_model: string | null
+  scope: string
+  enabled: boolean
+  hasKey: boolean
+  available: boolean
+}
+
+export interface ProvidersResponse {
+  providers: ProviderSummary[]
+  routes: Record<string, CapabilityRoute>
+}
+
+export interface ProbeResponse {
+  ok: boolean
+  latencyMs?: number
+  engine?: string
+  sample?: string
+  error?: string
+}
+
+export interface KeyHistoryEntry {
+  id: string
+  key_masked: string
+  actor: string
+  created_at: string
+}
+
+export interface ModelRow {
+  id: string
+  name: string
+  capability: string
+  source_url: string
+  file_name: string | null
+  size_bytes: number
+  downloaded_bytes: number
+  status: string
+  error: string | null
+  sha256: string | null
+  installed_at: string | null
+  created_at: string
+  extra_files: string | null
+  etag: string | null
+  progress: number
+}
+
+export interface ModelCatalogItem {
+  id: string
+  name: string
+  capability: string
+  files: { url: string; name: string }[]
+  sizeHint: string
+  note: string
+  runtime: string
+  installed: boolean
+}
+
+export interface ModelCatalogResponse {
+  source: 'official' | 'mirror'
+  items: ModelCatalogItem[]
+}
+
+export interface ActivateModelResponse {
+  ok: boolean
+  kind: 'embedding' | 'asr' | 'other'
+  dir: string
+  reindexRequired?: boolean
+  command?: string
+  commandRequired?: boolean
+}
+
+export type RetentionCategory = 'payload' | 'debug' | 'snapshot' | 'web' | 'recording' | 'export'
+export type RetentionPolicy = Record<RetentionCategory, number | null>
+export type RetentionStats = Record<RetentionCategory, { rows: number; bytes: number }>
+
+export interface RetentionResponse {
+  policy: RetentionPolicy
+  stats: RetentionStats
+}
+
+export interface BudgetResponse {
+  usd: number | null
+  effective: number
+  systemDefault: number
+}
+
+export interface TtsSettingsResponse {
+  warnOnFirst: boolean
+  engine: string
+  voices: string[]
+}
+
+export interface VoicePrices {
+  ttsPer1kChars: number
+  asrPerMinute: number
+}
+
+export interface PricingResponse {
+  voice: VoicePrices
+  note: string
+}
+
+export interface InboxResponse {
+  path: string
+  defaultPath: string
+  exists: boolean
+  watchedDirs: string[]
+  exclude: string
+  include: string
+}
+
+export interface AsrGlossaryResponse {
+  glossary: string
+  terms: string[]
+}
+
+export interface KbChunk {
+  id: string
+  documentId: string
+  collectionId: string
+  path: string
+  heading: string
+  text: string
+  ordinal: number
+}
+
+export interface KbHit extends KbChunk {
+  score: number
+  bm25: number
+  vector: number
+}
+
+export interface KbSearchResponse {
+  query: string
+  hits: KbHit[]
+  shared: number
+}
+
+export interface KbChunkRow {
+  id: string
+  document_id: string
+  collection_id: string
+  ordinal: number
+  heading: string
+  text: string
+}
+
+export interface DocumentChunksResponse {
+  document: { id: string; title: string }
+  chunks: KbChunkRow[]
+}
+
+export interface KbRefResponse {
+  chunk: KbChunk & { score?: number; bm25?: number; vector?: number }
+}
+
+export interface ClaimRow {
+  id: string
+  session_id: string | null
+  artifact_id: string | null
+  question_id: string | null
+  text: string
+  status: string
+  source_ids: string[]
+  verification: string | null
+  created_at: string | null
+}
+
+export interface LineageStatsResponse {
+  calls: { n: number }
+  claims: { n: number }
+  nodes: { type: string; n: number }[]
+  invalid: { n: number }
+  pendingOutbox: { n: number }
+}
+
+export interface LineageNode {
+  id: string
+  type: string
+  label: string | null
+  meta: Record<string, unknown>
+  created_at: string | null
+}
+
+export interface LineageEdge {
+  id: number
+  from_id: string
+  to_id: string
+  type: string
+  meta: string | null
+  created_at: string | null
+}
+
+export interface LineageGraphResponse {
+  nodes: LineageNode[]
+  edges: LineageEdge[]
+  total: { nodes: number; edges: number }
+  truncated: boolean
+  limit: number
+}
+
+export interface LineageSearchHit {
+  call: string
+  type: string
+  text: string
+  id: string
+}
+
+export interface LineageSearchResponse {
+  q: string
+  hits: LineageSearchHit[]
+  tookMs: number
+}
+
+export interface ResumeDoc {
+  id: string
+  name: string
+  headline: string
+  summary: string
+  skills: string[]
+  projects: { id: string; name: string; role: string; bullets: string[] }[]
+  experiences: { org: string; role: string; period: string; bullets: string[] }[]
+}
+
+export interface ResumeVersionRow {
+  id: string
+  version: string
+  track: string
+  source_name: string | null
+  structured: string
+  confirmed: number
+  active: number
+  created_at: string | null
+}
+
+export interface ResumesResponse {
+  resumes: ResumeVersionRow[]
+  current: string | null
+}
+
+export interface ResumeResponse {
+  version: ResumeVersionRow
+  doc: ResumeDoc
+}
+
+export interface ResumeCompareResponse {
+  from: { id: string; version: string; name: string }
+  to: { id: string; version: string; name: string }
+  changes: { field: string; from: unknown; to: unknown }[]
+}
+
+export interface MemoryBlockRow {
+  id: string
+  title: string
+  body: string
+  tokens: number
+  pinned: number
+  updated_at: string | null
+}
+
+export interface ReviewCompletion {
+  id: string
+  kpId: string
+  rating: 'again' | 'hard' | 'good' | 'easy'
+  stability: number
+  difficulty: number
+  dueAt: string
+  intervalDays: number
+  mastery: number | null
+}
+
+export interface FactRow {
+  id: string
+  text: string
+  entity: string | null
+  valid_from: string | null
+  valid_to: string | null
+  confidence: number | null
+  source: string | null
+  created_at: string | null
+}
+
+export interface EpisodeRow {
+  id: string
+  session_id: string | null
+  summary: string
+  importance: number
+  created_at: string | null
+}
+
+export interface ReflectionRow {
+  id: string
+  text: string
+  session_id: string | null
+  tags: string | null
+  created_at: string | null
+}
+
+export interface ReviewQueueRow {
+  id: string
+  session_id: string | null
+  kp_id: string
+  due_at: string | null
+  reason: string | null
+  stability: number
+  difficulty: number
+  created_at: string | null
+}
+
+export interface LearnerKpRow {
+  kp_id: string
+  theme: string | null
+  name: string | null
+  importance: number
+  mastery: number
+  confidence: number
+  attempts: number
+  last_at: string | null
+  outside: number
+}
+
+export interface ReviewLogRow {
+  id: string
+  review_id: string | null
+  kp_id: string | null
+  rating: string | null
+  stability: number | null
+  difficulty: number | null
+  due_at: string | null
+  created_at: string | null
+}
+
+export interface MemoryResponse {
+  blocks: MemoryBlockRow[]
+  facts: FactRow[]
+  episodes: EpisodeRow[]
+  reflections: ReflectionRow[]
+  review: ReviewQueueRow[]
+  reviewTotal: number
+  learner: LearnerKpRow[]
+  reviewLog: ReviewLogRow[]
+  reviewLogTotal: number
+  reviewStats: { total: number; byRating: Record<string, number>; avgStability: number | null }
+}
+
+export interface WrongBookItem {
+  sessionId: string
+  sessionTitle: string | null
+  type: string | null
+  endedAt: string | null
+  questionId: string
+  topic: string
+  stem: string
+  score: number
+  answer: string
+  referenceAnswer: string
+  missing: string[]
+}
+
+export interface WrongBookResponse {
+  threshold: number
+  total: number
+  items: WrongBookItem[]
+}
+
+export interface OverviewResponse {
+  sessions: number
+  completed: number
+  week: number
+  streak: number
+  latestScore: number | null
+  latestTitle: string | null
+  latestId: string | null
+  latestConfig: SessionConfig | null
+  avgScore: number | null
+  reviewsDue: number
+  mastery: number | null
+  costUsd: number
+  budgetUsd: number
+  budgetUsedPct: number
+  calls: number
+  tokens: number
+  radar: { name: string; value: number; previous: number }[] | null
+  trend: { label: string; score: number }[]
+  reviews: { id: string; kp: string; dueAt: string | null; due: string; dueTone: 'today' | 'soon'; reason: string | null }[]
+  active: { id: string; title: string | null; startedAt: string | null; phase: string; questions: number; ageSec: number; state: 'ready' | 'stale' | 'preparing' }[]
+  recent: { id: string; title: string | null; score: number | null; startedAt: string | null; status: string; questions: number }[]
+}
+
+/* ---------------- session misc: versions / timeline / compare / code ---------------- */
+
+export interface ReportVersionRow {
+  id: string
+  version: number
+  score: number | null
+  verdict: string | null
+  model: string | null
+  note: string | null
+  hash: string | null
+  signature: string | null
+  meta: string
+  created_at: string
+}
+
+export interface VersionsResponse {
+  versions: ReportVersionRow[]
+  current: number
+}
+
+export interface VersionReportResponse {
+  version: number
+  report: SessionReport | null
+  model: string | null
+  note: string | null
+  createdAt: string
+}
+
+export interface VerifyVersionResponse {
+  ok: boolean
+  valid: boolean
+  signatureValid: boolean
+  stored: string | null
+  actual: string
+}
+
+export interface ActivateVersionResponse {
+  ok: boolean
+  version: number
+  report: SessionReport | null
+}
+
+export interface RescoreResponse {
+  version: number
+  report: SessionReport
+  state: SessionState
+  session: SessionRow
+}
+
+export interface RecordingRow {
+  id: string
+  session_id: string
+  question_id: string | null
+  path: string
+  mime: string
+  bytes: number
+  created_at: string
+}
+
+export interface ValidationResponse {
+  events: number
+  byAgent: Record<string, { count: number; issues: string[] }>
+}
+
+export interface CitationVerificationResponse {
+  ok: boolean
+  verified: number
+  partial: number
+  unsupported: number
+  claims: number
+  coverage: number
+  questions: { questionId: string; verified: number; partial: number; unsupported: number; total: number }[]
+}
+
+export interface SessionCompareResponse {
+  from: { id: string; title: string | null; score: number }
+  to: { id: string; title: string | null; score: number }
+  deltaScore: number
+  summary: string
+  typeScores: { label: string; from: number; to: number; delta: number }[]
+  dimensions: { name: string; from: number; to: number; delta: number }[]
+  questions: {
+    questionId: string
+    topic: string
+    fromScore: number
+    toScore: number | null
+    delta: number | null
+    comparable: boolean
+    keyPoints: { point: string; fromVerdict: string; toVerdict: string; fromEvidence: string; toEvidence?: string; changed: boolean }[]
+  }[]
+}
+
+export interface VersionCompareResponse {
+  from: VersionCompareSide
+  to: VersionCompareSide
+  deltaScore: number
+  summary: string
+  typeScores: { label: string; from: number; to: number; delta: number }[]
+  dimensions: { name: string; from: number; to: number; delta: number }[]
+  questions: {
+    questionId: string
+    topic: string
+    stem: string
+    fromScore: number
+    toScore: number
+    delta: number
+    keyPoints: { point: string; fromVerdict: string | null; toVerdict: string; fromEvidence: string; toEvidence: string; changed: boolean }[]
+  }[]
+}
+
+export interface VersionCompareSide {
+  version: number
+  score: number | null
+  verdict: string | null
+  note: string | null
+  model: string | null
+  meta: Record<string, unknown>
+  citationCoverage: unknown | null
+  citationCounts: unknown | null
+  createdAt: string
+}
+
+export interface TimelineEvent {
+  seq: number
+  at: string
+  sessionId: string
+  runId: string
+  audience: 'candidate' | 'debug'
+  type: string
+  [key: string]: unknown
+}
+
+export interface CodeRunResponse {
+  status: 'ok' | 'compile_error' | 'runtime_error' | 'timeout'
+  cases: { id: string; passed: boolean; hidden: boolean; timeMs: number; stdout?: string; error?: string }[]
+  stdout: string
+  stderr: string
+  durationMs: number
+  warm?: boolean
+  engine?: string
+  fallbackReason?: string
+  passed: number
+  total: number
+  record: {
+    questionId: string
+    code: string
+    status: string
+    passed: number
+    total: number
+    cases: { id: string; passed: boolean; timeMs: number; error?: string }[]
+    at: string
+  }
+}
+
+/** ---------------- Knowledge points (topics) ---------------- */
+
+export interface TopicSource {
+  heading: string
+  path: string | null
+  documentId: string | null
+  chunks: number
+}
+
+/** A knowledge point as stored in `kb_topics`. */
+export interface StoredTopic {
+  id: string
+  collectionId: string
+  theme: string
+  name: string
+  /** Name the user chose; falls back to `name`. */
+  displayName: string
+  status: 'active' | 'ignored'
+  /** `technical` is a drillable knowledge point; `project` is a piece of your own story. */
+  kind: 'technical' | 'project'
+  importance: number
+  chunks: number
+  sources: TopicSource[]
+  mergedFrom: string[]
+  note: string | null
+  updatedAt: string
+}
+
+export interface TopicThemeGroup {
+  theme: string
+  total: number
+  topics: StoredTopic[]
+}
+
+export interface KbTopicsResponse {
+  topics: StoredTopic[]
+  /** What the interview picker reads. */
+  groups: TopicThemeGroup[]
+  /** The same list for the Knowledge page. */
+  themes: TopicThemeGroup[]
+  total: number
+  pending: number
+  stored: boolean
+  counts: { technical: number; project: number }
+  kind: 'technical' | 'project' | 'all'
+  raw: number
+  merged: number
+}
+
+export interface RebuildTopicsResponse {
+  ok: boolean
+  topics: number
+  created: number
+  updated: number
+  sources: number
+  suggestions: number
+  merged: number
+}
+
+export interface TopicMergeSuggestion {
+  id: string
+  intoTopic: string
+  intoName: string
+  fromName: string
+  score: number
+  reason: string
+  createdAt: string
+}
+
+/** What a curation run would send — shown to the user before anything leaves the machine. */
+export interface TopicCuratePreview {
+  topics: { id: string; name: string; theme: string; chunks: number }[]
+  total: number
+  providerId: string | null
+  model: string | null
+  usesModel: boolean
+  /** The modal says this out loud; the field name makes the check impossible to skip. */
+  leavesMachine: boolean
+}
+
+/** A stored model proposal; nothing is applied until the user accepts it. */
+export interface TopicProposal {
+  id: string
+  groups: { name: string; members: string[]; reason: string }[]
+  renames: { id: string; name: string; reason: string }[]
+  junk: { id: string; reason: string }[]
+  model: string | null
+  provider: string | null
+  topicsSent: number
+  createdAt: string
+}
+
+/** ---------------- MCP servers & tool approvals ---------------- */
+
+/** A tool advertised by an external MCP server. */
+export interface McpToolInfo {
+  name: string
+  description?: string
+  inputSchema?: unknown
+  /** Toggled per server; the list endpoint folds in `disabled_tools`. */
+  enabled: boolean
+}
+
+export interface McpSessionStatus {
+  running: boolean
+  pending: number
+  initialized: boolean
+}
+
+export interface McpServerRow {
+  id: string
+  name: string
+  url: string
+  /** `http` or `stdio`. */
+  transport: string
+  command: string
+  enabled: boolean
+  approval_mode: 'auto' | 'confirm'
+  hasToken: boolean
+  created_at: string
+  tools: McpToolInfo[]
+  /** Only the list endpoint attaches this; add/patch responses do not. */
+  session?: McpSessionStatus
+}
+
+export interface McpCallResult {
+  isError?: boolean
+  content?: { type?: string; text?: string }[]
+}
+
+/** A pending tool invocation waiting for the user's decision. */
+export interface ToolApprovalRow {
+  id: string
+  session_id: string | null
+  run_id: string | null
+  server_id: string
+  tool: string
+  args: string | null
+  status: string
+  note: string | null
+  created_at: string
+  resolved_at: string | null
+}
+
+/** ---------------- Shared knowledge base ---------------- */
+
+/** A document in a shared collection, as the owner/editor list sees it. */
+export interface SharedDocumentRow {
+  id: string
+  collection_id: string
+  path: string
+  title: string
+  hash: string
+  imported_at: string
+  /** Joined from the collection and the caller's ACL row. */
+  collection_name: string
+  permission: 'use' | 'edit' | 'admin'
+  chunks: number
+  bytes: number
+}
+
+export interface SharedDocVersionRow {
+  id: string
+  document_id: string | null
+  collection_id: string
+  path: string
+  title: string
+  created_at: string
+}
+
+export interface SharedVersionDiff {
+  version: { id: string; title: string; path: string; created_at: string }
+  current: { id: string; title: string } | null
+  diff: { type: string; text?: string }[]
+  added: number
+  removed: number
+}
+
+/** One ACL entry; `name`/`title` are joined from the profile table. */
+export interface SharedAclRow {
+  profile_id: string
+  permission: 'use' | 'edit' | 'admin'
+  created_at: string
+  name: string
+  title: string
+}
+
+export interface SharedImportResponse {
+  ok: boolean
+  documentId: string
+  chunks: { id: string }[]
+  collectionId: string
+  shared: boolean
+}
+
+export interface SharedSyncResponse {
+  ok: boolean
+  scanned: number
+  imported: number
+  skipped: number
+  changed: string[]
+}
+
+export interface SharedReindexResponse {
+  ok: boolean
+  chunks: number
+  collections: string[]
 }

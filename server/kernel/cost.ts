@@ -7,7 +7,13 @@ function rateFor(model: string) {
   const key = Object.keys(pricing)
     .filter((k) => model.startsWith(k))
     .sort((a, b) => b.length - a.length)[0]
-  return key ? pricing[key] : { in: 0, out: 0 }
+  if (key) return pricing[key]
+  // An unknown model must not be free: budget enforcement would silently ignore its spend.
+  // Charge the most expensive known rate as a conservative estimate (mock models are priced 0
+  // explicitly, so local runs stay free).
+  const rates = Object.values(pricing)
+  if (!rates.length) return { in: 0, out: 0 }
+  return { in: Math.max(...rates.map((r) => r.in)), out: Math.max(...rates.map((r) => r.out)) }
 }
 
 export function costOf(model: string, usage: TokenUsage): number {

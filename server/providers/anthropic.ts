@@ -15,7 +15,8 @@ function toAnthropic(messages: ChatMessage[], toWire: (n: string) => string = (n
       rest.push({
         role: 'assistant',
         content: [
-          ...(m.reasoning ? [{ type: 'thinking', thinking: m.reasoning, signature: m.toolCalls[0]?.id ? `sig-${m.toolCalls[0].id}` : 'sig' }] : []),
+          // Thinking blocks are not replayed: a fabricated signature is rejected by the real
+          // API, and we do not carry the original signature through ChatResult.
           ...(m.content ? [{ type: 'text', text: m.content }] : []),
           ...m.toolCalls.map((t) => ({ type: 'tool_use', id: t.id, name: toWire(t.name), input: t.args ?? {} })),
         ],
@@ -87,42 +88,62 @@ export class AnthropicProvider implements ModelPort {
     const decoder = new TextDecoder()
     let buffer = ''
     let text = ''
+    let reasoning = ''
+    let sawStop = false
+    let stopReason = 'end_turn'
     const usage: { input: number; output: number; cacheHit?: number; cacheMiss?: number } = { input: 0, output: 0 }
     const tools: { id: string; name: string; json: string }[] = []
+    const handleLine = (line: string) => {
+      if (!line.startsWith('data:')) return
+      const raw = line.slice(5).trim()
+      if (!raw) return
+      let ev: any
+      try {
+        ev = JSON.parse(raw)
+      } catch {
+        return
+      }
+      if (ev.type === 'error') {
+        throw new Error(`anthropic stream error: ${JSON.stringify(ev.error ?? ev).slice(0, 300)}`)
+      }
+      if (ev.type === 'message_start') {
+        usage.input = ev.message?.usage?.input_tokens ?? 0
+        const read = Number(ev.message?.usage?.cache_read_input_tokens ?? 0)
+        if (read > 0) usage.cacheHit = read
+      }
+      if (ev.type === 'content_block_start' && ev.content_block?.type === 'tool_use') {
+        tools.push({ id: ev.content_block.id, name: names.fromWire(ev.content_block.name), json: '' })
+      }
+      if (ev.type === 'content_block_delta') {
+        if (ev.delta?.type === 'text_delta') {
+          text += ev.delta.text
+          handlers.onText?.(ev.delta.text)
+        }
+        if (ev.delta?.type === 'thinking_delta') {
+          reasoning += ev.delta.thinking ?? ''
+          handlers.onReasoning?.(ev.delta.thinking)
+        }
+        if (ev.delta?.type === 'input_json_delta' && tools.length) tools[tools.length - 1].json += ev.delta.partial_json
+      }
+      if (ev.type === 'message_delta') {
+        usage.output = ev.usage?.output_tokens ?? usage.output
+        if (ev.delta?.stop_reason) stopReason = ev.delta.stop_reason
+      }
+      if (ev.type === 'message_stop') sawStop = true
+    }
     while (true) {
       const { done, value } = await reader.read()
       if (done) break
       buffer += decoder.decode(value, { stream: true })
       const lines = buffer.split('\n')
       buffer = lines.pop() ?? ''
-      for (const line of lines) {
-        if (!line.startsWith('data:')) continue
-        const raw = line.slice(5).trim()
-        if (!raw) continue
-        let ev: any
-        try {
-          ev = JSON.parse(raw)
-        } catch {
-          continue
-        }
-        if (ev.type === 'message_start') {
-          usage.input = ev.message?.usage?.input_tokens ?? 0
-          const read = Number(ev.message?.usage?.cache_read_input_tokens ?? 0)
-          if (read > 0) usage.cacheHit = read
-        }
-        if (ev.type === 'content_block_start' && ev.content_block?.type === 'tool_use') {
-          tools.push({ id: ev.content_block.id, name: names.fromWire(ev.content_block.name), json: '' })
-        }
-        if (ev.type === 'content_block_delta') {
-          if (ev.delta?.type === 'text_delta') {
-            text += ev.delta.text
-            handlers.onText?.(ev.delta.text)
-          }
-          if (ev.delta?.type === 'thinking_delta') handlers.onReasoning?.(ev.delta.thinking)
-          if (ev.delta?.type === 'input_json_delta' && tools.length) tools[tools.length - 1].json += ev.delta.partial_json
-        }
-        if (ev.type === 'message_delta') usage.output = ev.usage?.output_tokens ?? usage.output
-      }
+      for (const line of lines) handleLine(line)
+    }
+    buffer += decoder.decode()
+    if (buffer.trim()) handleLine(buffer)
+    // Without message_stop the response may be half a JSON answer; do not pass it off as complete.
+    if (!sawStop) {
+      throw Object.assign(new Error(`provider ${this.providerId} stream ended without message_stop (truncated response)`), { code: 'provider_truncated', retryable: true })
     }
     const toolCalls: ToolCall[] = tools.map((t) => {
       let args: Record<string, unknown> = {}
@@ -138,12 +159,13 @@ export class AnthropicProvider implements ModelPort {
     if (!usage.output) usage.output = Math.round(text.length / 3)
     return {
       text,
+      reasoning: reasoning || undefined,
       toolCalls,
       usage,
       engine: this.providerId,
       model: req.model ?? 'unknown',
       protocol: 'anthropic.messages',
-      finishReason: toolCalls.length ? 'tool_calls' : 'stop',
+      finishReason: toolCalls.length ? 'tool_calls' : stopReason === 'max_tokens' ? 'length' : 'stop',
     }
   }
 }

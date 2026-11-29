@@ -185,7 +185,8 @@ async function kbCommand() {
     const exclude = flagValue('--exclude')
     const matches = (file: string, pattern?: string) => {
       if (!pattern) return true
-      const glob = pattern.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*\*/g, '\u0000').replace(/\*/g, '[^/]*').replace(/\u0000/g, '.*')
+      // Collapse star runs / repeated `**/` so the compiled regex cannot backtrack exponentially.
+      const glob = pattern.slice(0, 256).replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*{2,}/g, '**').replace(/(\*\*\/)+/g, '\u0000').replace(/\*\*/g, '\u0000').replace(/\*/g, '[^/]*').replace(/\u0000/g, '.*')
       return new RegExp(`^${glob}$`).test(file.split(path.sep).join('/')) || new RegExp(glob).test(file.split(path.sep).join('/'))
     }
     fs.statSync(target)
@@ -193,7 +194,7 @@ async function kbCommand() {
     const walk = (file: string) => {
       const s = fs.statSync(file)
       if (s.isDirectory()) for (const e of fs.readdirSync(file)) walk(path.join(file, e))
-      else if (/\.(md|markdown|txt)$/i.test(file) && matches(file, include) && !(exclude && !matches(file, exclude) === false && matches(file, exclude))) files.push(file)
+      else if (/\.(md|markdown|txt)$/i.test(file) && matches(file, include) && !(exclude && matches(file, exclude))) files.push(file)
     }
     walk(target)
     if (fs.statSync(target).isFile() && /\.(md|markdown|txt)$/i.test(target)) files.length || files.push(target)
