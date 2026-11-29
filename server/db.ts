@@ -126,7 +126,7 @@ CREATE TABLE IF NOT EXISTS kb_chunks (
   tokens INTEGER,
   embedding BLOB
 );
-CREATE VIRTUAL TABLE IF NOT EXISTS kb_fts USING fts5(chunk_id UNINDEXED, search_text);
+CREATE VIRTUAL TABLE IF NOT EXISTS kb_fts USING fts5(chunk_id UNINDEXED, heading, text, tokenize = 'unicode61');
 -- Change counter for the in-process search cache: triggers fire on ANY write to
 -- kb_chunks (including raw SQL), so a cached vector matrix can never go stale.
 CREATE TABLE IF NOT EXISTS kb_meta (id INTEGER PRIMARY KEY CHECK (id = 1), version INTEGER NOT NULL DEFAULT 0);
@@ -610,6 +610,20 @@ CREATE INDEX IF NOT EXISTS idx_kb_topic_merges_decision ON kb_topic_merges(decis
     up: (db) => {
       addColumnIfMissing(db, 'kb_topics', 'kind', "kind TEXT NOT NULL DEFAULT 'technical'")
       db.exec('CREATE INDEX IF NOT EXISTS idx_kb_topics_kind ON kb_topics(kind, status)')
+    },
+  },
+  {
+    version: 8,
+    note: 'kb_fts splits heading and text so bm25 can weight a title hit above a body hit',
+    up: (db) => {
+      const row = db.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='kb_fts'").get() as { sql?: string } | undefined
+      if (row?.sql && row.sql.includes('search_text')) {
+        db.exec('DROP TABLE kb_fts')
+        db.exec("CREATE VIRTUAL TABLE kb_fts USING fts5(chunk_id UNINDEXED, heading, text, tokenize = 'unicode61')")
+        // Rows are rebuilt lazily by the first search after the upgrade (see ensureFtsShape
+        // in capabilities/kb.ts): the tokenizer lives there, and duplicating it here would
+        // let the two copies drift.
+      }
     },
   },
   {

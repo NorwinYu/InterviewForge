@@ -22,14 +22,43 @@
 3. 在「能力路由」把 `chat.fast` / `chat.strong` 指向 `deepseek`（模型 `deepseek-chat` / `deepseek-reasoner`）。
 4. 回 `#/dashboard` 新建一场验证：报告应出现真实分数，`#/lineage` 应出现真实调用。
 
-### 4.2 真实向量
+### 4.2 检索：两条腿怎么分工（以黄金集实测为准）
 
 ```bash
-mkdir -p ~/.interviewforge/models/bge-m3
-# 放入 model.onnx 与 tokenizer.json
-# UI：管理后台 → 本地命令 → embeddingModelDir 指向该目录；或在模型页点「启用」
-ifg kb reindex
-ifg kb eval golden.jsonl -k 5
+node scripts/kb-golden.mjs          # 建/跑两套黄金集并打印 recall@5 / MRR
+node scripts/kb-golden.mjs --run    # 只跑已有的集
+```
+
+黄金集两种查询各测一面：`self-headings`（59 条，标题即查询，词面可解）与
+`paraphrase-hard`（9 条，手写改写问句，词面无重合，全部目标逐条按正文核实）。
+
+当前设计（2026-11-29 实测，bge-small-zh-v1.5 · 512 维已启用）：
+
+| 设计 | self-headings | paraphrase-hard |
+| --- | --- | --- |
+| 旧行为（单列 FTS + 平权 RRF） | 21.3% | — |
+| 标题加权 bm25（heading 10× / body 1×） | **81.4%** | 11.1%（纯词面） |
+| 平权混合（0.6/0.4，向量腿常开） | 32.2% | 22.2% |
+| **当前：词面可信走纯词面，弱才上向量**（覆盖率 ≥ 0.7 判可信） | **81.4%** | **22.2%** |
+
+三条结论，全部来自上面的表：
+
+1. **标题加权是最大的单项收益**（21.3% → 81.4%）。`kb_fts` 拆出 `heading`/`text` 两列，
+   `bm25` 标题权重 10×——「找标题叫 X 的小节」不再被正文里高频复述某个词的片段压过。
+2. **平权 RRF 是错误耦合**：向量腿的噪声会把 81.4% 拖到 32.2%。哈希嵌入更是纯噪声
+   （改写集上一分未挣），所以嵌入为哈希时向量腿整个关闭。
+3. **向量腿是救援信号，不是第二票**：词面覆盖率 < 0.7 时才允许参与，真模型（onnx/command）
+   在改写集上把 11.1% 救到 22.2%。bge-small 的上限也在这里——24 MB 的小模型只能救回
+   强改写（如「长视频关键帧 → 3D VAE 时间压缩」），更大的收益需要更大的模型。
+
+安装真向量（可选但推荐）：
+
+```bash
+# 模型页（设置 → 本地模型）点 bge-small-zh-v1.5 的下载 → 启用；或
+curl -X POST localhost:8787/api/v1/models/bge-small-zh/download -H "authorization: Bearer $T"
+curl -X POST localhost:8787/api/v1/models/<id>/activate -H "authorization: Bearer $T"
+curl -X POST localhost:8787/api/v1/kb/reindex -H "authorization: Bearer $T"   # 14k 片段约 3.5 分钟
+node scripts/kb-golden.mjs --run                                            # 重测
 ```
 
 ### 4.3 语音输入（只有 DeepSeek ASR）

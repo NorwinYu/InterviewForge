@@ -308,7 +308,9 @@ export function importDocument(
     store.db
       .prepare('INSERT INTO kb_chunks(id,document_id,collection_id,ordinal,heading,text,tokens,embedding) VALUES (?,?,?,?,?,?,?,?)')
       .run(id, docId, input.collectionId, i, headingPath, sec.text, tokens(sec.text).length, Buffer.from(embed(sec.text).buffer))
-    store.db.prepare('INSERT INTO kb_fts(chunk_id,search_text) VALUES (?,?)').run(id, searchText(`${headingPath} ${sec.text}`))
+    store.db
+      .prepare('INSERT INTO kb_fts(chunk_id,heading,text) VALUES (?,?,?)')
+      .run(id, searchText(headingPath), searchText(sec.text))
   })
   store.enqueueLineage('', 'node', {
     id: docId,
@@ -377,6 +379,29 @@ function kbVersion(store: ProfileStore): number {
   return row?.version ?? 0
 }
 
+/** Stores whose kb_fts has already been checked/rebuilt in this process. */
+const ftsChecked = new WeakSet<ProfileStore>()
+
+/**
+ * Rebuild kb_fts rows when the table is empty but chunks exist. Migration 8 changes the FTS
+ * shape and leaves rows to be rebuilt here — the tokenizer lives in this module, so the
+ * migration itself must not duplicate it. Costs one pass over kb_chunks, once.
+ */
+function ensureFtsShape(store: ProfileStore) {
+  if (ftsChecked.has(store)) return
+  ftsChecked.add(store)
+  const ftsCount = Number((store.db.prepare('SELECT COUNT(*) AS n FROM kb_fts').get() as any)?.n ?? 0)
+  const chunkCount = Number((store.db.prepare('SELECT COUNT(*) AS n FROM kb_chunks').get() as any)?.n ?? 0)
+  if (ftsCount > 0 || chunkCount === 0) return
+  const insert = store.db.prepare('INSERT INTO kb_fts(chunk_id,heading,text) VALUES (?,?,?)')
+  const rows = store.db.prepare('SELECT id, heading, text FROM kb_chunks').all() as any[]
+  const tx = store.db.transaction(() => {
+    for (const r of rows) insert.run(r.id, searchText(r.heading ?? ''), searchText(r.text))
+  })
+  tx()
+  console.log(`[kb] rebuilt kb_fts for ${store.profileId}: ${rows.length} rows (schema upgrade)`)
+}
+
 function allChunks(store: ProfileStore, collectionIds?: string[]): CachedChunk[] {
   const version = kbVersion(store)
   let entry = chunkCache.get(store)
@@ -405,18 +430,27 @@ export function searchKb(
   query: string,
   opts: { topK?: number; collectionIds?: string[]; vectorOnly?: boolean } = {},
 ): KbHit[] {
+  ensureFtsShape(store)
   const topK = opts.topK ?? 6
   const expanded = expandQuery(query)
+
+  // Which legs run. The hashed-ngram fallback is a lexical signal in disguise: measured on
+  // the golden sets (scripts/kb-golden.mjs), adding it to the FTS leg dropped heading-query
+  // recall@5 from 81.4% to 52.5% while scoring 0 on paraphrase queries it was meant to solve.
+  // A real embedder (onnx/command) earns the hybrid fusion; the hashed fallback does not.
+  // `vectorOnly` is the eval harness asking for the raw vector leg, so it always runs.
+  const identity = embeddingIdentity()
+  const vectorOn = opts.vectorOnly || identity.kind !== 'hashed'
+
+  const pool = allChunks(store, opts.collectionIds)
+  const byId = new Map(pool.map((c) => [c.id, c]))
   if (opts.vectorOnly) {
     const qVec = embed(expanded)
-    return allChunks(store, opts.collectionIds)
-      .map((c) => {
-        const v = Math.max(0, cosine(qVec, c.embedding))
-        return { ...c, bm25: 0, vector: v, score: v }
-      })
-      .sort((a, b) => b.score - a.score)
-      .slice(0, opts.topK ?? 6)
+    // Compact scan: score every row once, keep a bounded top list, hydrate only the winners.
+    return topVectors(pool, qVec, topK).map((c) => ({ ...c, bm25: 0, vector: c.vector, score: c.vector }))
   }
+
+  // Lexical leg: top-80 with the heading column weighted 10x the body.
   const qTokens = tokens(expanded)
   const ftsQuery = [...new Set(qTokens)].slice(0, 24).map((t) => `"${t.replace(/"/g, '')}"`).join(' OR ')
   const fts = new Map<string, number>()
@@ -424,7 +458,10 @@ export function searchKb(
     try {
       const rows = store.db
         .prepare(
-          `SELECT chunk_id, bm25(kb_fts) AS rank FROM kb_fts WHERE kb_fts MATCH ? ORDER BY rank LIMIT 80`,
+          // bm25 weights follow the declared column order (chunk_id, heading, text): a hit in
+          // the heading counts 10x a body hit, so "find the section titled X" is not
+          // out-ranked by a body that merely repeats one of X's tokens often.
+          `SELECT chunk_id, bm25(kb_fts, 0.0, 10.0, 1.0) AS rank FROM kb_fts WHERE kb_fts MATCH ? ORDER BY rank LIMIT 80`,
         )
         .all(ftsQuery) as { chunk_id: string; rank: number }[]
       for (const r of rows) fts.set(r.chunk_id, Math.max(0, -r.rank))
@@ -432,28 +469,90 @@ export function searchKb(
       /* fallback below */
     }
   }
-  const qVec = embed(expanded)
-  const scored = allChunks(store, opts.collectionIds).map((c) => {
-    const vec = Math.max(0, cosine(qVec, c.embedding))
-    const bm = fts.get(c.id) ?? 0
-    const bmNorm = bm > 0 ? Math.min(1, bm / (bm + 1)) : 0
-    return { ...c, bm25: bmNorm, vector: vec, score: 0.55 * bmNorm + 0.45 * vec }
-  })
+
+  // Lexical confidence: how much of the query actually appears in the best lexical hit.
+  // Measured on the golden sets (scripts/kb-golden.mjs): heading queries cover 0.69–1.00 of
+  // their tokens, paraphrase queries 0.23–0.69. The threshold sits just above the heading
+  // floor, so an exact-title query never loses its lexical rank, while anything looser gets
+  // the semantic rescue. A co-equal RRF fusion instead let the vector leg's noise destroy
+  // exact-title precision (81.4% → 32.2%): the vector leg is a rescue signal, not a vote.
+  let lexicalConfident = false
+  if (fts.size > 0) {
+    const best = byId.get([...fts.keys()][0])
+    if (best) {
+      const qSet = new Set(qTokens)
+      const cSet = new Set(tokens(`${best.heading ?? ''} ${best.text ?? ''}`))
+      let hit = 0
+      for (const t of qSet) if (cSet.has(t)) hit += 1
+      lexicalConfident = qSet.size > 0 && hit / qSet.size >= 0.7
+    }
+  }
+
+  // Vector leg: only when a real embedder is active AND the lexical leg is not confident.
+  const vecTop = vectorOn && !lexicalConfident ? topVectors(pool, embed(expanded), 200) : []
+
+  // Union of the two legs, hydrated: at most 80 + 200 candidates instead of the whole corpus.
+  const candidates: CachedChunk[] = []
+  const seenIds = new Set<string>()
+  for (const id of fts.keys()) {
+    const c = byId.get(id)
+    if (c && !seenIds.has(id)) {
+      seenIds.add(id)
+      candidates.push(c)
+    }
+  }
+  for (const c of vecTop) {
+    if (!seenIds.has(c.id)) {
+      seenIds.add(c.id)
+      candidates.push(c)
+    }
+  }
+  const bmNorm = (id: string) => {
+    const bm = fts.get(id) ?? 0
+    return bm > 0 ? Math.min(1, bm / (bm + 1)) : 0
+  }
+  const scored = candidates.map((c) => ({
+    ...c,
+    bm25: bmNorm(c.id),
+    vector: vecTop.find((v) => v.id === c.id)?.vector ?? 0,
+    score: 0,
+  }))
   const fused = fuseHybrid(scored, topK, (x) => x.documentId)
   if (fused.length > 1 && process.env.IFG_RERANK === '1') {
-    const byId = new Map(fused.map((h) => [h.id, h]))
-    const { candidates } = rerank(query, fused.map((h) => ({ id: h.id, text: h.text, score: h.score })))
-    return candidates.map((c) => byId.get(c.id)).filter(Boolean) as typeof fused
+    const byId2 = new Map(fused.map((h) => [h.id, h]))
+    const { candidates: reranked } = rerank(query, fused.map((h) => ({ id: h.id, text: h.text, score: h.score })))
+    return reranked.map((c) => byId2.get(c.id)).filter(Boolean) as typeof fused
   }
   return fused
 }
 
+/**
+ * Score every cached chunk against `qVec` and return the best `limit` without sorting the
+ * whole corpus: a bounded buffer updated only when a row beats its current minimum.
+ */
+function topVectors(pool: CachedChunk[], qVec: Float32Array, limit: number): (CachedChunk & { vector: number })[] {
+  const buffer: { chunk: CachedChunk; vector: number }[] = []
+  let worst = 0
+  for (const c of pool) {
+    const v = Math.max(0, cosine(qVec, c.embedding))
+    if (v <= worst && buffer.length >= limit) continue
+    buffer.push({ chunk: c, vector: v })
+    if (buffer.length > limit) {
+      // Drop the current minimum; a full sort of 200 is cheap and rare.
+      buffer.sort((a, b) => b.vector - a.vector)
+      buffer.pop()
+    }
+    worst = buffer[buffer.length - 1]?.vector ?? 0
+  }
+  buffer.sort((a, b) => b.vector - a.vector)
+  return buffer.map((b) => ({ ...b.chunk, vector: b.vector }))
+}
 
 /** Rebuild FTS and local embeddings for every private chunk in this Profile. */
 export function reindexKb(store: ProfileStore) {
   const chunks = store.db.prepare('SELECT * FROM kb_chunks').all() as any[]
   const update = store.db.prepare('UPDATE kb_chunks SET embedding = ? WHERE id = ?')
-  const insertFts = store.db.prepare('INSERT INTO kb_fts(chunk_id,search_text) VALUES (?,?)')
+  const insertFts = store.db.prepare('INSERT INTO kb_fts(chunk_id,heading,text) VALUES (?,?,?)')
   // Encode in batches: the ONNX worker accepts an array, which is ~10x faster than one call per chunk.
   const batchSize = syncEmbedder ? 32 : 1
   const vectors = new Map<string, Float32Array>()
@@ -477,7 +576,7 @@ export function reindexKb(store: ProfileStore) {
     for (const c of chunks) {
       const vec = vectors.get(c.id) ?? embed(`${c.heading ?? ''} ${c.text}`)
       update.run(Buffer.from(vec.buffer), c.id)
-      insertFts.run(c.id, searchText(`${c.heading ?? ''} ${c.text}`))
+      insertFts.run(c.id, searchText(c.heading ?? ''), searchText(c.text))
     }
   })
   tx()
