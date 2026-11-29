@@ -150,6 +150,16 @@ export class InterviewEngine {
           : `这场面试正在${label}，请等几秒再操作`
       throw Object.assign(new Error(message), { status: 409, code: 'session_busy', waitedSec: waited })
     }
+    // A cap across sessions, not just within one: each running session can spend money and
+    // hold a provider request open, so fan-out needs a ceiling that per-session locking
+    // cannot express.
+    const cap = Number(process.env.IFG_MAX_CONCURRENT_SESSIONS ?? 4)
+    if (Number.isFinite(cap) && cap > 0 && this.busy.size >= cap) {
+      throw Object.assign(
+        new Error(`同时进行的面试已达上限（${cap} 场）。等其中一场完成后再开始，或调高 IFG_MAX_CONCURRENT_SESSIONS。`),
+        { status: 429, code: 'too_many_sessions', cap },
+      )
+    }
     this.busy.add(sessionId)
     this.busySince.set(sessionId, Date.now())
     try {

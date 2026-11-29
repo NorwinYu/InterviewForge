@@ -228,6 +228,7 @@ Base: `/api/v1`. Local-only host check; optional `IFG_REQUIRE_TOKEN=1` with `x-i
 | MCP | `POST /mcp` (JSON-RPC 2.0), `GET /mcp` (discovery) |
 | Code pool | `GET /code/pool`; `IFG_WARM_WORKERS` (default 1) keeps a pre-loaded worker ready |
 | Code quota | `GET /code/quota`, `POST /code/quota/reset`; `IFG_CODE_MAX_RUNS`, `IFG_CODE_WINDOW_MS`, `IFG_CODE_MAX_CONCURRENT` |
+| Session concurrency | `IFG_MAX_CONCURRENT_SESSIONS`（默认 4）；超出返回 429 `too_many_sessions`。每场面试各自可能花预算并占用一个 provider 请求，per-session 锁表达不了这个上限 |
 | ASR glossary | `GET/PUT /settings/asr-glossary`; `POST /asr/transcribe` returns `corrections[]` |
 | ASR bench | `GET /asr/bench?dir=`, `POST /asr/cer` (Levenshtein CER) |
 | Web | `web.search` (Bing HTML by default, `IFG_SEARCH_ENDPOINT` override), `web.fetch` (stores `web_snapshots`, records egress), `GET /web/snapshots`, `GET /web/snapshots/:id` |

@@ -2591,3 +2591,33 @@ test('SSE batches pack as many frames as arrive, with per-frame ids', async () =
   // A single batch must not repeat the id line within one frame.
   assert.equal((frames[0].match(/^id: /gm) ?? []).length, 1)
 })
+
+test('concurrent sessions are capped, while one session keeps its own 409', async () => {
+  // Per-session locking cannot bound fan-out: N sessions each spending money and holding a
+  // provider call open is a different failure from two tabs on the same session.
+  const { InterviewEngine } = await import('../interview/engine')
+  const engine = Object.create(InterviewEngine.prototype) as any
+  engine.busy = new Set()
+  engine.busySince = new Map()
+  const prev = process.env.IFG_MAX_CONCURRENT_SESSIONS
+  process.env.IFG_MAX_CONCURRENT_SESSIONS = '2'
+  try {
+    engine.busy.add('a')
+    engine.busy.add('b')
+    await assert.rejects(engine.exclusive('c', '出题', async () => 1), (err: any) => {
+      assert.equal(err.status, 429)
+      assert.equal(err.code, 'too_many_sessions')
+      assert.equal(err.cap, 2)
+      return true
+    })
+    // The same session keeps its specific "still running" message, not the cap.
+    await assert.rejects(engine.exclusive('a', '出题', async () => 1), (err: any) => err.code === 'session_busy')
+    // A slot that frees up lets the next session through.
+    engine.busy.delete('b')
+    assert.equal(await engine.exclusive('c', '出题', async () => 'ok'), 'ok')
+    assert.equal(engine.busy.has('c'), false, 'the slot is released even on the happy path')
+  } finally {
+    if (prev === undefined) delete process.env.IFG_MAX_CONCURRENT_SESSIONS
+    else process.env.IFG_MAX_CONCURRENT_SESSIONS = prev
+  }
+})

@@ -4,6 +4,10 @@
 
 ## [Unreleased]
 
+### Added
+- **并发闸门**：`IFG_MAX_CONCURRENT_SESSIONS`（默认 4）。每场面试都可能花预算并占用一个 provider 请求，per-session 锁只能挡住「同一场」的并发，挡不住「同时开十场」。超出上限返回 429 `too_many_sessions` 并说明当前上限；同一场仍然返回原来的 409「仍在评分」，两种冲突不会混为一谈。
+
+
 ### Changed
 - **SSE 批量化**：会话事件流过去是「每个事件一次 `writeSSE` + 一次 await」，一次作答会产生几十个独立 flush。现在每批事件打包成一次写入（帧格式不变：`id` / `event` / `data` + 空行分隔），客户端解析器本来就按帧切分，因此语义完全不变，只是把 N 次 flush 变成 1 次。打包规则抽成纯函数 `encodeEventBatch` 并加了单测（含「data 里有换行」这种会破坏分帧的边界）。
 
