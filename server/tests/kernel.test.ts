@@ -2570,3 +2570,24 @@ test('the profile budget is enforced mid-run, not only at the next request', asy
   if (before != null) setBudget(Number(before))
   else p.store.db.prepare("DELETE FROM settings WHERE key = 'budget.usd'").run()
 })
+
+test('SSE batches pack as many frames as arrive, with per-frame ids', async () => {
+  const { encodeEventBatch } = await import('../capabilities/sse')
+  const events = [
+    { seq: 11, type: 'question.asked', data: { q: 1 } },
+    { seq: 12, type: 'answer.scored', data: { score: 7, note: 'a\nb' } },
+  ]
+  const text = encodeEventBatch(events as any)
+  // Every frame ends with a blank line, in order, with its own id and event name.
+  const frames = text.split('\n\n').filter(Boolean)
+  assert.equal(frames.length, 2)
+  assert.match(frames[0], /^id: 11\nevent: question\.asked\ndata: \{/)
+  assert.match(frames[1], /^id: 12\nevent: answer\.scored\ndata: \{/)
+  // The payload is JSON on a single line even when it contains newlines: an unescaped newline
+  // would split the frame and the client would drop the rest.
+  const payload = frames[1].split('\ndata: ')[1]
+  assert.equal(JSON.parse(payload).data.note, 'a\nb')
+  assert.equal(encodeEventBatch([]), '')
+  // A single batch must not repeat the id line within one frame.
+  assert.equal((frames[0].match(/^id: /gm) ?? []).length, 1)
+})

@@ -5,6 +5,13 @@
 ## [Unreleased]
 
 ### Changed
+- **SSE 批量化**：会话事件流过去是「每个事件一次 `writeSSE` + 一次 await」，一次作答会产生几十个独立 flush。现在每批事件打包成一次写入（帧格式不变：`id` / `event` / `data` + 空行分隔），客户端解析器本来就按帧切分，因此语义完全不变，只是把 N 次 flush 变成 1 次。打包规则抽成纯函数 `encodeEventBatch` 并加了单测（含「data 里有换行」这种会破坏分帧的边界）。
+
+### Added
+- **前端测试补到传输层**：新增 5 项 vitest 覆盖 SSE 客户端——跨 chunk 的半帧重组、多行 `data:` 合并、`fromSeq` 重连参数、`onOpen` 只触发一次、401 `invalid_profile_token` 清 token 并通知登出。前端单测从 9 项增至 14 项。
+
+
+### Changed
 - **会话写入改成按字段更新**：`updateSession` 过去是"读整行 → 在内存里合并 → 把所有列写回"，两个改不同字段的写入者会互相覆盖——后台准备循环因此只能手工用「差量合并 + `Math.max`」来保住花费，这正是架构缺陷的症状。现在只为调用方真正改动的列生成 SET 子句：
   - `cost` / `tokens` 由同一条 UPDATE 从 `state.counters` 派生（`json_extract`），两者不可能再漂移；
   - `expectedVersion` 从"读完再比"变成真正的 compare-and-set（`WHERE version = ?`），冲突返回 409 而不是静默丢写；

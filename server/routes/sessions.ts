@@ -10,6 +10,7 @@ import { json } from '../db'
 import { rt, profileOf, sessionDto, readJson } from '../http'
 import { analyzeJd } from '../capabilities/jd'
 import { assertBudget } from '../capabilities/budget'
+import { encodeEventBatch } from '../capabilities/sse'
 import { assistantReply } from '../capabilities/assistant'
 import { buildReportDiff } from '../capabilities/report-diff'
 import { listCollections } from '../capabilities/kb'
@@ -263,13 +264,14 @@ app.get('/api/v1/sessions/:id/events', async (c) => {
     const started = Date.now()
     while (!closed && Date.now() - started < 15 * 60_000) {
       const events = p.store.eventsSince(id, cursor, audience)
-      for (const e of events) {
-        cursor = e.seq
+      if (events.length) {
+        cursor = events[events.length - 1].seq
         idle = 0
-        // A disconnected client leaves the writer pending forever, which wedged this handler
-        // (and the whole process) until the 15-minute cap. Bound each write.
+        // One write per batch instead of one per event: a busy answer produces dozens of
+        // frames, and each awaited write is a flush the client has to receive separately.
+        // The client parser already splits frames, so this only changes how they are packed.
         const written = await Promise.race([
-          stream.writeSSE({ id: String(e.seq), event: e.type, data: JSON.stringify(e) }).then(() => true),
+          stream.write(encodeEventBatch(events)).then(() => true),
           new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 5000)),
         ])
         if (!written) {
