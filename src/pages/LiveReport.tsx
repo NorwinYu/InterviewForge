@@ -27,6 +27,7 @@ import { Button, Callout, Chip, Modal, Select, Tabs, useToast } from '../compone
 import { useConfirm } from '../components/confirm'
 import { Radar, Ring } from '../components/charts'
 import { CiteText } from '../components/cite-text'
+import { buildCitationIndex, citedIdsInProse, citationTone, reportToMarkdown } from './report-view'
 import { api } from '../api/client'
 import { __t, __tf } from '../i18n'
 
@@ -106,15 +107,6 @@ export default function LiveReport({ sessionId }: { sessionId: string }) {
    * chip renderer always received undefined and silently printed raw ids. The per-question
    * sources carry the labels, so the index is built from data already on screen.
    */
-  const citeIndex = useMemo(() => {
-    const index: Record<string, { id: string; kind?: string; label?: string }> = {}
-    for (const q of report?.questions ?? []) {
-      for (const src of q.sources ?? []) {
-        if (src?.id) index[src.id] = { id: src.id, kind: src.kind, label: src.label }
-      }
-    }
-    return index
-  }, [report])
 
   /**
    * Prose cites ids the report itself does not carry (a summary claim may reference a chunk
@@ -123,18 +115,12 @@ export default function LiveReport({ sessionId }: { sessionId: string }) {
    */
   const [refLabels, setRefLabels] = useState<Record<string, { id: string; kind?: string; label?: string }>>({})
   /** Everything the renderer knows: what the report carried plus what the KB resolved. */
-  const mergedIndex = useMemo(() => ({ ...citeIndex, ...refLabels }), [citeIndex, refLabels])
+  const mergedIndex = useMemo(() => buildCitationIndex(report, refLabels), [report, refLabels])
   useEffect(() => {
     if (!report) return
     let alive = true
-    const text = [
-      report.summary ?? '',
-      ...(report.strengths ?? []),
-      ...(report.improvements ?? []),
-      ...(report.questions ?? []).flatMap((q) => [q.answer ?? '', q.referenceAnswer?.text ?? '']),
-    ].join('\n')
-    const ids = [...new Set(text.match(/\b([KSL]\d{1,5}|S[0-9a-f]{8,12})\b/gi) ?? [])]
-    const missing = ids.filter((id) => !citeIndex[id] && !refLabels[id.toUpperCase()]).slice(0, 24)
+    const ids = citedIdsInProse(report)
+    const missing = ids.filter((id) => !mergedIndex[id] && !refLabels[id.toUpperCase()]).slice(0, 24)
     if (!missing.length) return
     Promise.all(
       missing.map((id) =>
@@ -329,35 +315,13 @@ export default function LiveReport({ sessionId }: { sessionId: string }) {
 
   const exportMd = () => {
     if (!report) return
-    const lines = [
-      `# ${session?.title ?? '面试报告'}`,
-      '',
-      `- 日期：${session?.startedAt ?? ''}`,
-      `- 总分：${report.score}`,
-      `- 建议：${report.verdict}`,
-      `- 模型调用：${report.tokens ?? 0} tokens · $${(report.costUsd ?? 0).toFixed(4)}`,
-      report.citationCoverage != null ? `- 引用覆盖：${report.citationCoverage}%` : '',
-      activeVersionHash ? `- 报告指纹：${activeVersionHash}` : '',
-      activeVersionMeta?.services ? `- 服务档位：${activeVersionMeta.services.chatFast} / ${activeVersionMeta.services.chatStrong} · 难度 ${activeVersionMeta.difficulty ?? '—'}` : '',
-      activeVersionSignature ? `- 报告签名：${activeVersionSignature.slice(0, 16)}…` : '',
-      '',
-      '## 总评',
-      report.summary,
-      '',
-      '## 亮点',
-      ...(report.strengths ?? []).map((x: string) => `- ${x}`),
-      '',
-      '## 改进',
-      ...(report.improvements ?? []).map((x: string) => `- ${x}`),
-      '',
-      '## 逐题回顾',
-    ]
-    for (const q of report.questions ?? []) {
-      lines.push('', `### ${q.topic} · ${q.score} 分`, '', q.stem, '', '作答：', q.answer, '', '要点：')
-      for (const k of q.keyPoints ?? []) lines.push(`- [${k.verdict}] ${k.point} · ${k.evidence}`)
-      lines.push('', '参考答案：', q.referenceAnswer?.text ?? '')
-    }
-    const blob = new Blob([lines.join('\n')], { type: 'text/markdown;charset=utf-8' })
+        const markdown = reportToMarkdown(report, {
+      session: { title: session?.title, startedAt: session?.startedAt },
+      versionHash: activeVersionHash,
+      versionMeta: activeVersionMeta,
+      versionSignature: activeVersionSignature,
+    })
+    const blob = new Blob([markdown], { type: 'text/markdown;charset=utf-8' })
     const url = URL.createObjectURL(blob)
     const a = document.createElement('a')
     a.href = url
@@ -872,7 +836,7 @@ export default function LiveReport({ sessionId }: { sessionId: string }) {
                   </div>
                   <div className="row gap-2">
                     {(report?.citationCoverage ?? citationCoverage) != null && (
-                      <Chip tone={(report?.citationCoverage ?? citationCoverage)! >= 60 ? 'ok' : 'warn'}>
+                      <Chip tone={citationTone(report?.citationCoverage ?? citationCoverage)}>
                         {/* Coverage is per question: every question has ≥1 verified claim. */}
                         {__tf('题目覆盖 {n}%', { n: report?.citationCoverage ?? citationCoverage ?? 0 })}
                       </Chip>
