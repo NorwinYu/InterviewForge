@@ -1,5 +1,6 @@
 import fs from 'node:fs'
 import crypto from 'node:crypto'
+import { Readable } from 'node:stream'
 import Database from 'better-sqlite3'
 import path from 'node:path'
 import { Hono } from 'hono'
@@ -7,7 +8,7 @@ import { compress } from 'hono/compress'
 import { bodyLimit } from 'hono/body-limit'
 import { serveStatic } from '@hono/node-server/serve-static'
 import { z } from 'zod'
-import { config, ROOT, VERSION, nowIso, shortId } from './config'
+import { config, ROOT, VERSION, nowIso, shortId, envNum } from './config'
 import { softError } from './log'
 import { json } from './db'
 import { rt, auth, profileOf, sessionDto, readJson, trackRequest } from './http'
@@ -78,22 +79,32 @@ app.use('*', compress())
 // A single request may not buffer an unbounded body: multipart uploads are read into
 // memory, so a 2 GB file would take the whole host down. bodyLimit also counts streamed
 // (chunked) bodies, which carry no Content-Length to check.
-const MAX_BODY_BYTES = Math.max(1, Number(process.env.IFG_MAX_BODY_MB ?? 32)) * 1024 * 1024
+const MAX_BODY_BYTES = Math.max(1, envNum('IFG_MAX_BODY_MB', 32)) * 1024 * 1024
+const RESTORE_MAX_BYTES = 512 * 1024 * 1024
 
-app.use(
-  '*',
+const limitBody = (maxSize: number, hint: string) =>
   bodyLimit({
-    maxSize: MAX_BODY_BYTES,
+    maxSize,
     onError: (c) =>
       c.json(
         {
           code: 'body_too_large',
-          message: `request body exceeds ${MAX_BODY_BYTES / 1024 / 1024} MB (set IFG_MAX_BODY_MB to raise it)`,
+          message: `request body exceeds ${maxSize / 1024 / 1024} MB${hint}`,
           retryable: false,
         },
         413,
       ),
-  }),
+  })
+const defaultBodyLimit = limitBody(MAX_BODY_BYTES, ' (set IFG_MAX_BODY_MB to raise it)')
+// The restore route promises 512 MB; the global 32 MB cap used to reject such uploads before
+// the route's own check ever ran. Its own tier keeps the cap enforced while streaming.
+const restoreBodyLimit = limitBody(RESTORE_MAX_BYTES, '')
+const RESTORE_PATH = /^\/api\/v1\/profiles\/[^/]+\/restore$/
+
+app.use('*', (c, next) =>
+  c.req.method === 'POST' && RESTORE_PATH.test(c.req.path)
+    ? restoreBodyLimit(c, next)
+    : defaultBodyLimit(c, next),
 )
 
 app.use('*', async (c, next) => {
@@ -546,19 +557,16 @@ app.delete('/api/v1/profiles/:id', async (c) => {
 })
 
 app.get('/api/v1/profiles/:id/export', async (c) => {
-  const admin = adminProfile(c)
+  adminProfile(c)
   const id = c.req.param('id')
   const target = path.join(config.dataDir, 'exports', `InterviewForge_${id}_${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}.tar.gz`)
   fs.mkdirSync(path.dirname(target), { recursive: true })
-  const p = id === admin.store.profileId ? admin : rt.get(id)
-  p.store.db.pragma('wal_checkpoint(TRUNCATE)')
-  p.store.lineage.pragma('wal_checkpoint(TRUNCATE)')
   const out = exportProfile(rt.system, id, target)
-  const bytes = fs.readFileSync(out.file)
-  return new Response(bytes as any, {
+  // Stream the bundle: a multi-hundred-MB Profile must not be buffered whole in memory.
+  return new Response(Readable.toWeb(fs.createReadStream(out.file)) as any, {
     headers: {
       'content-type': 'application/gzip',
-      'content-length': String(bytes.length),
+      'content-length': String(out.bytes),
       'content-disposition': `attachment; filename="${path.basename(out.file)}"`,
     },
   })
@@ -649,8 +657,11 @@ app.get('/api/v1/profiles', (c) => {
     let sessions = 0
     try {
       const db = new Database(path.join(dir, 'app.db'), { readonly: true, fileMustExist: true })
-      sessions = Number((db.prepare('SELECT COUNT(*) AS n FROM sessions').get() as any)?.n ?? 0)
-      db.close()
+      try {
+        sessions = Number((db.prepare('SELECT COUNT(*) AS n FROM sessions').get() as any)?.n ?? 0)
+      } finally {
+        db.close()
+      }
     } catch {
       /* no database yet */
     }

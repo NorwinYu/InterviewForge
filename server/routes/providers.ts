@@ -9,6 +9,7 @@ import { json } from '../db'
 import { cleanupRetention, getRetention, retentionStats, setRetention } from '../retention'
 import fs from 'node:fs'
 import path from 'node:path'
+import { Readable } from 'node:stream'
 import { z } from 'zod'
 import type { Hono } from 'hono'
 import { csvDocument } from '../csv'
@@ -308,9 +309,10 @@ app.get('/api/v1/admin/exports/:name', (c) => {
     return c.json({ code: 'not_found', message: 'export not found', retryable: false }, 404)
   }
   if (!stat.isFile()) return c.json({ code: 'not_found', message: 'export not found', retryable: false }, 404)
-  c.header('content-type', 'text/csv; charset=utf-8')
+  c.header('content-type', name.endsWith('.tar.gz') ? 'application/gzip' : 'text/csv; charset=utf-8')
+  c.header('content-length', String(stat.size))
   c.header('content-disposition', `attachment; filename="${name}"`)
-  return c.body(fs.readFileSync(file) as any)
+  return c.body(Readable.toWeb(fs.createReadStream(file)) as any)
 })
 
 app.get('/api/v1/admin/audit/export', (c) => {
