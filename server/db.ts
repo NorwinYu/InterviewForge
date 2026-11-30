@@ -449,6 +449,7 @@ CREATE TABLE IF NOT EXISTS payloads (
   data BLOB,
   created_at TEXT
 );
+CREATE INDEX IF NOT EXISTS idx_payloads_created ON payloads(created_at);
 `
 
 export type DB = Database.Database
@@ -703,6 +704,15 @@ CREATE INDEX IF NOT EXISTS idx_idempotency_created ON idempotency_keys(created_a
       db.exec('CREATE INDEX IF NOT EXISTS idx_sessions_ended ON sessions(ended_at)')
     },
   },
+  {
+    version: 13,
+    note: 'archived is never NULL so the archived index can serve the default session list',
+    up: (db) => {
+      // COALESCE(archived,0) = 0 in the list query defeated idx_sessions_archived; normalizing
+      // the column once lets the plain equality predicate use it.
+      db.exec('UPDATE sessions SET archived = 0 WHERE archived IS NULL')
+    },
+  },
 ]
 
 export function schemaVersion(db: DB): number {
@@ -735,6 +745,16 @@ export function ensureAppIndexes(db: DB) {
     'CREATE INDEX IF NOT EXISTS idx_usage_session ON usage(session_id, at)',
     'CREATE INDEX IF NOT EXISTS idx_tool_calls_run ON tool_calls(run_id, call_id)',
     'CREATE INDEX IF NOT EXISTS idx_sessions_archived ON sessions(archived, started_at)',
+    'CREATE INDEX IF NOT EXISTS idx_review_queue_due ON review_queue(due_at)',
+    'CREATE INDEX IF NOT EXISTS idx_review_queue_session ON review_queue(session_id)',
+    'CREATE INDEX IF NOT EXISTS idx_review_queue_kp ON review_queue(kp_id)',
+    'CREATE INDEX IF NOT EXISTS idx_review_log_review ON review_log(review_id)',
+    'CREATE INDEX IF NOT EXISTS idx_events_audience_at ON events(audience, at)',
+    'CREATE INDEX IF NOT EXISTS idx_checkpoints_created ON checkpoints(created_at)',
+    'CREATE INDEX IF NOT EXISTS idx_kp_snapshots_created ON kp_snapshots(created_at)',
+    'CREATE INDEX IF NOT EXISTS idx_web_snapshots_fetched ON web_snapshots(fetched_at)',
+    'CREATE INDEX IF NOT EXISTS idx_recordings_created ON recordings(created_at)',
+    'CREATE INDEX IF NOT EXISTS idx_recordings_session ON recordings(session_id)',
   ]) {
     try {
       db.exec(sql)

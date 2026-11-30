@@ -161,7 +161,7 @@ export class ProfileStore {
 
   listSessions(limit = 30, includeArchived = false): SessionRow[] {
     return this.db
-      .prepare(`SELECT * FROM sessions ${includeArchived ? '' : 'WHERE COALESCE(archived,0) = 0'} ORDER BY started_at DESC LIMIT ?`)
+      .prepare(`SELECT * FROM sessions ${includeArchived ? '' : 'WHERE archived = 0'} ORDER BY started_at DESC LIMIT ?`)
       .all(limit) as SessionRow[]
   }
 
