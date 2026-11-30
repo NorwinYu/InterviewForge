@@ -132,13 +132,43 @@ export default withMermaid(defineConfig({
     // the active theme (default in light, dark in dark mode) or dark mode renders
     // dark-on-dark nodes inside white cluster boxes.
     themeVariables: {
+      primaryColor: '#eef0ff',
+      primaryTextColor: '#1e2338',
       primaryBorderColor: '#6366f1',
-      lineColor: '#94a3b8',
+      secondaryColor: '#f5f3ff',
+      secondaryBorderColor: '#a78bfa',
+      tertiaryColor: '#f8fafc',
+      tertiaryBorderColor: '#cbd5e1',
+      lineColor: '#8b93a7',
+      textColor: '#1e2338',
+      fontSize: '13px',
+      // Edge-label chips read as annotations, not nodes.
+      edgeLabelBackground: '#ffffff',
+      clusterBkg: '#f7f8fd',
+      clusterBorder: '#e2e6f5',
+      nodeBorder: '#6366f1',
     },
     // useMaxWidth:false renders diagrams at natural size; the .mermaid-diagram card
     // scrolls horizontally instead of downscaling wide graphs into unreadable text.
     flowchart: { curve: 'basis', padding: 10, nodeSpacing: 34, rankSpacing: 42, useMaxWidth: false, htmlLabels: false },
-    sequence: { useMaxWidth: false, mirrorActors: false, actorMargin: 42, boxMargin: 8, noteMargin: 8, messageMargin: 30 },
+    sequence: {
+      // Sequence diagrams are naturally wide; scrolling them hides half the story, so they
+      // scale to the column while flowcharts keep natural size (they scroll instead).
+      useMaxWidth: true,
+      mirrorActors: false,
+      actorMargin: 46,
+      boxMargin: 10,
+      noteMargin: 9,
+      messageMargin: 34,
+      actorFontSize: 13,
+      messageFontSize: 12.5,
+      noteFontSize: 12,
+      showSequenceNumbers: false,
+    },
+    // Same no-downscale rule for the other diagram types the docs use.
+    state: { useMaxWidth: false, nodeSpacing: 40, rankSpacing: 44 },
+    er: { useMaxWidth: false, minEntityWidth: 100, entityPadding: 12 },
+    class: { useMaxWidth: false },
   },
   mermaidPlugin: { class: 'mermaid-diagram' },
   head: [

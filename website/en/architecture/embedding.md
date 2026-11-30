@@ -45,3 +45,30 @@ Index fingerprint = **engine + width + pooling**. Same width but different pooli
 ## Eval hook
 
 The `vectorOnly` option lets the eval harness run the semantic leg alone, measured separately from the product path (with its rescue gate), so gating can't mask model differences. Benchmarks and model-selection rationale: [Design Rationale](/en/research).
+
+
+## Structure at a glance
+
+```mermaid
+flowchart LR
+  META["ifg-embed.json<br/>id · name · pooling"] --> SYNC & ASYNC & MAIN
+  subgraph bridges["Three bridges"]
+    SYNC["SyncOnnxEmbedder<br/>Atomics, blocking"]
+    ASYNC["AsyncOnnxEmbedder<br/>worker + await"]
+    MAIN["LocalOnnxEmbedder<br/>await on main thread"]
+  end
+  SYNC --> IDX["Index writes (CLI / tests)"]
+  ASYNC --> BG["Background reindex<br/>event loop stays free"]
+  MAIN --> Q["Query-time encoding"]
+  IDX --> FP["Fingerprint: engine + width + pooling"]
+  BG --> FP
+  Q --> GATE{"Coverage >= 0.7"}
+  GATE -- yes --> LEX["Lexical only"]
+  GATE -- no --> VEC["Vector rescue"]
+  classDef m fill:#f59e0b1a,stroke:#f59e0b,stroke-width:1.5px
+  classDef b fill:#6366f126,stroke:#6366f1,stroke-width:1.5px
+  class META,FP m
+  class SYNC,ASYNC,MAIN,IDX,BG,Q b
+```
+
+<p class="fig-cap">Figure 1 · Metadata → bridge → index and query</p>

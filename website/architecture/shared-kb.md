@@ -53,3 +53,35 @@ score = 0.55 × bm25_norm + 0.45 × cosine
 ## 索引一致性
 
 共享库只索引**当前版本**：导入即删旧片段重建 FTS 与向量；重建可走后台 jobs（见 [后台重建索引](/architecture/reindex)），审计 detail 区分同步/后台两种路径。
+
+
+## 结构总览
+
+```mermaid
+flowchart TB
+  U["检索请求"] --> ACL
+  subgraph sh["共享库（跨 Profile）"]
+    ACL["shared_acl<br/>use / edit / admin"]
+    SD["shared_documents"]
+    SV["shared_doc_versions"]
+    SCh["shared_chunks"]
+  end
+  subgraph own["私有库（每个 Profile）"]
+    PD["kb_documents"]
+    PC["kb_chunks"]
+  end
+  ACL -- 有权限 --> SCh
+  ACL -- 无权限 --> DROP["该集合不可见"]
+  U --> PC
+  PC --> MERGE["按权重合并两腿"]
+  SCh --> MERGE
+  MERGE --> HITS["命中：共享结果标注来源"]
+  classDef ownc fill:#6366f126,stroke:#6366f1,stroke-width:1.5px
+  classDef shc fill:#8b5cf61a,stroke:#8b5cf6,stroke-width:1.5px
+  classDef deny fill:#f43f5e1a,stroke:#f43f5e,stroke-width:1.5px
+  class PD,PC ownc
+  class ACL,SD,SV,SCh shc
+  class DROP deny
+```
+
+<p class="fig-cap">图 1 · 私有库与共享库：物理分表，检索时按 ACL 合并</p>

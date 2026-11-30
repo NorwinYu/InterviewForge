@@ -47,3 +47,26 @@ payload = { sub, iat, exp, jti, ver }
 ## Audit
 
 Three audit lines, none substituting for another: system-level `audit` (admin actions, key rotation, Profile add/remove), shared-library `shared_audit` (per action), and tool-level `tool_calls` + `tool_approvals` (MCP approval and calls). CSV exports resolve actor names server-side, so clients cannot forge identity.
+
+
+## Structure at a glance
+
+```mermaid
+flowchart TB
+  REQ["Request"] --> G1{"Host / origin guard<br/>127.0.0.1 · Origin"}
+  G1 -- reject --> X1["403"]
+  G1 -- pass --> G2{"Profile token<br/>HMAC + constant time"}
+  G2 -- invalid --> X2["401 invalid_profile_token"]
+  G2 -- valid --> G3{"Role check<br/>admin / member"}
+  G3 -- insufficient --> X3["403 forbidden"]
+  G3 -- ok --> OK["Route runs<br/>opens that profile's own DBs"]
+  OK --> DB[("profiles/(id)/app.db<br/>lineage.db")]
+  classDef deny fill:#f43f5e1a,stroke:#f43f5e,stroke-width:1.5px
+  classDef gate fill:#6366f126,stroke:#6366f1,stroke-width:1.5px
+  classDef ok fill:#10b9811a,stroke:#10b981,stroke-width:1.5px
+  class X1,X2,X3 deny
+  class G1,G2,G3 gate
+  class OK,DB ok
+```
+
+<p class="fig-cap">Figure 1 · Three gates before a request reaches a route</p>

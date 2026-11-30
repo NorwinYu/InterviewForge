@@ -62,3 +62,28 @@ interval   = again → 0.2 天；否则 max(1, round(stability)) 天
 
 - **热力图**（`GET /api/v1/heatmap`）：按 theme 分组 `learner_kp`，掌握度/置信度按 importance 加权（只统计练过的），附 `kp_snapshots` 场次时间线——进步可见。
 - **错题本**（`GET /api/v1/review/wrong-book`）：阈值默认 **70**（query 可调，夹 1–100），低于阈值的题进错题本复习。
+
+
+## 结构总览
+
+```mermaid
+flowchart LR
+  SES["会话结束"] --> CUR["memory-curator<br/>会后 · best-effort"]
+  CUR --> F["facts<br/>项目 · 技术栈 · 决策"]
+  CUR --> R["reflections<br/>本场薄弱点"]
+  CUR --> K["mastery<br/>每考点 hit / partial / miss"]
+  F --> NEXT["下次出题的事实依据"]
+  R --> COACH["教练复盘 / 专项建议"]
+  K --> HEAT["热力图"]
+  K --> WRONG["错题本"]
+  K --> REV["复习队列<br/>间隔重复"]
+  REV --> SES
+  classDef src fill:#8b5cf61a,stroke:#8b5cf6,stroke-width:1.5px
+  classDef mem fill:#6366f126,stroke:#6366f1,stroke-width:1.5px
+  classDef out fill:#10b9811a,stroke:#10b981,stroke-width:1.5px
+  class SES src
+  class CUR,F,R,K mem
+  class NEXT,COACH,HEAT,WRONG,REV out
+```
+
+<p class="fig-cap">图 1 · 记忆的三条落点与它们的回路</p>

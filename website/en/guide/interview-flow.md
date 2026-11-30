@@ -1,95 +1,183 @@
 # An Interview, End to End
 
-From clicking "New Interview" to reading the report — this page walks the whole user path. The wording matches the actual UI buttons, so you can follow along click by click.
+From clicking "New interview" to reading the report: what you click, and what actually happens behind each click — which Agent runs, which events are written, where the state lands if something fails.
 
-Prerequisites: the Host and frontend are running per the [Quick Start](/en/guide/quickstart), and a Profile exists. For real question generation and scoring, configure a Key on the Providers page and switch the capability routes to a real provider (see [Settings & Admin](/en/guide/settings-admin)).
+Prerequisite: a running Host and UI ([Quick Start](/en/guide/quickstart)) and a Profile. Real generation and scoring also need a provider key routed to a real provider ([Settings & Admin](/en/guide/settings-admin)).
 
-## Step 1 · New Interview
+<div class="stat-strip">
+  <div class="stat"><b>4 steps</b><span>configure → interview → score → report</span></div>
+  <div class="stat"><b>8 Agents</b><span>plan / ask / follow up / score / coach / remember</span></div>
+  <div class="stat"><b>1st question first</b><span>the rest are prepared in the background</span></div>
+  <div class="stat"><b>3 hint levels</b><span>each level feeds into scoring</span></div>
+</div>
 
-New Interview has four steps; every option can be adjusted before starting.
+```mermaid
+sequenceDiagram
+  autonumber
+  participant U as Candidate
+  participant W as Interview room
+  participant H as Host API
+  participant E as InterviewEngine
+  participant K as Agent Kernel
 
-### 1. Direction & Mix
+  U->>W: confirm config, start
+  W->>H: POST /sessions
+  H->>E: start(config)
+  E->>K: planner + question-smith (first question)
+  Note over K: PlanGenerated · QuestionAsked
+  E-->>W: first question (SSE keeps streaming)
+  Note over E,K: remaining questions prepared in the background<br/>state.prepare = {done,total}
+  U->>W: submit an answer
+  W->>H: POST /answers (Idempotency-Key)
+  H->>E: answer()
+  E->>K: interviewer (follow-up when needed)
+  E->>K: judge x panel (median)
+  Note over K: RoundDecision · ScoreSubmitted
+  E-->>W: follow-up / next question / done
+  U->>W: end the session
+  W->>H: POST /end
+  H->>E: end() -> coach review
+  E->>K: coach + memory-curator
+  Note over K: ReportReady
+  E-->>W: report (re-score -> v+1)
+```
 
-- **Question type mix**: the ratio of knowledge questions, project deep-dives, and handwritten coding. Project deep-dives need a linked resume to have material.
-- **Duration cap**: the session's minute limit.
-- **Difficulty (1–5)**: the target difficulty, which directly shapes question generation — low difficulty tests direct implementation and basic edge cases; high difficulty demands better complexity, hidden stress cases, and more edge-case traps.
-- **Interviewer style (three levels)**:
-  | Level | Behavior |
-  | --- | --- |
-  | Calm | Even tone, encouraging; moves on once the key points land |
-  | Standard | Default pacing and follow-up pressure |
-  | Sharp | Direct tone, sustained pressure; probes edge cases and failure paths, with a higher coverage bar and more follow-ups allowed |
+<p class="fig-cap">Figure 1 · The timeline of one interview</p>
 
-  Style is not just wording: it changes the threshold for "this round is covered" and the follow-up cap.
+## Step 1 · Configure
 
-### 2. Scope & Basis
+### Mix and difficulty
 
-- **Question basis**: where questions come from — resume + JD only, knowledge base, or knowledge base + web.
-- **Knowledge topics**: topics extracted from the knowledge base; pick up to 8. Selected topics drive this session's knowledge questions; unselected means auto-picked from the resume and JD. Where topics come from and how to curate them: [Knowledge Base & Resume](/en/guide/knowledge-resume).
-- **Target JD** (optional): paste the job description; the planner references it when planning and generating questions, and the report shows keyword coverage against your resume.
-- **Linked resume** (optional): project questions follow the projects on your resume and fact-check consistency. You can start without one.
+- **Question mix**: fundamentals / project deep-dive / coding. Project deep-dives need a linked résumé.
+- **Duration cap** and **difficulty (1–5)**: difficulty drives generation himself — low asks for direct implementation and basic edges, high demands better complexity, hidden stress cases and more edge traps.
+- **Interviewer style** changes the *closing rule*, not just the tone:
 
-### 3. Session Services
+| Style | `coverageNext` | `maxFollowUps` | Behaviour |
+| --- | --- | --- | --- |
+| Calm | 0.55 | 2 | relaxed; advances once most points are covered |
+| Standard | 0.62 | 2 | default pace |
+| Sharp | 0.75 | 3 | keeps pushing; probes edges and failure paths |
 
-- **Model tiers**: fast (follow-ups, summaries) and strong (question generation, scoring, coach review), selectable per provider model.
-- **Budget**: this session's cost cap. When exhausted, answering stops and the UI says so explicitly.
-- **Speech recognition**: DeepSeek ASR (cloud — audio leaves the machine) or off (keyboard only, no audio egress).
-- **Web search**: off / agent-decided / prepare-only / live. Search terms go to the search service; page bodies are snapshotted locally.
-- **Privacy manifest**: this step lists exactly what leaves the machine for this session (conversation content, audio, search terms) before you confirm.
+> These numbers come from `roundPolicy()` in `server/interview/engine.ts`. Round closing is deterministic code; the model only supplies the judgement input.
 
-### 4. Confirm & Start
+### Scope
 
-Review the config summary (types, count, duration, difficulty, style, voice, web) and start.
+- **Grounding**: résumé/JD only, knowledge base, or knowledge base plus web.
+- **Topics**: up to 8 knowledge points picked from your KB; empty means the planner chooses from the résumé and JD.
+- **Target JD** and **linked résumé** are optional; both sharpen generation and appear in the report.
 
-## Step 2 · The Live Room
+### Services
 
-Once started, **the first question arrives immediately while the rest are generated in the background** — you never wait for the full set.
+- **Model tiers**: fast (follow-ups, summaries) and strong (generation, scoring, coaching).
+- **Budget**: the session cap and the profile cap both apply, and are re-checked right after each billable call.
+- **ASR**: DeepSeek ASR (audio leaves the machine) or off.
+- **Web search**: off / agent-decided / prepare-only / live.
+- **Egress list**: the last step names exactly what will be sent, before anything starts.
+
+## Step 2 · The room
+
+The first question appears immediately; the rest are prepared in the background.
+
+```mermaid
+flowchart LR
+  subgraph front["Interview room (browser)"]
+    SSE["SSE stream<br/>resumes from fromSeq"]
+    DRAFT["Draft answers + recordings"]
+  end
+  subgraph host["Host (single process)"]
+    API["Hono API"]
+    ENG["InterviewEngine<br/>one serial lock per session"]
+    PREP["Background prepare<br/>state.prepare.done/total"]
+  end
+  subgraph kernel["Agent Kernel"]
+    RUNS["one run = one Agent<br/>context assembly + tools"]
+  end
+  LOG[("events<br/>append-only")]
+  SSE <--> API
+  DRAFT --> API
+  API --> ENG
+  ENG --> PREP
+  ENG --> RUNS
+  RUNS --> LOG
+  LOG --> SSE
+  classDef front fill:#8b5cf61a,stroke:#8b5cf6,stroke-width:1.5px
+  classDef eng fill:#6366f126,stroke:#6366f1,stroke-width:1.5px
+  classDef log fill:#10b9811a,stroke:#10b981,stroke-width:1.5px
+  class SSE,DRAFT front
+  class API,ENG,PREP,RUNS eng
+  class LOG log
+```
+
+<p class="fig-cap">Figure 3 · Three concurrent paths: the stream, the engine, the event log</p>
+
+![Interview room](/screenshots/live-room-light-en.png)
+
+<p class="fig-cap">Figure 2 · The room: question, answer area, event stream, debug entry</p>
 
 ### Answering
 
-- **Text**: type directly. Extreme lengths, emoji, and code blocks are all stored verbatim.
-- **Voice**: click the record button to start, click again to stop; the transcript fills the input box and **remains editable before submitting**. Too-short or silent recordings prompt a retry. Recording archives stay on this machine.
-- **Vision**: upload a screenshot / architecture diagram for the model to read; the result can be inserted into your answer as interviewer-visible context.
-- **Read aloud**: questions and follow-ups can be read via TTS; synthesis happens only when you click. Manage under Settings → Voice & Recording.
+- **Text**: saved verbatim, including fenced code and emoji.
+- **Voice**: record, stop, then edit the transcript before submitting. Recordings stay local.
+- **Screenshots**: attach an image; the extracted text can be inserted into the answer.
+- **Read aloud**: TTS only when you ask for it.
+- **Idempotent submit**: every submit carries an `Idempotency-Key`; a retry after a timeout returns the first result and is marked `replayed` instead of appending a second answer and billing twice.
 
-### Coding questions: you must actually run code
+### Coding questions must run
 
-Coding questions come with a code editor and a "Run Code" button on the right, executing in an isolated sandbox (no network; fixed timeout and output caps).
+The sandbox is a separate process group with a cleaned environment and `HOME` pointed at a scratch directory; on macOS a kernel sandbox additionally **blocks the network** and **blocks the profile data directory**. Python runs from stdin, so candidate code cannot open the harness and read hidden expectations.
 
-One explicit rule: **describing a solution verbally does not close the round**. Until you have run code in the editor, the interviewer will not move on — it explicitly asks you to implement and click "Run Code", pass the samples, and only then discuss the approach. Run records (status, samples passed) feed into scoring.
+Saying the algorithm out loud does not close the round: until the code has run and passed samples, the interviewer asks you to implement and run it. The run record feeds scoring.
 
-### Follow-ups, Hints, Pause
+### Follow-ups, hints, pause
 
-- **Follow-ups**: after each answer, an analyzer judges whether the round is covered; if not, it follows up (cap varies by style), otherwise it moves to the next question.
-- **Hints**: when stuck, ask for a hint — up to 3 levels, progressively deeper. Hints stay in the transcript as "Hint · L1/L2/L3" and are visible to scoring.
-- **Pause / Resume**: pausing stops the clock.
-- **Leaving the page**: session state persists in the local Host; leave anytime and resume from "In progress" on the dashboard.
+- **Follow-up** while coverage is below the style's threshold, up to its cap.
+- **Hints** at three levels; each is kept in the transcript and visible to the judge.
+- **Pause** stops the clock — paused time is subtracted from `durationSec`, so a long pause does not inflate the session.
+- **Leave the page**: state lives in the Host; a restart during scoring marks the session paused so the report can be rebuilt.
 
-### Debug feed
+### Debug surface
 
-The live room has an event feed (answer length, round decisions, follow-up reasons). When something looks off, read the events instead of guessing.
+The room streams events (answer length, round decisions, why a follow-up happened). Reconnects resume from `fromSeq`, and events are flushed in batches rather than per token.
 
-## Step 3 · End & Score
+## Step 3 · End and score
 
-Clicking "End interview" first shows statistics (answers, elapsed time, model calls); confirming enters "Scoring". When done, you are redirected to the report; even if you refresh or disconnect at that moment, re-entering fetches the generated report — nothing is lost.
+```mermaid
+flowchart TB
+  A["End session"] --> B{"every question scored?"}
+  B -- no --> C["judge per question<br/>panel median"]
+  B -- yes --> D["aggregate existing scores"]
+  C --> E["coach: summary / strengths / improvements / dimensions"]
+  D --> E
+  E --> F["citation verification<br/>verified / partial / unsupported"]
+  F --> G["report v1<br/>hash + HMAC"]
+  G --> H{"happy?"}
+  H -- no --> I["re-score -> v+1<br/>old version kept for diff"]
+  I --> G
+  H -- yes --> J["export Markdown / JSON"]
+  classDef judge fill:#6366f126,stroke:#6366f1,stroke-width:1.5px
+  classDef report fill:#f59e0b1a,stroke:#f59e0b,stroke-width:1.5px
+  class C,E judge
+  class G,I,J report
+```
 
-If scoring fails for an individual question, that question is marked `unavailable` rather than given a fabricated score; the total averages only successfully scored questions.
+<p class="fig-cap">Figure 4 · Scoring, verification and report versioning</p>
 
-## Step 4 · Reading the Report
+A question that fails to score is marked `unavailable` rather than given a fabricated score; the total averages only scored questions. A malformed judge field is dropped, not turned into a 50.
 
-- **Total score**: the ring score equals the mean of per-question scores; unanswered questions are excluded and listed explicitly.
-- **Per-question review**: each question is scored by an independent Judge panel (median); evidence must come from your answer text. Coding questions include a codeReview (style, complexity, edge cases).
-- **Knowledge trace**: the call chain and citations behind every conclusion; clicking a citation marker jumps to the lineage console at the source.
-- **Citation check**: coverage plus verified / partial / unsupported counts. If a session had no citable local material, the report says so plainly: conclusions came from the model's own knowledge, unchecked.
-- **Rescore & versions**: rescore to produce v+1; old versions are kept and comparable. Reports carry a hash and signature, verifiable after export.
-- **Export**: Markdown (with per-question evidence and reference answers) and JSON.
+## Step 4 · Read the report
 
-## After the Session
+- **Score**: the mean of per-question scores; unscored questions are listed, not silently counted.
+- **Per question**: evidence must come from your answer text; coding questions add test results and a code review.
+- **Provenance**: every conclusion maps to a call chain; citation chips jump to the provenance console.
+- **Citation verification**: coverage plus verified / partial / unsupported counts, or an explicit "model knowledge only".
+- **Versions**: re-score into v+1, compare versions, verify hash and signature after export.
 
-Each finished session deposits memories (facts, reflections, knowledge-point mastery) that surface in the heatmap, the wrong-question book, and the review queue; you can also take the report to the coach assistant for a review. See [Knowledge Base & Resume · Memory & Review](/en/guide/knowledge-resume#memory-review).
+## After the session
+
+Memory is distilled (facts, reflections, per-topic mastery) into the heatmap, wrong-answer book and review queue. See [Knowledge Base & Résumé](/en/guide/knowledge-resume#memory-and-review).
 
 ## Next
 
-- [Knowledge Base & Resume](/en/guide/knowledge-resume): make questions evidence-based
-- [Settings & Admin](/en/guide/settings-admin): providers, models, retention, admin console
-- [End-to-End Flow (architecture view)](/en/architecture/full-flow): what every agent does behind the scenes
+- [Knowledge Base & Résumé](/en/guide/knowledge-resume)
+- [Settings & Admin](/en/guide/settings-admin)
+- [End-to-End Flow (architecture)](/en/architecture/full-flow)

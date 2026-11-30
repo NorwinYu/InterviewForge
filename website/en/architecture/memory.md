@@ -62,3 +62,28 @@ Each review writes `review_log` (rating / stability / difficulty / due) and runs
 
 - **Heatmap** (`GET /api/v1/heatmap`): `learner_kp` grouped by theme, mastery/confidence weighted by importance (practised only), plus a `kp_snapshots` session timeline — progress is visible.
 - **Wrong-book** (`GET /api/v1/review/wrong-book`): threshold default **70** (query-tunable, clamped 1–100); questions below it enter the wrong-book for review.
+
+
+## Structure at a glance
+
+```mermaid
+flowchart LR
+  SES["Session ends"] --> CUR["memory-curator<br/>after the session"]
+  CUR --> F["facts<br/>projects · stack · decisions"]
+  CUR --> R["reflections<br/>weak spots exposed"]
+  CUR --> K["mastery<br/>hit / partial / miss"]
+  F --> NEXT["grounding for the next session"]
+  R --> COACH["coaching and targeted advice"]
+  K --> HEAT["heatmap"]
+  K --> WRONG["wrong-answer book"]
+  K --> REV["review queue<br/>spaced repetition"]
+  REV --> SES
+  classDef src fill:#8b5cf61a,stroke:#8b5cf6,stroke-width:1.5px
+  classDef mem fill:#6366f126,stroke:#6366f1,stroke-width:1.5px
+  classDef out fill:#10b9811a,stroke:#10b981,stroke-width:1.5px
+  class SES src
+  class CUR,F,R,K mem
+  class NEXT,COACH,HEAT,WRONG,REV out
+```
+
+<p class="fig-cap">Figure 1 · Three destinations for memory, and the loop back</p>

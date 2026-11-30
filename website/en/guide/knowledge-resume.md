@@ -1,61 +1,113 @@
-# Knowledge Base & Resume
+# Knowledge Base & Résumé
 
-Evidence-based questions and traceable conclusions come from the knowledge base you import, the topic graph you curate, and the resume you link. This page covers how to feed the system, how to curate it, and how data flows back after an interview.
+Two things live here: how material becomes **retrievable, question-worthy knowledge**, and how the **résumé** participates in follow-ups and fact-checking.
 
-## Importing Knowledge
+## From files to topics
 
-The Knowledge page accepts four intake paths, all going through the same structure-aware chunking pipeline:
+Everything imported walks the same pipeline, and every step is observable:
 
-- **URL import**: fetches the body and stores a local snapshot (`web_snapshots`), so citations still resolve to the content as it was even if the page later changes.
-- **File import**: PDF / Markdown / plain text and more; a PDF without Markdown headings is structured by the model, and the result is **merged into** the original text, never overwriting it.
-- **Paste**: Markdown or plain text directly.
-- **Inbox / directory sync**: drop files into the inbox directory and run "Sync directory" for batch import (scanned / imported / skipped are reported individually).
+```mermaid
+flowchart TB
+  subgraph in["Input"]
+    MD["Markdown / TXT"]
+    UP["Upload / URL fetch"]
+    PDF["PDF / screenshot<br/>OCR optional"]
+  end
+  MD --> SPLIT
+  UP --> SPLIT
+  PDF --> OCR["OCR -> text"]
+  OCR --> SPLIT
+  SPLIT["Split by heading level<br/>document › section"] --> CH["chunks<br/>monotonic, never-reused ids"]
+  CH --> IDX1["FTS5: heading column 10x, body 1x"]
+  CH --> IDX2["Vectors: bge ONNX, pooling from metadata"]
+  CH --> TOP["Topic extraction"]
+  TOP --> MERGE["Synonym merge<br/>(undoable)"]
+  MERGE --> HARM["Hierarchy<br/>domain → group → topic"]
+  classDef input fill:#8b5cf61a,stroke:#8b5cf6,stroke-width:1.5px
+  classDef pipe fill:#6366f126,stroke:#6366f1,stroke-width:1.5px
+  class MD,UP,PDF,OCR input
+  class SPLIT,CH,IDX1,IDX2,TOP,MERGE,HARM pipe
+```
 
-An FTS5 index is built on import; if a local embedding model is installed, the vector index catches up in the background.
+<p class="fig-cap">Figure 1 · Import → chunks → two indexes → topics</p>
 
-## Collections, Indexes, Retrieval Eval
+![Knowledge base](/screenshots/knowledge-light-en.png)
 
-- **Collections**: material is organized in collections; a session can scope retrieval to a subset, plus there is a cross-collection unified search.
-- **Index status**: collection cards state the current retrieval capability plainly — e.g. "weak semantics, install bge-small-zh and reindex" or "index dimensions do not match the current model, please reindex". Follow the hint; nothing is guessed.
-- **Reindex**: runs asynchronously in the background (the UI shows "Reindexing done/total" progress) without freezing the page. Reindex once after switching embedding models.
-- **Retrieval eval**: measure recall / MRR against a golden set the product generates itself — run it before and after tuning retrieval to know whether things improved.
+<p class="fig-cap">Figure 2 · Knowledge base: documents, collections, retrieval entry</p>
 
-The pipeline itself (FTS5 + vector RRF, heading-weighted) is described in [Retrieval Pipeline](/en/architecture/retrieval).
+### Why split by heading, not by length
 
-## Topic Graph
+Cutting at a fixed length splits a section mid-sentence, so a hit hands you half a thought. Splitting by heading level means:
 
-Topics are a knowledge graph extracted from knowledge-base headings, normalized and clustered; they power the "knowledge topics" picker and the heatmap.
+- the heading path is the chunk's address (`retro › root cause › cache stampede`);
+- the heading column is BM25-weighted **10x**, so "find the section titled X" is exactly satisfiable;
+- chunk ids are **monotonic and never reused** — deleting the newest chunk cannot hand its id to the next import, which would silently re-point an old report's citation.
 
-- **Rebuild**: "Rebuild topics" reports created / updated / pending-merge counts; rebuilds are idempotent.
-- **Merge suggestions**: the system only proposes merges **pending your confirmation** — accept or ignore each; high-confidence ones can be batch-applied. Every merge is undoable.
-- **Hierarchy**: apply a parent-topic hierarchy to group scattered topics.
-- **Rename**: topics support a display name, used by the interview picker and the heatmap.
+### Retrieval: two legs with distinct jobs
 
-In New Interview, selected topics (up to 8) become the basis for that session's knowledge questions.
+| Situation | Leg | Reason |
+| --- | --- | --- |
+| Query tokens largely present in the best hit (coverage ≥ 0.7) | **lexical only** | lexical is already confident; vectors add noise |
+| Coverage < 0.7 (natural-language question) | lexical + **vector rescue** | vectors recover what word matching misses |
+| Embedder is the hashed fallback | lexical only | hashed "vectors" cluster on spelling |
 
-## Shared Library
+This split comes from measurements: co-equal fusion dropped heading-query recall@5 from 81% to 32%; gating keeps
+headings at 81%+ and lifts paraphrase queries from 11% to 22% (33% once pooling was fixed). Methods and numbers:
+[Decisions & Benchmarks](/en/research).
 
-Collections can be shared with other Profiles at three permission levels — `use / edit / admin` — managed per collection; revocation takes effect immediately, ownership can be transferred, and operations are audited. Shared libraries have their own index and reindex entry point. Details: [Shared Library & ACL](/en/architecture/shared-kb).
+### Topics: extract, merge, layer
 
-## Resumes
+- **Extract** topic names from headings and text; each is `technical` (drillable) or `project` (your own story).
+- **Merge** synonyms (`MVCC` / multi-version concurrency control); absorbed topics are **hidden, not deleted**, and merges are undoable.
+- **Layer** into domain → subject group → topic. Clustering is deterministic; the model only *names* the groups, receiving topic names and never chunk text. Nothing is applied before you accept the proposal.
 
-The Resume page imports PDF / Markdown / plain text, or accepts pasted content. Original files are not stored — only the parsed text and structure.
+## The résumé
 
-- **Versions**: each import creates a version; compare two versions' structured fields, skills, projects, and experience. The activated version is what New Interview's "Linked resume" uses.
-- **Unconfirmed fields**: fields the model was unsure about after structuring are marked for you to verify.
-- **Usage**: with a linked resume, project questions follow your resume's projects and fact-check consistency; the report also shows job-keyword coverage against the resume.
+The résumé is its own layer, not mixed into the knowledge base:
 
-## Memory & Review
+```mermaid
+sequenceDiagram
+  participant U as You
+  participant W as Resume page
+  participant H as Host
+  participant K as Agent Kernel
+  U->>W: paste / upload / import PDF
+  W->>H: parse into a versioned, structured résumé
+  H-->>W: basics / experience / projects / skills
+  U->>H: link it to a session
+  H->>K: project questions follow your projects
+  K-->>U: deep follow-ups + consistency check
+  Note over H,K: versions are diffable · re-scoring keeps the version used
+```
 
-After each session the system deposits memories: facts, reflections, and knowledge-point mastery.
+<p class="fig-cap">Figure 3 · Résumé: parsed into structure, versioned, linked per session</p>
 
-- **Heatmap**: mastery and confidence per topic; mastery is updated by the learner model from each answer's key-point hits, and stale topics fade along a forgetting curve. Snapshots can be viewed per session ("after session n").
-- **Review queue & wrong-question book**: faded and missed topics enter a spaced-repetition queue.
-- **Ask the coach**: the assistant page answers questions like "summarize my weak spots from recent sessions" or "plan a week of review", grounded in your reports, review queue, and heatmap; it only reads the current Profile's data.
+### How it participates
 
-All of this belongs to the current Profile only — another Profile sees none of it.
+1. **Generation**: project questions follow the projects and responsibilities on your résumé.
+2. **Consistency**: answers that contradict the résumé are called out, and the report records the difference.
+3. **Comparison**: two résumé versions can be diffed (`/resumes/compare`) after a rewrite or a role change.
+
+### Limits
+
+- Parsing is **structured extraction**; a field that cannot be extracted keeps the source text rather than being invented.
+- PDFs use the text layer; scans need OCR (which sends the image to a cloud model — an egress action).
+- Version comparison is a text diff, not semantic equivalence.
+
+## Memory and review
+
+After a session, `memory-curator` distils three kinds of memory:
+
+| Kind | Content | Used by |
+| --- | --- | --- |
+| Facts | your projects, stack, decisions | later question generation |
+| Reflections | weak spots exposed | coaching, targeted suggestions |
+| Mastery | hit / partial / miss per topic | heatmap, wrong-answer book, review queue |
+
+The review queue schedules spaced repetition; heatmap points open the **heading path** they cite, not a raw chunk id.
 
 ## Next
 
-- [An Interview, End to End](/en/guide/interview-flow): how this material gets used in a session
-- [Settings & Admin](/en/guide/settings-admin): model downloads, providers, retention
+- [An Interview, End to End](/en/guide/interview-flow)
+- [Retrieval Pipeline](/en/architecture/retrieval)
+- [Topic Graph](/en/architecture/topics)

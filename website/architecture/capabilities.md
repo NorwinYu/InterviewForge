@@ -45,3 +45,31 @@
 ## 出网边界
 
 所有能力调用经能力路由（`capability_routes`）与出网账本（`egress`）记录：谁、何时、向哪个目标、花了多少。**本地优先 ≠ 纯本地**：配置了云 Key 的能力会出网；未配置时走本地引擎或明确 4xx/5xx，绝不伪造结果。详见 [鉴权与安全](/architecture/auth-security) 与 [供应商与路由](/architecture/providers)。
+
+
+## 结构总览
+
+```mermaid
+flowchart LR
+  ENG["Engine / 路由 / 工具"] --> TTS & ASR & OCR & WEB & MCP
+  subgraph cap["能力层（统一收口）"]
+    TTS["TTS"]:::c
+    ASR["ASR"]:::c
+    OCR["OCR / 视觉"]:::c
+    WEB["联网搜索 / 抓取"]:::c
+    MCP["MCP 外部工具"]:::c
+  end
+  TTS --> LOCAL["本地引擎"]
+  ASR --> CLOUD["DeepSeek ASR"]
+  OCR --> CLOUD2["云视觉模型"]
+  WEB --> SEARCH["搜索服务"]
+  MCP --> EXT["外部 MCP Server"]
+  CLOUD --> EG[("egress 记录")]
+  CLOUD2 --> EG
+  SEARCH --> EG
+  classDef c fill:#6366f126,stroke:#6366f1,stroke-width:1.5px
+  classDef LOCAL fill:#10b9811a,stroke:#10b981,stroke-width:1.5px
+  classDef EG fill:#f59e0b1a,stroke:#f59e0b,stroke-width:1.5px
+```
+
+<p class="fig-cap">图 1 · 能力层：统一入口，逐条能力决定引擎与出网</p>

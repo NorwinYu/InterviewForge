@@ -40,12 +40,39 @@ features:
     details: 重建索引在独立 worker 跑 ONNX，主线程 await 完成消息；4000 片段基准最长停顿 43ms，SSE 与直播面试照常响应。
   - icon: 🧪
     title: 工程门禁
-    details: 272 项后端测试、30 条轨迹不变量、14 道 verify 门禁（覆盖率 / 隐私 / i18n / 文档声明 / 可达性 / 构建）。
+    details: 278 项后端测试、29 项前端单测、30 条轨迹不变量、14 道 verify 门禁（覆盖率 / 隐私 / i18n / 文档声明 / 可达性 / 构建）。
 ---
 
 ::: warning 本地优先 ≠ 纯本地
 「本地优先」指**存储与密钥在本机**，不是「数据绝不出网」。一旦配置真实供应商 Key，LLM 推理会把简历、知识库片段、题目与你的作答**发给该供应商**；语音、OCR、识图、联网同理。只有不配任何 Key 的 mock 模式才完全离线（确定性演示，非真实 AI）。每次出网都写 `egress` 记录，可审计「发了什么给谁」。完整边界见 [项目介绍 · 本地与出网的边界](/guide/introduction#本地与出网的边界)。
 :::
+
+<div class="stat-strip">
+  <div class="stat"><b>278</b><span>后端测试 · 29 前端</span></div>
+  <div class="stat"><b>81%+</b><span>标题检索 recall@5</span></div>
+  <div class="stat"><b>70</b><span>张可解析的架构图</span></div>
+  <div class="stat"><b>0</b><span>云端账号依赖</span></div>
+</div>
+
+## 三条阅读路径
+
+<div class="path-grid">
+  <a class="path-card" href="./guide/quickstart.html">
+    <span class="path-kicker">动手</span>
+    <strong>15 分钟跑起来</strong>
+    <em>安装 → 建 Profile → 配 Key → 做完一场</em>
+  </a>
+  <a class="path-card" href="./architecture/full-flow.html">
+    <span class="path-kicker">读懂</span>
+    <strong>端到端全流程</strong>
+    <em>每个 Agent 做什么、写了哪些事件</em>
+  </a>
+  <a class="path-card" href="./research.html">
+    <span class="path-kicker">判断</span>
+    <strong>实测与取舍</strong>
+    <em>检索质量、模型选择、被否决的方案</em>
+  </a>
+</div>
 
 ## 系统一览
 

@@ -554,3 +554,222 @@ body {
   width: 720px;
   max-width: 720px;
 }
+/* ============================================================
+   Figure captions · 图示标题
+   ============================================================
+   用法：mermaid 块后紧跟 <p class="fig-cap">图 N · 标题</p>
+   `:has()` 把卡片与图注并成一个整体（上圆角、下圆角分属两块）。 */
+.vp-doc .mermaid-diagram:has(+ .fig-cap) {
+  margin-bottom: 0;
+  border-bottom-color: transparent;
+  border-bottom-left-radius: 0;
+  border-bottom-right-radius: 0;
+}
+.vp-doc p.fig-cap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 1.8rem;
+  padding: 9px 16px 10px;
+  border: 1px solid var(--vp-c-border);
+  border-top: 1px dashed var(--vp-c-divider);
+  border-radius: 0 0 16px 16px;
+  background: linear-gradient(180deg, color-mix(in srgb, var(--vp-c-brand-soft) 42%, transparent), transparent);
+  color: var(--vp-c-text-2);
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1.5;
+}
+.vp-doc p.fig-cap::before {
+  content: '图';
+  display: inline-grid;
+  place-items: center;
+  flex: 0 0 auto;
+  width: 20px;
+  height: 20px;
+  border-radius: 6px;
+  background: var(--vp-c-brand-2);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+}
+.vp-doc p.fig-cap::after {
+  content: '点击图放大';
+  margin-left: auto;
+  padding: 2px 8px;
+  border: 1px solid var(--vp-c-border);
+  border-radius: 999px;
+  color: var(--vp-c-text-3);
+  font-size: 11px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+/* ============================================================
+   Stat strip · 指标条（首页与指南共用）
+   ============================================================ */
+.stat-strip {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 12px;
+  margin: 1.4rem 0 1.6rem;
+}
+.stat-strip .stat {
+  padding: 14px 16px;
+  border: 1px solid var(--vp-c-border);
+  border-radius: 14px;
+  background: linear-gradient(180deg, var(--vp-c-bg-elv), var(--vp-c-bg-soft));
+}
+.stat-strip .stat b {
+  display: block;
+  font-size: 22px;
+  line-height: 1.15;
+  font-variant-numeric: tabular-nums;
+  background: linear-gradient(120deg, var(--vp-c-brand-2), var(--vp-c-brand-3));
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+.stat-strip .stat span {
+  display: block;
+  margin-top: 4px;
+  color: var(--vp-c-text-3);
+  font-size: 12px;
+}
+
+/* ============================================================
+   Mermaid 视觉增强：节点、边、标签
+   ============================================================ */
+:is(.mermaid-diagram, .dg-lb-stage) svg .node rect,
+:is(.mermaid-diagram, .dg-lb-stage) svg .node polygon,
+:is(.mermaid-diagram, .dg-lb-stage) svg .node circle {
+  rx: 10px;
+  filter: drop-shadow(0 1px 1px rgba(16, 24, 40, 0.06));
+}
+:is(.mermaid-diagram, .dg-lb-stage) svg .nodeLabel {
+  font-weight: 550;
+  letter-spacing: 0.01em;
+}
+:is(.mermaid-diagram, .dg-lb-stage) svg .edgePath path,
+:is(.mermaid-diagram, .dg-lb-stage) svg path.flowchart-link {
+  stroke-width: 1.6px;
+}
+:is(.mermaid-diagram, .dg-lb-stage) svg .cluster rect {
+  rx: 14px;
+}
+:is(.mermaid-diagram, .dg-lb-stage) svg .cluster-label .nodeLabel {
+  font-weight: 650;
+  letter-spacing: 0.02em;
+  text-transform: none;
+}
+:is(.mermaid-diagram, .dg-lb-stage) svg .edgeLabel {
+  font-size: 12px;
+}
+
+/* ---------- Sequence notes & actors ---------- */
+/* Mermaid paints notes pale yellow (#EDF2AE) — the one colour that appears nowhere else in
+   this palette. The rect carries class="note" itself, not a child. */
+:is(.mermaid-diagram, .dg-lb-stage) svg rect.note {
+  fill: #eef0ff !important;
+  stroke: #c7cdf5 !important;
+  rx: 8px;
+}
+:is(.mermaid-diagram, .dg-lb-stage) svg text.noteText,
+:is(.mermaid-diagram, .dg-lb-stage) svg text.noteText tspan {
+  fill: #3b4166 !important;
+}
+/* Actor boxes ship mid-grey; give them the same paper tone as every other card. */
+:is(.mermaid-diagram, .dg-lb-stage) svg rect.actor {
+  fill: #f3f4fb !important;
+  stroke: #d8dcf0 !important;
+  rx: 10px;
+}
+:is(.mermaid-diagram, .dg-lb-stage) svg text.actor > tspan {
+  fill: #2b3152 !important;
+  font-weight: 600;
+}
+.dark :is(.mermaid-diagram, .dg-lb-stage) svg rect.note {
+  fill: #1b2340 !important;
+  stroke: #33406b !important;
+}
+.dark :is(.mermaid-diagram, .dg-lb-stage) svg text.noteText,
+.dark :is(.mermaid-diagram, .dg-lb-stage) svg text.noteText tspan {
+  fill: #cbd3ea !important;
+}
+.dark :is(.mermaid-diagram, .dg-lb-stage) svg rect.actor {
+  fill: #1a2138 !important;
+  stroke: #313a5c !important;
+}
+.dark :is(.mermaid-diagram, .dg-lb-stage) svg text.actor > tspan {
+  fill: #cfd6ea !important;
+}
+
+/* Screenshot blocks: framed like diagrams, captioned the same way. */
+.vp-doc p:has(> img:only-child) {
+  margin: 1.5rem 0 0;
+}
+.vp-doc p:has(> img:only-child) img {
+  display: block;
+  width: 100%;
+  border: 1px solid var(--vp-c-border);
+  border-radius: 16px;
+  box-shadow: 0 24px 48px -32px rgba(16, 24, 40, 0.45);
+}
+.vp-doc p:has(> img:only-child):has(+ .fig-cap) img {
+  border-bottom-left-radius: 0;
+  border-bottom-right-radius: 0;
+  border-bottom-color: transparent;
+}
+
+/* ---------- Reading paths (home) ---------- */
+.path-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 14px;
+  margin: 1.4rem 0 2rem;
+}
+.path-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 16px 18px;
+  border: 1px solid var(--vp-c-border);
+  border-radius: 16px;
+  background: linear-gradient(180deg, var(--vp-c-bg-elv), var(--vp-c-bg-soft));
+  text-decoration: none !important;
+  transition: transform 0.18s ease, border-color 0.18s ease, box-shadow 0.18s ease;
+}
+.path-card:hover {
+  transform: translateY(-2px);
+  border-color: color-mix(in srgb, var(--vp-c-brand-2) 45%, var(--vp-c-border));
+  box-shadow: 0 18px 36px -28px rgba(79, 70, 229, 0.6);
+}
+.path-card .path-kicker {
+  display: inline-block;
+  width: fit-content;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: var(--vp-c-brand-soft);
+  color: var(--vp-c-brand-1);
+  font-size: 11px;
+  font-weight: 650;
+}
+.path-card strong {
+  color: var(--vp-c-text-1);
+  font-size: 15px;
+  font-weight: 650;
+}
+.path-card em {
+  color: var(--vp-c-text-3);
+  font-size: 12.5px;
+  font-style: normal;
+}
+/* Home feature cards: a little lift so they read as cards, not paragraphs. */
+.VPFeature {
+  transition: transform 0.18s ease, border-color 0.18s ease, box-shadow 0.18s ease;
+}
+.VPFeature:hover {
+  transform: translateY(-2px);
+  border-color: color-mix(in srgb, var(--vp-c-brand-2) 40%, var(--vp-c-border)) !important;
+  box-shadow: 0 20px 40px -30px rgba(79, 70, 229, 0.55);
+}

@@ -40,12 +40,39 @@ features:
     details: Reindex runs ONNX in a dedicated worker while the main thread awaits a completion message; a 4000-chunk benchmark shows a 43 ms max pause — SSE and live interviews keep responding.
   - icon: 🧪
     title: Engineering gates
-    details: 272 backend tests, 30 trajectory invariants, and 14 verify gates (coverage / privacy / i18n / doc claims / accessibility / build).
+    details: 278 backend tests, 29 web unit tests, 30 trajectory invariants, and 14 verify gates (coverage / privacy / i18n / doc claims / accessibility / build).
 ---
 
 ::: warning Local-first ≠ fully offline
 "Local-first" means **storage and keys stay on your machine** — not "data never leaves". Once you configure a real provider key, LLM inference sends your resume, KB chunks, questions and answers **to that provider**; voice, OCR, vision and web tools likewise. Only the keyless mock mode is fully offline (deterministic demo, not real AI). Every egress is recorded in the `egress` ledger, so "what was sent to whom" is auditable. See the full boundary in [Introduction · What stays local, what leaves](/en/guide/introduction#what-stays-local-what-leaves).
 :::
+
+<div class="stat-strip">
+  <div class="stat"><b>278</b><span>backend tests · 29 web</span></div>
+  <div class="stat"><b>81%+</b><span>heading recall@5</span></div>
+  <div class="stat"><b>70</b><span>parsed diagrams</span></div>
+  <div class="stat"><b>0</b><span>cloud accounts</span></div>
+</div>
+
+## Three reading paths
+
+<div class="path-grid">
+  <a class="path-card" href="./en/guide/quickstart.html">
+    <span class="path-kicker">Build</span>
+    <strong>Running in 15 minutes</strong>
+    <em>install → profile → key → first interview</em>
+  </a>
+  <a class="path-card" href="./en/architecture/full-flow.html">
+    <span class="path-kicker">Understand</span>
+    <strong>End-to-end flow</strong>
+    <em>what each Agent does, which events it writes</em>
+  </a>
+  <a class="path-card" href="./en/research.html">
+    <span class="path-kicker">Judge</span>
+    <strong>Measurements & trade-offs</strong>
+    <em>retrieval quality, model choice, rejected designs</em>
+  </a>
+</div>
 
 ## System at a glance
 

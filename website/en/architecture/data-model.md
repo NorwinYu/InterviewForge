@@ -54,3 +54,37 @@ Key designs:
 - **Payload retention**: lineage raw text is trimmed past its window while graph and ledger rows remain — the provenance chain stays intact, disk stays bounded.
 - **Session retention**: `retention_overrides` exempts individual sessions; cleanup previews before confirming, and the confirmed count must equal the previewed count (a changed plan returns 409 asking for a re-preview).
 - **Backup**: per-Profile bundles of app.db / lineage.db plus directory files; on restore, an undecryptable token secret is re-minted (see [Auth & Security](/en/architecture/auth-security)).
+
+
+## Structure at a glance
+
+```mermaid
+flowchart TB
+  subgraph sys["system.db (machine)"]
+    P["profiles"]
+    M["models"]
+    ST["settings"]
+  end
+  subgraph shared["shared.db (cross-profile)"]
+    SC["shared_collections"]
+    SD["shared_documents"]
+    SV["shared_doc_versions"]
+    SA["shared_acl"]
+  end
+  subgraph prof["profiles/(id)/"]
+    APP["app.db<br/>sessions · events · runs · topics<br/>memory · usage · review"]
+    LIN["lineage.db<br/>calls · claims · citations<br/>nodes · edges · payloads"]
+  end
+  P --> APP
+  P --> LIN
+  P -.reads.-> SC
+  APP -.cites.-> LIN
+  classDef sysdb fill:#f59e0b1a,stroke:#f59e0b,stroke-width:1.5px
+  classDef shdb fill:#8b5cf61a,stroke:#8b5cf6,stroke-width:1.5px
+  classDef pdb fill:#6366f126,stroke:#6366f1,stroke-width:1.5px
+  class P,M,ST sysdb
+  class SC,SD,SV,SA shdb
+  class APP,LIN pdb
+```
+
+<p class="fig-cap">Figure 1 · Four databases: machine scope, shared scope, one pair per profile</p>

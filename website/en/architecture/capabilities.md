@@ -45,3 +45,31 @@ Billing chars (`billingChars`): **CJK characters count as 2**, others as 1; per-
 ## Egress boundary
 
 All capability calls are recorded via capability routes (`capability_routes`) and the egress ledger (`egress`): who, when, to which target, at what cost. **Local-first ≠ purely local**: capabilities with cloud keys configured do egress; without them a local engine runs or the call returns an explicit 4xx/5xx — never fabricated results. See [Auth & Security](/en/architecture/auth-security) and [Providers & Routing](/en/architecture/providers).
+
+
+## Structure at a glance
+
+```mermaid
+flowchart LR
+  ENG["Engine / routes / tools"] --> TTS & ASR & OCR & WEB & MCP
+  subgraph cap["Capability layer"]
+    TTS["TTS"]:::c
+    ASR["ASR"]:::c
+    OCR["OCR / vision"]:::c
+    WEB["Web search / fetch"]:::c
+    MCP["MCP tools"]:::c
+  end
+  TTS --> LOCAL["Local engine"]
+  ASR --> CLOUD["DeepSeek ASR"]
+  OCR --> CLOUD2["Cloud vision"]
+  WEB --> SEARCH["Search service"]
+  MCP --> EXT["External MCP server"]
+  CLOUD --> EG[("egress log")]
+  CLOUD2 --> EG
+  SEARCH --> EG
+  classDef c fill:#6366f126,stroke:#6366f1,stroke-width:1.5px
+  classDef LOCAL fill:#10b9811a,stroke:#10b981,stroke-width:1.5px
+  classDef EG fill:#f59e0b1a,stroke:#f59e0b,stroke-width:1.5px
+```
+
+<p class="fig-cap">Figure 1 · One capability layer, each capability choosing its engine and egress</p>

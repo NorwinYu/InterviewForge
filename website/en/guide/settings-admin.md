@@ -1,61 +1,114 @@
 # Settings & Admin
 
-This page covers day-to-day configuration: providers and capability routes, local model downloads, retention, backups, and the Admin console.
+Settings has six tabs that do not overlap — **general / models / voice / extensions / retention / data** — plus a separate admin console. This page is organised by *why you would open them*.
 
-## Providers & Capability Routes
+## The configuration surface
 
-The Providers page manages Keys and **capability routes** — who executes each capability. This is the most important switch in the product.
+```mermaid
+flowchart LR
+  subgraph p["Profile scope (only you)"]
+    S1["General<br/>language · theme · shortcuts"]
+    S2["Models<br/>download source · local ONNX"]
+    S3["Voice<br/>ASR · TTS · recordings"]
+    S4["Retention<br/>payload / debug / recordings / sessions"]
+    S5["Data<br/>export · restore · reindex"]
+  end
+  subgraph g["System scope (admin)"]
+    A1["Providers & routes"]
+    A2["Model catalog / install"]
+    A3["Budget & usage"]
+    A4["Device tokens · audit"]
+    A5["Jobs & runtime probes"]
+  end
+  S1 --> DB[("profiles/<id>/app.db")]
+  S4 --> DB
+  A1 --> SYS[("system.db")]
+  A2 --> SYS
+  classDef prof fill:#6366f126,stroke:#6366f1,stroke-width:1.5px
+  classDef admin fill:#f59e0b1a,stroke:#f59e0b,stroke-width:1.5px
+  class S1,S2,S3,S4,S5 prof
+  class A1,A2,A3,A4,A5 admin
+```
 
-- **Keys**: stored on this machine encrypted with AES-256-GCM. The API only ever returns `hasKey`; plaintext is unrecoverable. Key rotations keep a history.
-- **Capability routes**: three chat tiers (cheap / fast / strong), embedding, rerank, ASR, TTS, OCR, web search, and web fetch — each switchable individually. Every route shows its locality (local · free / cloud · billed / not configured), so what leaves the machine is visible at a glance.
-- **What mock means**: a route pointing at mock uses the **offline deterministic model** — the workflow really executes, but it is not real AI. Hence the "configured a Key but nothing changed" trap: **when a Key exists but chat routes still point at mock, the UI says so explicitly**. Switch the routes to a real provider for real calls.
-- **Probe**: test provider connectivity before switching, instead of finding out mid-interview.
+<p class="fig-cap">Figure 1 · Profile-scoped settings versus system-scoped settings</p>
 
-## Settings Page
+## Providers and routing
 
-Settings has six tabs:
-
-| Tab | Manages |
+| Concept | Meaning |
 | --- | --- |
-| General & UI | Theme, interface preferences |
-| Retention | Per-category retention periods and overrides; daily automatic cleanup |
-| Local Models | Download queue and activation for embedding / voice models (next section) |
-| Voice & Recording | TTS read-aloud switch, recording settings; the "don't remind me again" choice resets here |
-| Data & Backup | Export / import the full-site backup (tar.gz), covering sessions, resumes, documents, reports, and lineage; import is a complete round-trip |
-| Skills & MCP | Skill directories loaded by the host; adding / removing MCP servers and toggling their tools |
+| Provider | base URL + protocol (deepseek / anthropic / OpenAI-compatible) + an encrypted key |
+| Capability route | one provider and model per capability (fast chat, strong chat, ASR, TTS, vision, OCR, search) |
+| Service override | a session can pin `chatService` to a specific model |
+| Fallback | a provider that fails **before emitting any token** falls back to the local mock, recorded as `provider.fallback` |
 
-### Local Model Downloads
+::: warning Fallback is never silent
+Once tokens have streamed, the system does **not** fall back — that would append mock text after a real answer.
+A mid-stream failure says exactly how many characters arrived and that the question was not scored.
+:::
 
-- **Recommended models** install with one click into the download queue; manual model URLs are supported too.
-- The **download source** switches between "Official" and "China mirror" — the mirror uses hf-mirror addresses and takes effect immediately.
-- Downloads support **pause and resume**; files land in the machine-level model directory, shared by all Profiles.
-- After a vector model finishes downloading, click "Activate", then **reindex on the Knowledge page** — only then does semantic retrieval actually use it.
+## Models
 
-## Admin Console
+- **Download source**: Hugging Face or a mirror — a real setting, applied at install time.
+- **Local models** live in `~/.interviewforge/models/<id>/`; enabling writes `ifg-embed.json` (including pooling).
+- **Reindex** runs as a background job in a worker thread; progress is visible and the main thread stays free.
 
-Visible to the admin role; manages machine-wide data:
+| Model | Dims | Size | When |
+| --- | --- | --- | --- |
+| bge-small-zh-v1.5 (default) | 512 | ≈25 MB | everyday retrieval; limited on hard paraphrases |
+| bge-base-zh-v1.5 (optional) | 768 | ≈110 MB | better semantics, ~6x the reindex cost |
 
-- **Overview & stats**: machine-wide usage; audit records filterable by all / Profile / provider / system.
-- **Profile management**: add Profiles (member / admin roles), edit name and **target position**, reset PIN, rotate or revoke tokens, delete a Profile (directory and databases removed together). Note: **you cannot delete yourself here**; deleting the current Profile happens under Settings, which requires the PIN again.
-- **System settings**: machine-wide switches such as the model download source (official / China mirror).
-- **Retention & jobs**: retention cleanup runs daily and can be triggered manually with history; failed jobs can be retried.
-- **Runtime info**: version, data directory, health.
+Changing the model requires a rebuild, and the UI reports `mismatch` until then — **same width with a different pooling counts as stale**, which a width check cannot see.
 
-New Interview has no "position" field — the **long-term position target is edited in the Admin Profile details**; per-session job requirements go in New Interview's "Target JD".
+## Voice
 
-## Budget & Usage
+- **ASR**: DeepSeek `/v1/tools/asr` (audio leaves the machine); off means keyboard only.
+- **TTS**: synthesises only when you press read-aloud; leaving the room stops playback and revokes blob URLs.
+- **Recordings**: stored locally, cleaned by retention (30 days by default), deleted with the session.
 
-- Each session can set a budget; when exhausted, the session cannot continue and the UI says so explicitly.
-- Usage pages and APIs record cost and egress detail: every outbound call leaves a record, auditable as "what was sent to whom".
+## Retention
 
-## Data & Security Quick Reference
+| Category | Default | Content |
+| --- | --- | --- |
+| Full call payloads | 90 days | prompts, outputs, thinking (lineage.db) |
+| Debug events | 90 days | `audience=debug` |
+| Topic snapshots | forever | heatmap and profile reconstruction |
+| Web snapshots | forever | fetched text (title, URL, hash kept) |
+| Recordings | 30 days | local files |
+| Exports | 30 days | background exports |
+| **Sessions** | **off** | completed sessions older than N days; **locked and running sessions are never touched** |
 
-| Item | Behavior |
+Cleanup happens two ways:
+
+1. **Daily job** applies the policy (`retention.daily`).
+2. **Manual cleanup previews first**: the dialog lists candidate titles, dates, scores and estimated size, plus
+   locked/running counts. The confirmed number must match the preview, otherwise the server returns `409 plan_changed` —
+   a dialog left open while a session completed must not delete a different set.
+
+## Data
+
+- **Export**: whole-database tarball via a `VACUUM INTO` snapshot (consistent without a WAL checkpoint), streamed rather than buffered.
+- **Restore**: schema version and integrity are checked before anything moves, then the directory is swapped atomically with rollback. The CLI refuses to overwrite while a Host holds the databases open.
+- **Reindex** and **cleanup** as described above.
+
+## Device tokens
+
+Profile tokens are paginated and revocable:
+
+- Pagination is not cosmetic — shipping every device token to the client widens the token surface to every page that renders it.
+- Revocation takes effect immediately (validated per request, not cached).
+
+## Admin console
+
+| Panel | What you can do |
 | --- | --- |
-| Profile isolation | Each Profile has its own database directory; mutually invisible |
-| PIN | scrypt with per-profile salt |
-| Server exposure | Binds `127.0.0.1` only |
-| Backup | Export tar.gz; importing into an empty directory restores everything (including the PIN) |
-| Legacy upgrades | Missing columns / tables are repaired on startup, data preserved |
+| Overview | profile count, session count, storage (shows `—` when disk capacity is unknown, never NaN) |
+| Jobs | trigger retention/inbox jobs, inspect recent runs |
+| Runtime probes | live checks for databases, models, embeddings, providers |
+| Usage & budget | per-profile spend, cap, exceeded state |
+| Audit | setting changes, model activation, job runs |
 
-For the full mechanisms see [Auth & Security](/en/architecture/auth-security) and [Operations & Data](/en/reference/operations).
+## Next
+
+- [Layers & Modules](/en/architecture/overview)
+- [Decisions & Benchmarks](/en/research)
+- [Operations & Data](/en/reference/operations)

@@ -1,63 +1,134 @@
 # Quick Start
 
-Run InterviewForge locally. All data stays on your machine; no cloud service is required.
+Goal: get running locally and complete the loop — **import material → create a Profile → add a key → finish one interview → read the report**.
 
-## Prerequisites
+<div class="stat-strip">
+  <div class="stat"><b>Node 20+</b><span>with pnpm 9</span></div>
+  <div class="stat"><b>8787</b><span>Agent Host</span></div>
+  <div class="stat"><b>5173</b><span>Vite dev server</span></div>
+  <div class="stat"><b>0</b><span>cloud accounts</span></div>
+</div>
 
-- **Node.js ≥ 20**
-- **pnpm** (version pinned by `package.json#packageManager`, so CI matches local)
-- A native build toolchain: `better-sqlite3` and `onnxruntime` need compilation (built-in on macOS; Linux needs `build-essential` + `python3`)
+## 0 · Prerequisites
 
-## Install
+| Item | Requirement | Notes |
+| --- | --- | --- |
+| Node.js | ≥ 20 | native ESM and `--import tsx` |
+| pnpm | ≥ 9 | the repo is a two-package workspace |
+| Python 3 | optional | without it, code questions use Pyodide |
+| C++ / Java | optional | needed to compile and run those languages |
 
-```bash
-pnpm install        # postinstall runs setup-sqlite to prepare native deps
-```
-
-## Run
-
-Two processes: the server (Hono, `127.0.0.1:8787`) and the frontend (Vite, `:5178`).
-
-```bash
-pnpm server         # start the Agent Host; also serves dist/ in production
-pnpm dev            # in another terminal, start the frontend dev server
-```
-
-Or bring up both with one command:
+## 1 · Install and start
 
 ```bash
-pnpm dev:all
+pnpm install          # also verifies that SQLite FTS5 is available
+pnpm dev:all          # Host on :8787 and the UI on :5173
 ```
 
-Open `http://127.0.0.1:5178`. The server binds only to loopback and is not exposed externally.
-
-## First use
-
-1. **Create a profile**: set a PIN. Each profile has its own `profiles/<id>/{app,lineage}.db`; data is isolated.
-2. **Download a local embedding model** (optional but recommended): from the Models page, with HF → mirror fallback and resumable downloads; once installed it auto-registers into the vector catalog. Without a local model, retrieval uses the FTS5 lexical leg and still works.
-3. **Configure provider keys**: enter the keys needed for LLM / voice / OCR on the Providers page (encrypted at rest with AES-256-GCM).
-   - **Note**: when a key is set but a capability route still points at mock, the UI says so explicitly — switch the route to a real provider to actually call it.
-4. **Import knowledge / resume**: URL, file or inbox import; heading-less PDF resumes are structured by a model (merged, not overwritten).
-5. **Start an interview**: first question up front, the rest filled in background; per-question scoring after each answer, ending in a traceable report.
-
-The full path after setup — configuring difficulty and interviewer style, running code on coding questions, answering by voice, reading the report — is in [An Interview, End to End](/en/guide/interview-flow).
-
-## Verify the install
+Backend only:
 
 ```bash
-pnpm ifg doctor --strict    # health: deps, data dir, native modules
-pnpm run verify             # run all 14 gates (see "Testing & Gates")
+pnpm server           # tsx server/index.ts
+pnpm ifg doctor       # Profile / KB / models / ASR / code toolchain / providers
 ```
 
-## Common scripts
+::: tip What the first boot creates
+The Host creates `~/.interviewforge/` with `system.db` (profiles, models, settings), `shared.db` (shared library)
+and one directory per Profile: `profiles/<id>/{app.db,lineage.db}`. Business data and lineage are **physically separate** —
+cross-profile reads fail at the storage layer, not merely at the API.
+:::
 
-| Command | Purpose |
+## 2 · Create a Profile and a PIN
+
+Open <http://127.0.0.1:5173> and follow the onboarding:
+
+- The PIN is **4–8 digits** and unlocks a profile token (12 h by default, `IFG_PROFILE_TOKEN_TTL_HOURS`).
+- PINs are compared through HMAC; they are not stored in clear. A forgotten PIN is reset by an admin.
+- Profiles cannot see each other: the Host trusts only the profile id inside the signed token.
+
+## 3 · Import material
+
+Three entry points, one index:
+
+```mermaid
+flowchart LR
+  A["Inbox<br/>inbox/*.md"] --> S
+  B["Upload<br/>Markdown / TXT"] --> S
+  C["URL / PDF / screenshot<br/>OCR optional"] --> S
+  S["Structure-aware split<br/>by heading level"] --> T["chunks<br/>+ heading path"]
+  T --> F["FTS5 BM25<br/>heading weight 10x"]
+  T --> V["Vectors<br/>bge ONNX 512d"]
+  F --> R["Retrieval: lexical first<br/>vector only when weak"]
+  V --> R
+  T --> TP["Topic extraction<br/>merge / hierarchy"]
+  classDef ingest fill:#8b5cf61a,stroke:#8b5cf6,stroke-width:1.5px
+  classDef index fill:#6366f126,stroke:#6366f1,stroke-width:1.5px
+  classDef use fill:#10b9811a,stroke:#10b981,stroke-width:1.5px
+  class A,B,C ingest
+  class S,T,F,V index
+  class R,TP use
+```
+
+<p class="fig-cap">Figure 1 · Import → split → two indexes → retrieval and topics</p>
+
+Chunking (`splitMarkdown`) splits on `#`–`####` and keeps the full heading path (`document › section`), so
+"find the section titled X" is an exact, satisfiable query. Chunk ids are **monotonic and never reused**.
+
+## 4 · Configure a provider (for real AI)
+
+Under Providers & Keys:
+
+| Item | Notes |
 | --- | --- |
-| `pnpm dev` / `pnpm server` | frontend / server |
-| `pnpm build` | typecheck + frontend build to `dist/` |
-| `pnpm test` | backend + frontend tests |
-| `pnpm run eval` | 30 trajectory invariants |
-| `pnpm perf` | build-output load baseline (see Operations) |
-| `pnpm ifg …` | CLI: `doctor` / `sessions` / `kb` / `verify` / `export` / `import` etc. |
+| DeepSeek key | one key drives chat, ASR, TTS, search and vision/OCR |
+| Capability routes | each capability picks a provider and model; unset falls back to the local mock |
+| Budget | profile cap plus per-session cap; checked again after every billable call |
 
-The data directory defaults to `~/.interviewforge`. Backup, migration and retention are covered in [Operations & Data Layout](/en/reference/operations).
+::: warning The mock is not AI
+Without a key the system runs a deterministic local mock: useful for exercising the pipeline and the tests,
+**not** a model. Reports say whether the run was mock-based; do not read mock output as feedback.
+:::
+
+## 5 · Install an embedding model (recommended)
+
+Settings → Models → install `bge-small-zh` (≈25 MB) → enable → **rebuild the index**.
+
+- The rebuild runs in a **worker thread**: the event loop stays free, SSE and live interviews keep responding,
+  and the page shows progress.
+- Enabling writes `ifg-embed.json` (including the pooling mode), so an index can never be silently wrong because
+  two models share a width but not a pooling.
+- Switching model or pooling changes the index fingerprint and the UI asks for a rebuild.
+
+## 6 · Run your first interview
+
+1. New interview → mix, difficulty, style → topics → review the egress list → start.
+2. Answer by text, voice, screenshot or code (code questions must actually run).
+3. End → scoring → report → re-score into v+1 if you disagree.
+
+Details: [An Interview, End to End](/en/guide/interview-flow).
+
+## Troubleshooting
+
+| Symptom | Cause and fix |
+| --- | --- |
+| `pnpm install` reports FTS5 unavailable | `better-sqlite3` build failed; `pnpm setup:sqlite` |
+| The page spins forever | Host not running or wrong port; check `pnpm server` and 8787 |
+| `invalid_profile_token` | expired or deleted profile; unlock again (a dead token is cleared automatically) |
+| Question generation is slow | with no key this is the mock's deterministic delay; with a key, inspect runs in the Kernel console |
+| Semantic search does nothing | no embedding model, or the model changed without a rebuild (the UI reports `mismatch`) |
+| Code questions fail to run | missing interpreter/compiler; `pnpm ifg doctor` lists all four |
+
+## Where the data lives
+
+```
+~/.interviewforge/
+├── system.db          # profiles, models, global settings
+├── shared.db          # shared library (cross-profile, ACL)
+├── models/            # installed ONNX models + ifg-embed.json
+├── exports/           # background exports (retention applies)
+└── profiles/<id>/
+    ├── app.db         # sessions, events, topics, memory, usage
+    └── lineage.db     # calls, citations, lineage graph (separate file)
+```
+
+Backups, retention and cleanup: [Settings & Admin](/en/guide/settings-admin).

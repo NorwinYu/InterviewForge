@@ -45,3 +45,30 @@ worker 协议（`local-embed-worker.mjs`）：收 `{type:'embed', texts}` → �
 ## 评测挂钩
 
 `vectorOnly` 选项让评测 harness 单跑语义腿，与产品路径（带救援门控）分开度量，避免「门控掩盖模型差异」的误判。基准与模型选择依据见 [设计决策与基准](/research)。
+
+
+## 结构总览
+
+```mermaid
+flowchart LR
+  META["ifg-embed.json<br/>id · name · pooling"] --> SYNC & ASYNC & MAIN
+  subgraph bridges["三条执行桥"]
+    SYNC["SyncOnnxEmbedder<br/>Atomics 阻塞"]
+    ASYNC["AsyncOnnxEmbedder<br/>worker + await"]
+    MAIN["LocalOnnxEmbedder<br/>主线程 await"]
+  end
+  SYNC --> IDX["索引写入（CLI / 测试）"]
+  ASYNC --> BG["后台重建<br/>主线程不阻塞"]
+  MAIN --> Q["查询期编码"]
+  IDX --> FP["指纹：引擎 + 宽度 + 池化"]
+  BG --> FP
+  Q --> GATE{"覆盖率 ≥ 0.7"}
+  GATE -- 是 --> LEX["只走词面"]
+  GATE -- 否 --> VEC["向量救援"]
+  classDef m fill:#f59e0b1a,stroke:#f59e0b,stroke-width:1.5px
+  classDef b fill:#6366f126,stroke:#6366f1,stroke-width:1.5px
+  class META,FP m
+  class SYNC,ASYNC,MAIN,IDX,BG,Q b
+```
+
+<p class="fig-cap">图 1 · 元数据 → 执行桥 → 索引与查询</p>

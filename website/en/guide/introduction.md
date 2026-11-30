@@ -1,88 +1,96 @@
 # Introduction
 
-InterviewForge is a **local-first** AI interview studio. It combines your resume, a private knowledge base, a topic graph, voice, a code sandbox and a real Agent Kernel into **traceable, reviewable** technical-interview practice.
+InterviewForge is a **local-first, fully traceable** AI interview studio: your résumé, knowledge base and API keys stay on your machine. Reasoning leaves the machine only when you configure a provider, and every outbound call is recorded.
 
-## What it solves
+<div class="stat-strip">
+  <div class="stat"><b>8 Agents</b><span>planning · asking · scoring · coaching</span></div>
+  <div class="stat"><b>15 Tools</b><span>zod-validated, permission-tiered</span></div>
+  <div class="stat"><b>14 Gates</b><span>run on every commit</span></div>
+  <div class="stat"><b>3 Layers</b><span>claim → citation → call</span></div>
+</div>
 
-- **Questions with grounds**: generated from your resume and private knowledge base, deduplicated by topic within a session — never fabricated.
-- **Trustworthy scoring**: a judge panel takes the median; failed runs are marked `unavailable` rather than faking a score.
-- **Auditable conclusions**: every conclusion leads back to its source — call chains, citations and a lineage graph form a complete evidence chain.
-- **Storage stays local**: SQLite and local files are the only storage; keys are encrypted at rest; there is no multi-machine path and no cloud database. **But "local-first" is not "fully offline"** — with a real provider key configured, inference content egresses; see [What stays local, what leaves](#what-stays-local-what-leaves).
+## The problem it solves
 
-## System overview
+Interview practice usually ends with "I did a lot of questions" and no answer to *why the score was low*. InterviewForge turns that into three verifiable things:
+
+1. **Questions have provenance.** They come from your knowledge base and résumé, not a random question bank — every question traces back to a section.
+2. **Scores have evidence.** Each question is judged independently; key points must cite your own answer text. Claims that cannot be grounded are marked `partial` / `unsupported`.
+3. **Reviews are traceable.** Every conclusion maps to the call chain (which Agent, which call, which context) and jumps to the provenance console.
+
+![Overview](/screenshots/dashboard-light-en.png)
+
+<p class="fig-cap">Figure 0 · Overview: today's recommendation, session config, egress notice</p>
+
+## System at a glance
 
 ```mermaid
-flowchart TB
-  subgraph In["Inputs"]
-    R["Resume"]
-    KB["Private KB"]
-    TG["Topic graph"]
-    V["Voice"]
+flowchart LR
+  subgraph input["Your local material"]
+    R["Résumé"]
+    KB["Knowledge base<br/>Markdown / docs"]
+    JD["Target JD"]
   end
-  subgraph Core["Agent Kernel · 8 agents · 15 tools"]
-    K["plan · question · ask<br/>analyze · score · review"]
+  subgraph kernel["Agent Kernel (local process)"]
+    P["planner"] --> Q["question-smith"]
+    Q --> I["interviewer"]
+    I --> A["turn-analyst"]
+    A --> J["judge"]
+    J --> C["coach"]
+    C --> M["memory-curator"]
   end
-  subgraph Out["Outputs"]
-    I["Per-question interview"]
-    RP["Traceable report"]
-    M["Memory · review"]
+  subgraph out["Output"]
+    REP["Traceable report<br/>hash + HMAC"]
+    LIN["Lineage graph<br/>SAW · PRODUCED · CITES"]
   end
-  In --> Core --> Out
-  Core -.->|inference egress with a key| P["Provider<br/>LLM / voice / OCR"]
-  Core --> ST[("Local storage<br/>SQLite + files")]
+  R --> P
+  KB --> Q
+  JD --> P
+  J --> REP
+  REP --> LIN
+  M --> KB
+  classDef input fill:#8b5cf61a,stroke:#8b5cf6,stroke-width:1.5px
+  classDef kernel fill:#6366f126,stroke:#6366f1,stroke-width:1.5px
+  classDef out fill:#f59e0b1a,stroke:#f59e0b,stroke-width:1.5px
+  class R,KB,JD input
+  class P,Q,I,A,J,C,M kernel
+  class REP,LIN out
 ```
 
-## What stays local, what leaves
+<p class="fig-cap">Figure 1 · Material → Agent Kernel → report and lineage</p>
 
-**"Local-first" ≠ "purely local / fully offline".** The precise meaning: **storage and keys stay on your machine, inference egresses on demand, and everything is auditable.**
+## Three design rules
 
-- **Stays local**: all persisted data (sessions, KB, resume, reports, provenance), encrypted provider keys, the local ONNX embedding model and vectors, and code-sandbox execution. The storage layer is only SQLite + local files — no cloud database.
-- **Leaves the machine**: once a real provider key is configured, real AI capabilities send the corresponding content to that provider — this is the price of "real models". You cannot both call a cloud LLM and claim data never leaves.
-- **The only fully-offline path**: configure no key → a deterministic mock model (still performs real tool calls, interrupts and scoring, but **not real AI — demo quality**); embeddings use local ONNX or a hash fallback; TTS falls back to macOS `say`.
+### 1. Local-first, without pretending
 
-| Stage | Egresses? | Notes |
-| --- | --- | --- |
-| Data storage (sessions / KB / resume / reports / provenance) | No | SQLite + local files, no cloud database |
-| Provider keys | No | AES-256-GCM encrypted at rest; API returns only `hasKey` |
-| Vector embeddings | No | Local ONNX (or hash fallback); only the one-time model download needs network |
-| Code sandbox | No | Local process, seatbelt denies network |
-| **LLM chat / scoring / planning / questions / coach** | **Yes (with a key)** | Prompt includes resume, KB chunks, questions, your answers — sent to the provider |
-| Resume structuring / topic naming | **Yes (with a key)** | Resume text / topic names sent to the provider (topic naming never sends body text) |
-| Voice TTS / ASR | **Yes (with a key)** | Text / audio sent to the provider |
-| OCR / vision | **Yes (when cloud opted-in)** | Files / images sent to the provider; local path by default |
-| Web search / fetch | **Yes (when enabled)** | Queries / URLs sent to the provider |
-| Keyless mock mode | No | Deterministic offline model, demo quality, not real AI |
+"Local-first" means **storage and keys live on your machine**, not that nothing ever leaves it. Once a real provider key is configured, LLM inference sends résumé text, KB chunks, questions and your answers **to that provider**; voice, OCR, vision and web search behave the same way. Only the keyless mock mode is fully offline — and the mock is a deterministic harness, **not** a model.
 
-**Transparent & auditable**: every egress writes an `egress` record (what, to whom, billed how much), queryable via `/egress` and `/usage`. The new-interview page shows an egress notice stating which providers a session will call. See [Provenance & Storage](/en/architecture/provenance-storage).
+Every outbound call is recorded in `egress`, so "what was sent to whom" is auditable. The last step of session setup lists exactly what will leave the machine.
 
-> In one line: **data is stored on your machine, but whichever LLM you configure receives the inference content.** For fully offline, configure no key (accept mock demo quality), or point capability routes at a locally-deployed model endpoint.
+### 2. Deterministic shell, model judgement inside
 
-## Core capabilities
+Flow control, budgets, round closing and state transitions are **code**. The model only answers questions that need judgement — "was this answer explored far enough", "how good was it". Practical consequences:
 
-| Capability | Description |
+- the same input produces the same flow behaviour, even if you swap models;
+- a failure can be localised to "the flow was wrong" or "the model judged wrong";
+- cost is predictable, because the model cannot silently add a round.
+
+### 3. Every number is traceable
+
+A conclusion travels **claim → citation → call → payload**. The report signature covers that chain; changing anything breaks the hash. That is what "report hash + HMAC signature" is for: after export you can verify it yourself.
+
+## Boundaries
+
+| It does | It does not |
 | --- | --- |
-| Sessions / interviews | First question up front, the rest filled in background; pause / resume; per-question scoring; checkpoint replay |
-| Knowledge base | Structure-aware chunking; FTS5 + local-vector hybrid retrieval; URL / file / inbox import; eval sets with recall/MRR |
-| Topic graph | Extract from headings → normalize & cluster → merge suggestions awaiting confirmation; technical topics vs project narratives |
-| Resume | PDF / DOCX / MD / TXT parsing; heading-less PDFs structured by a model (merged, not overwritten); version compare & activate |
-| Voice | TTS / ASR only via real providers; a missing key errors explicitly, never fakes text |
-| Code sandbox | Process group + seatbelt (no network, no data-dir access); four languages; Pyodide in an isolated subprocess |
-| Memory / review | Post-session facts & reflections; spaced repetition; wrong-book; heatmap |
-| Provenance | outbox → projection; SAW / PRODUCED / CITES; citation verification; report hash + HMAC |
+| Local hybrid retrieval (lexical + vector), topic extraction and hierarchy | Replace the pressure of a real interview |
+| Per-question scoring with citations and citation verification | Guarantee agreement with a human interviewer |
+| Real code execution (Python / JS / C++ / Java) | Arbitrary languages and dependencies |
+| ASR, TTS, vision, web search | Run a real LLM fully offline |
+| Report versioning, re-scoring, signature verification | Cloud collaboration or multi-user live sessions |
 
-## Design principles
+## Where to read next
 
-1. **No fake UI / preset values.** Every number comes from a real run — without a key it uses a deterministic mock model, but still performs real tool calls, interrupts and scoring (see [What stays local, what leaves](#what-stays-local-what-leaves)); when a key is set but a route still points at mock, the UI must say so.
-2. **Structure, not snapshots.** Docs record invariants; runtime data is returned live — transcribed numbers always drift.
-3. **Isolation is measured.** Cross-profile reads returning 404, and profile deletion removing the whole directory, are verified behaviors, not claims.
-4. **Decisions are documented.** Key design decisions and measured benchmarks are recorded in [Architecture](/en/architecture/overview) and [Design Rationale](/en/research); docs stay in sync with the implementation.
-
-## Tech stack
-
-- **Frontend**: React 19 + Vite 6, 16 screens, compile-time i18n (`__t` / `__tf`), bilingual Chinese/English.
-- **Server**: Hono (bound to `127.0.0.1:8787`), better-sqlite3 (WAL + FTS5), per-profile `app.db` / `lineage.db`.
-- **Agents**: a custom Kernel — 8 agents · 15 tools (zod-validated) · append-only event log · checkpoints · interrupts · provenance.
-- **Models**: local ONNX embeddings (worker bridge); LLM / voice / OCR / web via configurable providers, keys encrypted with AES-256-GCM.
-- **Engineering**: 272 backend tests + 30 trajectory invariants + 14 `verify` gates.
-
-Next: [Quick Start](/en/guide/quickstart) to actually run it locally.
+- **Get it running** → [Quick Start](/en/guide/quickstart)
+- **What happens when you click** → [An Interview, End to End](/en/guide/interview-flow)
+- **How the code is layered** → [Layers & Modules](/en/architecture/overview)
+- **Measurements and trade-offs** → [Decisions & Benchmarks](/en/research)

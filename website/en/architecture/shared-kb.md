@@ -53,3 +53,35 @@ Every write action lands in `shared_audit`: `reindex` / `sync` / `acl.update` / 
 ## Index consistency
 
 The shared library indexes **only the current version**: import deletes old chunks and rebuilds FTS and vectors; rebuilds can run as background jobs (see [Background Reindex](/en/architecture/reindex)), with audit detail distinguishing sync vs background paths.
+
+
+## Structure at a glance
+
+```mermaid
+flowchart TB
+  U["Retrieval request"] --> ACL
+  subgraph sh["Shared library (cross-profile)"]
+    ACL["shared_acl<br/>use / edit / admin"]
+    SD["shared_documents"]
+    SV["shared_doc_versions"]
+    SCh["shared_chunks"]
+  end
+  subgraph own["Private library (per profile)"]
+    PD["kb_documents"]
+    PC["kb_chunks"]
+  end
+  ACL -- allowed --> SCh
+  ACL -- denied --> DROP["collection invisible"]
+  U --> PC
+  PC --> MERGE["merge the two legs by weight"]
+  SCh --> MERGE
+  MERGE --> HITS["hits, shared ones labelled by origin"]
+  classDef ownc fill:#6366f126,stroke:#6366f1,stroke-width:1.5px
+  classDef shc fill:#8b5cf61a,stroke:#8b5cf6,stroke-width:1.5px
+  classDef deny fill:#f43f5e1a,stroke:#f43f5e,stroke-width:1.5px
+  class PD,PC ownc
+  class ACL,SD,SV,SCh shc
+  class DROP deny
+```
+
+<p class="fig-cap">Figure 1 · Private and shared libraries: separate tables, merged at retrieval under ACL</p>

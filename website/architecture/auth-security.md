@@ -47,3 +47,26 @@ payload = { sub, iat, exp, jti, ver }
 ## 审计
 
 三条审计线互不替代：系统级 `audit`（admin 动作、Key 轮换、Profile 增删）、共享库 `shared_audit`（逐动作）、工具级 `tool_calls` + `tool_approvals`（MCP 审批与调用）。导出 CSV 时 actor 名字由服务端解析，客户端伪造不了身份。
+
+
+## 结构总览
+
+```mermaid
+flowchart TB
+  REQ["请求"] --> G1{"主机 / 来源护栏<br/>127.0.0.1 · Origin"}
+  G1 -- 不通过 --> X1["403"]
+  G1 -- 通过 --> G2{"Profile Token<br/>HMAC + 常量时间比较"}
+  G2 -- 无效 / 过期 --> X2["401 invalid_profile_token"]
+  G2 -- 有效 --> G3{"角色够吗<br/>admin / member"}
+  G3 -- 不够 --> X3["403 forbidden"]
+  G3 -- 够 --> OK["进入路由<br/>按 profileId 打开独立库"]
+  OK --> DB[("profiles/(id)/app.db<br/>lineage.db")]
+  classDef deny fill:#f43f5e1a,stroke:#f43f5e,stroke-width:1.5px
+  classDef gate fill:#6366f126,stroke:#6366f1,stroke-width:1.5px
+  classDef ok fill:#10b9811a,stroke:#10b981,stroke-width:1.5px
+  class X1,X2,X3 deny
+  class G1,G2,G3 gate
+  class OK,DB ok
+```
+
+<p class="fig-cap">图 1 · 一道请求要过的三道门</p>

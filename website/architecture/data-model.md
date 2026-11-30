@@ -54,3 +54,37 @@
 - **payload 保留期**：lineage 原文超期裁剪，图与账本行保留——溯源链不断，磁盘有界。
 - **会话保留**：`retention_overrides` 允许单场豁免；清理先预览后确认，确认数必须等于预览数（计划变了就 409 要求重预览）。
 - **备份**：按 Profile 打包 app.db / lineage.db 与目录文件；恢复时 token secret 解不开即重铸（见 [鉴权与安全](/architecture/auth-security)）。
+
+
+## 结构总览
+
+```mermaid
+flowchart TB
+  subgraph sys["system.db（机器级）"]
+    P["profiles"]
+    M["models"]
+    ST["settings"]
+  end
+  subgraph shared["shared.db（跨 Profile）"]
+    SC["shared_collections"]
+    SD["shared_documents"]
+    SV["shared_doc_versions"]
+    SA["shared_acl"]
+  end
+  subgraph prof["profiles/(id)/"]
+    APP["app.db<br/>sessions · events · runs · topics<br/>memory · usage · review"]
+    LIN["lineage.db<br/>calls · claims · citations<br/>nodes · edges · payloads"]
+  end
+  P --> APP
+  P --> LIN
+  P -.读取.-> SC
+  APP -.引用.-> LIN
+  classDef sysdb fill:#f59e0b1a,stroke:#f59e0b,stroke-width:1.5px
+  classDef shdb fill:#8b5cf61a,stroke:#8b5cf6,stroke-width:1.5px
+  classDef pdb fill:#6366f126,stroke:#6366f1,stroke-width:1.5px
+  class P,M,ST sysdb
+  class SC,SD,SV,SA shdb
+  class APP,LIN pdb
+```
+
+<p class="fig-cap">图 1 · 四个库的分工：机器级 / 跨 Profile / 每个 Profile 一对</p>
