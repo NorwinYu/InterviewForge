@@ -160,11 +160,14 @@
   flex: 1;
   min-height: 0;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 392px;
+  /* The dock is absolutely positioned against this box, so it must track the rail width. */
+  --side-w: 392px;
+  grid-template-columns: minmax(0, 1fr) var(--side-w);
 }
 /* A coding question needs room for the editor: give the side panel more width. */
 .room-body.is-coding {
-  grid-template-columns: minmax(0, 1fr) min(620px, 46vw);
+  --side-w: min(620px, 46vw);
+  grid-template-columns: minmax(0, 1fr) var(--side-w);
 }
 
 .convo-col {
@@ -372,7 +375,7 @@
 .dock-wrap {
   position: absolute;
   left: 0;
-  right: 392px;
+  right: var(--side-w, 392px);
   bottom: 0;
   z-index: 8;
   padding: 0 34px 20px;
@@ -1355,6 +1358,17 @@
 .ref-chip:focus-visible {
   outline: 2px solid var(--brass, #b08d57);
   outline-offset: 1px;
+}
+/* The shared .src chip is nowrap; a long source label ("doc › section › paragraph") would
+   stretch the 392px rail and turn .side-scroll sideways-scrollable, clipping the panel. */
+.ref-chip.src {
+  height: auto;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: left;
+  line-height: 1.5;
+  padding: 3px 6px;
 }
 
 /* Debug feed: a row is clickable and expands into the full event payload. */

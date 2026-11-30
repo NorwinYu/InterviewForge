@@ -35,7 +35,7 @@ interface Msg {
 }
 
 const pad = (n: number) => String(n).padStart(2, '0')
-const fmt = (s: number) => `${pad(Math.floor(s / 60))}:${pad(s % 60)}`
+const fmt = (s: number) => (s >= 3600 ? `${Math.floor(s / 3600)}:${pad(Math.floor((s % 3600) / 60))}:${pad(s % 60)}` : `${pad(Math.floor(s / 60))}:${pad(s % 60)}`)
 
 const stageLabels = ['备题', '项目深挖', '八股', 'Coding', '评分']
 
@@ -88,25 +88,33 @@ interface RunGroup {
  * `runId` turns "hundreds of rows" into a readable call chain: which agent, how many steps,
  * which tools, how many tokens, how long, and whether it errored.
  */
-function groupRuns(events: LiveEvent[]): RunGroup[] {
+function groupRuns(events: LiveEvent[], meta?: Map<string, { firstSeq: number; agent: string; startedAt: string }>): RunGroup[] {
   const groups: RunGroup[] = []
   const index = new Map<string, RunGroup>()
   for (const e of events) {
     const runId = String((e as any).runId ?? '')
     if (!runId) continue
+    // First-seen facts are remembered outside the capped event window: once the ring buffer
+    // evicts a run's opening events, re-deriving order/clock from what is left would shuffle
+    // the rows on every incoming delta.
+    let m = meta?.get(runId)
+    if (!m) {
+      m = { firstSeq: Number(e.seq ?? 0), agent: '', startedAt: String(e.at ?? '') }
+      meta?.set(runId, m)
+    }
     let g = index.get(runId)
     if (!g) {
-      g = { runId, agent: '', events: [], steps: 0, tools: 0, tokensIn: 0, tokensOut: 0, ms: 0, startedAt: String(e.at ?? ''), errors: 0 }
+      g = { runId, agent: m.agent, events: [], steps: 0, tools: 0, tokensIn: 0, tokensOut: 0, ms: 0, startedAt: m.startedAt, errors: 0 }
       index.set(runId, g)
       groups.push(g)
     }
     g.events.push(e)
-    if (e.type === 'run.started' && e.agent) g.agent = String(e.agent)
-    if (e.type === 'context.assembled' && e.agent && !g.agent) g.agent = String(e.agent)
+    if (e.type === 'run.started' && e.agent) { g.agent = String(e.agent); m.agent = g.agent }
+    if (e.type === 'context.assembled' && e.agent && !g.agent) { g.agent = String(e.agent); m.agent = g.agent }
     if (e.type === 'step.finished') {
       g.steps += 1
       g.ms += Number(e.durationMs ?? 0)
-      if (e.agent) g.agent = String(e.agent)
+      if (e.agent) { g.agent = String(e.agent); m.agent = g.agent }
     }
     if (e.type === 'tool.started') g.tools += 1
     if (e.type === 'usage') {
@@ -114,6 +122,17 @@ function groupRuns(events: LiveEvent[]): RunGroup[] {
       g.tokensOut += Number(e.outputTokens ?? 0)
     }
     if (e.type === 'error' || e.type === 'agent.validation') g.errors += 1
+  }
+  if (!meta) return groups
+  // Re-sort by the persisted first-seen seq so the chain keeps its original order even after
+  // earlier events (including a run's opener) were evicted from the window.
+  groups.sort((a, b) => (meta.get(a.runId)?.firstSeq ?? 0) - (meta.get(b.runId)?.firstSeq ?? 0))
+  for (const g of groups) {
+    const m = meta.get(g.runId)
+    if (m) {
+      if (!g.startedAt) g.startedAt = m.startedAt
+      if (!g.agent) g.agent = m.agent
+    }
   }
   return groups
 }
@@ -185,22 +204,28 @@ export default function LiveInterview({ sessionId }: { sessionId: string }) {
   const [grouped, setGrouped] = useState(true)
   const [openRun, setOpenRun] = useState<string | null>(null)
   const eventRows = events.filter((e) => showNoisy || !NOISY_EVENTS.has(e.type)).slice(-160)
-  const runGroups = useMemo(() => groupRuns(events), [events])
+  const runMetaRef = useRef(new Map<string, { firstSeq: number; agent: string; startedAt: string }>())
+  const runGroups = useMemo(() => groupRuns(events, runMetaRef.current), [events])
   const [ttsBusy, setTtsBusy] = useState<string | null>(null)
   const [ttsCfg, setTtsCfg] = useState<{ warnOnFirst: boolean; engine: string }>({ warnOnFirst: true, engine: 'deepseek' })
   const ttsWarned = useRef(false)
-  const audioRef = useRef<HTMLAudioElement | null>(null)
-  const ttsCacheRef = useRef<Map<string, string>>(new Map())
+  const audioCtxRef = useRef<AudioContext | null>(null)
+  const audioSrcRef = useRef<AudioBufferSourceNode | null>(null)
+  const ttsCacheRef = useRef<Map<string, AudioBuffer>>(new Map())
   const ttsUnmounted = useRef(false)
-  // Leaving the page used to keep the voice playing and leak every cached blob URL.
+  // Leaving the page used to keep the voice playing. Close the context and stop the source.
   useEffect(() => {
-    const cache = ttsCacheRef.current
     return () => {
       ttsUnmounted.current = true
-      audioRef.current?.pause()
-      audioRef.current = null
-      for (const url of cache.values()) URL.revokeObjectURL(url)
-      cache.clear()
+      try {
+        audioSrcRef.current?.stop()
+      } catch {
+        /* already stopped */
+      }
+      audioSrcRef.current = null
+      void audioCtxRef.current?.close().catch(() => {})
+      audioCtxRef.current = null
+      ttsCacheRef.current.clear()
     }
   }, [])
   // A retry must carry the SAME Idempotency-Key or the server appends the answer twice and
@@ -260,6 +285,7 @@ export default function LiveInterview({ sessionId }: { sessionId: string }) {
   const [exitOpen, setExitOpen] = useState(false)
   const [finishOpen, setFinishOpen] = useState(false)
   const [ending, setEnding] = useState(false)
+  const endingRef = useRef(false)
   const convoRef = useRef<HTMLDivElement>(null)
   const abortRef = useRef<AbortController | null>(null)
   const seen = useRef<Set<number>>(new Set())
@@ -419,11 +445,24 @@ export default function LiveInterview({ sessionId }: { sessionId: string }) {
         setReport(e.report)
         setFinished(true)
         setBusy(false)
+        // The end request's HTTP response can be lost (sleeping machine, dropped socket);
+        // the replayed SSE end event is the reliable signal to release the scoring modal.
+        if (endingRef.current) {
+          endingRef.current = false
+          setEnding(false)
+          setFinishOpen(false)
+          navigate(`live-report/${sessionId}`)
+        }
       } else if (e.type === 'ScoreSubmitted' && typeof e.score === 'object') {
         setMessages((prev) => [...prev, { id: `score-${e.seq}`, role: 'system', text: `评分已提交 · 本题 ${e.score?.score ?? ''} 分` }])
       } else if (e.type === 'SessionEnded') {
         setFinished(true)
         setBusy(false)
+        if (endingRef.current) {
+          endingRef.current = false
+          setEnding(false)
+          setFinishOpen(false)
+        }
       } else if (e.type === 'SessionPaused') {
         setPaused(true)
       } else if (e.type === 'SessionResumed') {
@@ -614,18 +653,17 @@ export default function LiveInterview({ sessionId }: { sessionId: string }) {
     }
   }
 
-  const fallbackMic = async () => {
-    setRecording(true)
-    try {
-      await new Promise((r) => setTimeout(r, 700))
-      const out = await api.asr(sessionId)
-      setDraft((d) => (d ? `${d}${out.text}` : out.text))
-      toast({ title: '未获得麦克风权限', desc: '请在浏览器地址栏允许麦克风后重试，或改用文字作答。' })
-    } catch (err: any) {
-      toast({ title: '转写失败', desc: String(err?.message ?? err).slice(0, 160) })
-    } finally {
-      setRecording(false)
+  // The no-audio transcribe endpoint answers with canned demo sentences; dropping those into
+  // the draft reads as "the recogniser heard nonsense", so mic failures only explain themselves.
+  const micFallback = (reason: 'unsupported' | 'denied' | 'empty') => {
+    if (reason === 'empty') {
+      toast({ title: '没有录到声音', desc: '录音太短或音量为零，请靠近麦克风重试，或直接打字。' })
+      return
     }
+    toast({
+      title: '未获得麦克风权限',
+      desc: reason === 'unsupported' ? '当前浏览器不支持录音，请改用文字作答。' : '请在浏览器地址栏允许麦克风后重试，或改用文字作答。',
+    })
   }
 
   const toggleMic = async () => {
@@ -634,7 +672,7 @@ export default function LiveInterview({ sessionId }: { sessionId: string }) {
       return
     }
     if (!navigator.mediaDevices?.getUserMedia) {
-      await fallbackMic()
+      micFallback('unsupported')
       return
     }
     try {
@@ -648,7 +686,7 @@ export default function LiveInterview({ sessionId }: { sessionId: string }) {
         void stopRecording()
       }, 90_000)
     } catch {
-      await fallbackMic()
+      micFallback('denied')
     }
   }
 
@@ -663,7 +701,7 @@ export default function LiveInterview({ sessionId }: { sessionId: string }) {
     if (!handle) return
     const { blob, seconds } = await handle.stop()
     if (blob.size < 800) {
-      await fallbackMic()
+      micFallback('empty')
       return
     }
     try {
@@ -695,6 +733,7 @@ export default function LiveInterview({ sessionId }: { sessionId: string }) {
 
   const endInterview = async () => {
     setEnding(true)
+    endingRef.current = true
     try {
       const out = await api.end(sessionId)
       setReport(out.report)
@@ -705,6 +744,7 @@ export default function LiveInterview({ sessionId }: { sessionId: string }) {
     } catch (err: any) {
       toast({ title: '结束失败', desc: String(err?.message ?? err).slice(0, 160) })
     } finally {
+      endingRef.current = false
       setEnding(false)
     }
   }
@@ -854,35 +894,51 @@ export default function LiveInterview({ sessionId }: { sessionId: string }) {
     return n
   }
 
+  // Browsers only unlock audio inside the click gesture itself; synthesis is async, so the
+  // context must exist (and be resumed) before the await, or playback dies silently later.
+  const unlockAudio = () => {
+    if (!audioCtxRef.current) audioCtxRef.current = new AudioContext()
+    if (audioCtxRef.current.state === 'suspended') void audioCtxRef.current.resume()
+  }
+
   const speak = async (id: string, text: string) => {
-    if (ttsBusy) return
+    // A silent return here read as "the button is broken": say what is still occupying TTS.
+    if (ttsBusy) {
+      toast({ title: '上一段语音还在合成或播放', desc: '等它结束后再点下一段朗读。' })
+      return
+    }
     setTtsBusy(id)
     try {
       // Re-clicking used to start a second playback on top of the first, and every click paid
-      // for a new synthesis. Keep one element, stop it first, and reuse the audio per text.
-      audioRef.current?.pause()
-      let url = ttsCacheRef.current.get(text)
-      if (!url) {
+      // for a new synthesis. Keep one source, stop it first, and reuse the decoded audio.
+      try {
+        audioSrcRef.current?.stop()
+      } catch {
+        /* already stopped */
+      }
+      audioSrcRef.current = null
+      const ctx = audioCtxRef.current ?? (audioCtxRef.current = new AudioContext())
+      let buf = ttsCacheRef.current.get(text)
+      if (!buf) {
+        toast({ title: '语音合成中', desc: '云端合成需要几秒，完成后自动播放。' })
         const out = await api.tts(text, 'stella')
         if (ttsUnmounted.current) return
-        url = URL.createObjectURL(out.blob)
+        buf = await ctx.decodeAudioData(await out.blob.arrayBuffer())
         if (ttsCacheRef.current.size > 12) {
-          const [oldestKey, oldestUrl] = ttsCacheRef.current.entries().next().value as [string, string]
-          URL.revokeObjectURL(oldestUrl)
+          const [oldestKey] = ttsCacheRef.current.keys()
           ttsCacheRef.current.delete(oldestKey)
         }
-        ttsCacheRef.current.set(text, url)
+        ttsCacheRef.current.set(text, buf)
       }
-      const audio = new Audio(url)
-      audioRef.current = audio
-      audio.onended = () => {
-        if (audioRef.current === audio) audioRef.current = null
+      if (ctx.state === 'suspended') await ctx.resume()
+      const src = ctx.createBufferSource()
+      src.buffer = buf
+      src.connect(ctx.destination)
+      src.onended = () => {
+        if (audioSrcRef.current === src) audioSrcRef.current = null
       }
-      // A decode failure used to be swallowed here: the user clicked 朗读 and heard nothing.
-      audio.onerror = () => {
-        toast({ title: '语音播放失败', desc: '浏览器无法解码这段音频，可改用系统语音或在设置里切换 TTS 引擎。' })
-      }
-      await audio.play()
+      audioSrcRef.current = src
+      src.start()
     } catch (err: any) {
       toast({ title: '语音合成失败', desc: String(err?.message ?? err).slice(0, 160) })
     } finally {
@@ -891,6 +947,7 @@ export default function LiveInterview({ sessionId }: { sessionId: string }) {
   }
 
   const requestSpeak = (id: string, text: string) => {
+    unlockAudio()
     const chars = billingChars(text)
     const cost = (chars / 10_000) * 1.5
     if (ttsCfg.warnOnFirst && !ttsWarned.current) {
@@ -980,17 +1037,6 @@ export default function LiveInterview({ sessionId }: { sessionId: string }) {
             <span className="q-topic">{current?.topic ?? __t('正在备题…')}</span>
             {current && <Chip tone={current.type === 'coding' ? 'info' : current.type === 'project' ? 'brass' : 'neutral'}>{__t(typeLabel(current.type))}</Chip>}
             {current && <span className="tiny">难度 {current.difficulty}/5</span>}
-            {current && (
-              <Button
-                size="sm"
-                variant="ghost"
-                icon={<Volume2 size={12} />}
-                loading={ttsBusy === `q-${current.id}`}
-                onClick={() => current?.stem && requestSpeak(`q-${current.id}`, current.stem)}
-              >
-                {__t('朗读')}
-              </Button>
-            )}
             <span className="spacer" />
             {finished ? (
               <Chip tone="brass" dot>
@@ -1568,6 +1614,7 @@ export default function LiveInterview({ sessionId }: { sessionId: string }) {
                 const pending = ttsPending
                 setTtsPending(null)
                 if (!pending) return
+                unlockAudio()
                 ttsWarned.current = true
                 if (ttsDontAsk) {
                   try {
