@@ -4,8 +4,6 @@
  */
 import { spawn, spawnSync } from 'node:child_process'
 import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import { config } from '../config'
 
 /**
@@ -84,19 +82,9 @@ export function sandboxCommand(cmd: string, args: string[]): { cmd: string; args
     }
     return { cmd, args }
   }
-  const dir = path.join(os.tmpdir(), 'ifg-sandbox')
-  fs.mkdirSync(dir, { recursive: true })
-  const file = path.join(dir, 'profile.sb')
-  const text = seatbeltProfile()
-  // Rewrite only when the content changes: writing per spawn would race between concurrent runs.
-  let current = ''
-  try {
-    current = fs.readFileSync(file, 'utf8')
-  } catch {
-    /* not written yet */
-  }
-  if (current !== text) fs.writeFileSync(file, text)
-  return { cmd: '/usr/bin/sandbox-exec', args: ['-f', file, cmd, ...args] }
+  // Inline -p instead of a shared profile.sb file: a world-readable file in tmp could be
+  // swapped between write and exec (TOCTOU), silently downgrading the sandbox.
+  return { cmd: '/usr/bin/sandbox-exec', args: ['-p', seatbeltProfile(), cmd, ...args] }
 }
 
 /** Upper bound on a single program run, regardless of what the request asks for. */

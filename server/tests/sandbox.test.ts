@@ -1,6 +1,7 @@
 /**
  * Anti-cheat and resource-clamp regressions for the code runner.
- * Forces the python3 subprocess path so tests do not depend on a Pyodide wasm load.
+ * Most tests force the python3 subprocess path; the escape regressions at the
+ * bottom re-enable Pyodide temporarily to prove the js bridge is confined.
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -86,4 +87,58 @@ test('clampTimeout: a client cannot ask for an unbounded run', () => {
   assert.equal(clampTimeout(1e9), MAX_RUN_MS)
   assert.equal(clampTimeout(undefined), 3000)
   assert.equal(clampTimeout(25_000, 45_000), 25_000)
+})
+
+/* Pyodide escape regressions: the `js` bridge used to expose the host's process.env
+ * and process.getBuiltinModule('fs') from inside a worker_thread. */
+
+async function withPyodide<T>(fn: () => Promise<T>): Promise<T> {
+  const saved = {
+    pyodide: process.env.IFG_PYODIDE,
+    worker: process.env.IFG_PYODIDE_WORKER,
+    warm: process.env.IFG_WARM_WORKERS,
+  }
+  delete process.env.IFG_PYODIDE
+  delete process.env.IFG_PYODIDE_WORKER
+  // Keep the 5s refill timer from spawning pool children mid-test.
+  process.env.IFG_WARM_WORKERS = '0'
+  try {
+    return await fn()
+  } finally {
+    if (saved.pyodide === undefined) delete process.env.IFG_PYODIDE
+    else process.env.IFG_PYODIDE = saved.pyodide
+    if (saved.worker === undefined) delete process.env.IFG_PYODIDE_WORKER
+    else process.env.IFG_PYODIDE_WORKER = saved.worker
+    if (saved.warm === undefined) delete process.env.IFG_WARM_WORKERS
+    else process.env.IFG_WARM_WORKERS = saved.warm
+  }
+}
+
+test('pyodide: candidate code cannot see host secrets through the js bridge', async () => {
+  process.env.IFG_AUDIT_SECRET = 'do-not-leak'
+  try {
+    const report = await withPyodide(() => runPython({
+      code: `import js\nkeys = list(js.Object.keys(js.process.env))\nprint('LEAK' if 'IFG_AUDIT_SECRET' in keys else 'CLEAN')\n`,
+      mode: 'stdin',
+    } as any))
+    assert.equal(report.status, 'ok', report.stderr)
+    assert.match(report.stdout, /CLEAN/)
+    assert.doesNotMatch(report.stdout, /LEAK/)
+  } finally {
+    delete process.env.IFG_AUDIT_SECRET
+  }
+})
+
+test('pyodide: candidate code cannot read the data directory through the js bridge', async (t) => {
+  const { sandboxIsolation } = await import('../capabilities/sandbox')
+  if (!sandboxIsolation().enabled) return t.skip('no OS sandbox on this platform')
+  const { config } = await import('../config')
+  const fs = await import('node:fs')
+  fs.mkdirSync(config.dataDir, { recursive: true })
+  const report = await withPyodide(() => runPython({
+    code: `try:\n    import js\n    fs = js.process.getBuiltinModule('fs')\n    fs.readdirSync(${JSON.stringify(config.dataDir)})\n    print('READABLE')\nexcept Exception:\n    print('BLOCKED')\n`,
+    mode: 'stdin',
+  } as any))
+  assert.equal(report.status, 'ok', report.stderr)
+  assert.match(report.stdout, /BLOCKED/)
 })

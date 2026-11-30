@@ -1,4 +1,5 @@
-import { clampTimeout, runSandboxedAsync } from './sandbox'
+import { clampTimeout, runSandboxedAsync, sandboxCommand, sandboxEnv } from './sandbox'
+import { envNum } from '../config'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -9,7 +10,9 @@ export type PerfKind = 'range_sum' | 'sorted_array' | 'lru_ops' | 'two_sum'
 export type CaseCheck = 'two_sum'
 import { runMultiLanguage } from './code-multi'
 import { createRequire } from 'node:module'
-import { Worker } from 'node:worker_threads'
+import { spawn } from 'node:child_process'
+import { EventEmitter } from 'node:events'
+import { fileURLToPath } from 'node:url'
 
 export interface CodeQuotaPolicy {
   maxRunsPerWindow: number
@@ -24,9 +27,9 @@ export interface CodeQuotaState {
 }
 
 const QUOTA: CodeQuotaPolicy = {
-  maxRunsPerWindow: Math.max(1, Number(process.env.IFG_CODE_MAX_RUNS ?? 30)),
-  windowMs: Math.max(1000, Number(process.env.IFG_CODE_WINDOW_MS ?? 300_000)),
-  maxConcurrent: Math.max(1, Number(process.env.IFG_CODE_MAX_CONCURRENT ?? 2)),
+  maxRunsPerWindow: Math.max(1, envNum('IFG_CODE_MAX_RUNS', 30)),
+  windowMs: Math.max(1000, envNum('IFG_CODE_WINDOW_MS', 300_000)),
+  maxConcurrent: Math.max(1, envNum('IFG_CODE_MAX_CONCURRENT', 2)),
 }
 
 const quotaState = new Map<string, CodeQuotaState>()
@@ -402,16 +405,16 @@ export async function runPythonSubprocess(rawReq: RunRequest, opts: { fallbackRe
   const req = materializeTests(rawReq)
   const limits = { timeMs: req.limits?.timeMs ?? 3000, outputKb: req.limits?.outputKb ?? (hasPerf ? 32768 : 64) }
   const started = Date.now()
-  // Write the program to a temp file: stress cases are megabytes and `python3 -c`
-  // hits the OS argv limit (ARG_MAX) long before that.
+  // The program goes in over stdin, never a file in the candidate's cwd: a main.py sitting
+  // there let `open('main.py').read()` dump the harness with every hidden expected value.
+  // stdin has no ARG_MAX limit, so megabyte stress programs still fit. (Frame introspection
+  // into the harness remains possible — inherent to running the judge in the same process.)
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ifg-py-'))
   let result: Awaited<ReturnType<typeof runSandboxedAsync>>
   try {
-    const file = path.join(tmp, 'main.py')
-    fs.writeFileSync(file, buildFullCode(req))
-    // Sandboxed: no inherited secrets, cwd is the scratch dir, timeout is clamped.
-    result = await runSandboxedAsync('python3', ['-I', file], {
+    result = await runSandboxedAsync('python3', ['-I', '-'], {
       cwd: tmp,
+      input: buildFullCode(req),
       timeMs: limits.timeMs,
       maxBuffer: limits.outputKb * 1024,
     })
@@ -442,7 +445,7 @@ let pyodidePromise: Promise<any> | null = null
  * the whole runner look hung (a test waited 12 minutes). Bound it and let the caller fall back
  * to the subprocess, which is slower per run but always available.
  */
-const PYODIDE_LOAD_TIMEOUT_MS = Number(process.env.IFG_PYODIDE_LOAD_TIMEOUT_MS ?? 60_000)
+const PYODIDE_LOAD_TIMEOUT_MS = envNum('IFG_PYODIDE_LOAD_TIMEOUT_MS', 60_000)
 
 async function getPyodide() {
   if (!pyodidePromise) {
@@ -517,22 +520,84 @@ export async function runPythonInProcess(req: RunRequest): Promise<RunReport> {
   }
 }
 
-/* ---------------- isolated Pyodide worker ---------------- */
+/* ---------------- isolated Pyodide child process ---------------- */
+
+/**
+ * Worker-shaped adapter over a sandboxed child process running pyodide-worker.mjs.
+ * worker_threads share the host's process.env and Pyodide's `js` bridge exposes
+ * process.getBuiltinModule, so in-thread Pyodide could read every host secret/file.
+ * As a child behind sandboxCommand + sandboxEnv the whole runtime is confined.
+ */
+class PyodideChild extends EventEmitter {
+  private child: ReturnType<typeof spawn>
+
+  constructor() {
+    super()
+    const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'ifg-pyodide-'))
+    const script = fileURLToPath(new URL('./pyodide-worker.mjs', import.meta.url))
+    const wrapped = sandboxCommand(process.execPath, [script])
+    this.child = spawn(wrapped.cmd, wrapped.args, {
+      env: sandboxEnv(scratch),
+      detached: true,
+      stdio: ['pipe', 'pipe', 'pipe'],
+    })
+    this.child.stdin!.on('error', () => { /* child died; exit event reports it */ })
+    // child.unref() alone is not enough: the stdio pipes are separate ref'd handles
+    // and would keep the host's event loop alive forever.
+    for (const stream of [this.child.stdin, this.child.stdout, this.child.stderr]) {
+      (stream as unknown as { unref?: () => void } | null)?.unref?.()
+    }
+    let buf = ''
+    this.child.stdout!.on('data', (chunk: Buffer) => {
+      buf += chunk.toString('utf8')
+      if (buf.length > 32 * 1024 * 1024) {
+        buf = ''
+        this.terminate()
+        this.emit('error', new Error('Pyodide worker output exceeded 32 MB'))
+        return
+      }
+      const lines = buf.split('\n')
+      buf = lines.pop() ?? ''
+      for (const line of lines) {
+        if (!line.trim()) continue
+        try { this.emit('message', JSON.parse(line)) } catch { /* not protocol output */ }
+      }
+    })
+    this.child.stderr!.resume()
+    this.child.on('error', (err) => this.emit('error', err))
+    this.child.on('exit', (code) => {
+      try { fs.rmSync(scratch, { recursive: true, force: true }) } catch { /* ignore */ }
+      this.emit('exit', code ?? 1)
+    })
+  }
+
+  postMessage(value: unknown) {
+    this.child.stdin!.write(JSON.stringify(value) + '\n')
+  }
+
+  terminate() {
+    const pid = this.child.pid
+    try { if (pid) process.kill(-pid, 'SIGKILL') } catch { try { this.child.kill('SIGKILL') } catch { /* gone */ } }
+    this.child.stdin?.destroy()
+    this.child.stdout?.destroy()
+    this.child.stderr?.destroy()
+    return Promise.resolve()
+  }
+
+  unref() { this.child.unref() }
+}
 
 interface WarmWorker {
-  worker: Worker
+  worker: PyodideChild
   /** true only when Pyodide actually finished loading; false on error or boot timeout. */
   ready: Promise<boolean>
 }
 
 const warmPool: WarmWorker[] = []
-const POOL_SIZE = Math.max(0, Number(process.env.IFG_WARM_WORKERS ?? 1))
+const POOL_SIZE = Math.max(0, envNum('IFG_WARM_WORKERS', 1))
 
 function spawnWorker(): WarmWorker {
-  const worker = new Worker(new URL('./pyodide-worker.mjs', import.meta.url), {
-    type: 'module',
-    resourceLimits: { maxOldGenerationSizeMb: 512 },
-  } as any)
+  const worker = new PyodideChild()
   worker.unref()
   // Resolve true only when the worker says Pyodide is loaded. Resolving on the boot timer
   // or on error used to mark a broken worker as ready, so the first run after takeWarm()
@@ -560,7 +625,7 @@ export function codePoolStatus() {
 }
 
 function refillPool() {
-  if (process.env.IFG_PYODIDE_WORKER === '0' || !POOL_SIZE) return
+  if (process.env.IFG_PYODIDE_WORKER === '0' || process.env.IFG_WARM_WORKERS === '0' || !POOL_SIZE) return
   while (warmPool.length < POOL_SIZE) warmPool.push(spawnWorker())
 }
 
@@ -576,10 +641,7 @@ poolTimer.unref?.()
 async function runWorker(req: RunRequest): Promise<RunReport> {
   const started = Date.now()
   const warm = takeWarm()
-  const worker = warm?.worker ?? new Worker(new URL('./pyodide-worker.mjs', import.meta.url), {
-    type: 'module',
-    resourceLimits: { maxOldGenerationSizeMb: 512 },
-  } as any)
+  const worker = warm?.worker ?? new PyodideChild()
   try {
     // Wait for the runtime to boot *before* starting the execution timer, and do it with an
     // explicit handshake: a pooled worker's `ready` promise could resolve before Pyodide had
