@@ -33,6 +33,16 @@ export default function ModelsTab() {
   const [source, setSource] = useState('official')
   const [storage, setStorage] = useState<any>(null)
   const [asrConfigured, setAsrConfigured] = useState(false)
+  const [info, setInfo] = useState<any>(null)
+
+  const loadInfo = () =>
+    api
+      .runtimeInfo()
+      .then((r: any) => {
+        setInfo(r)
+        setAsrConfigured(Boolean(r?.asr?.configured))
+      })
+      .catch(() => setAsrConfigured(false))
 
   const applyModelRows = (rows: any[]) => {
     setModelJobs(rows)
@@ -107,24 +117,39 @@ export default function ModelsTab() {
 
   useEffect(() => {
     api.storage().then(setStorage).catch(() => setStorage(null))
-    api
-      .runtimeInfo()
-      .then((r: any) => setAsrConfigured(Boolean(r?.asr?.configured)))
-      .catch(() => setAsrConfigured(false))
+    loadInfo()
     loadModelJobs()
-    api.modelCatalog().then((d: any) => setCatalog(d.items ?? [])).catch(() => setCatalog([]))
+    api.modelCatalog().then((d: any) => {
+      setCatalog(d.items ?? [])
+      if (d.source) setSource(d.source)
+    }).catch(() => setCatalog([]))
+    // Keep polling for the whole mount: a download started after the first idle tick
+    // must still animate its progress bar.
     const t = window.setInterval(() => {
       api
         .models()
-        .then((d: any) => {
-          const rows = d.models ?? []
-          applyModelRows(rows)
-          if (!rows.some((m: any) => m.status === 'downloading')) window.clearInterval(t)
-        })
+        .then((d: any) => applyModelRows(d.models ?? []))
         .catch(() => {})
     }, 1200)
     return () => window.clearInterval(t)
   }, [])
+
+  const activeEmbedDir = String(info?.embedding?.modelDir ?? '')
+  const isActive = (m: any) =>
+    m.status === 'installed' &&
+    /embedding|vector/i.test(String(m.capability)) && activeEmbedDir.endsWith(`/models/${m.id}`)
+
+  const switchSource = async (v: string) => {
+    setSource(v)
+    try {
+      await api.saveAdminSettings({ modelSource: v })
+      const d = await api.modelCatalog()
+      setCatalog(d.items ?? [])
+      toast({ title: '下载源已切换', desc: v === 'mirror' ? '推荐模型将使用 hf-mirror 镜像地址。' : '推荐模型将使用 HuggingFace 官方地址。', tone: 'ok' })
+    } catch (err: any) {
+      toast({ title: '切换失败', desc: String(err?.message ?? err).slice(0, 160) })
+    }
+  }
 
   return (
     <>
@@ -158,7 +183,7 @@ export default function ModelsTab() {
                       )}
                       {m.error && <div className="tiny" style={{ color: 'var(--bad)' }}>{m.error}</div>}
                     </div>
-                    {m.status === 'installed' && <Chip tone="ok">已安装</Chip>}
+                    {m.status === 'installed' && <Chip tone={isActive(m) ? 'ok' : 'neutral'}>{isActive(m) ? '使用中' : '已安装'}</Chip>}
                     {m.status === 'downloading' ? (
                       <Button size="sm" variant="outline" onClick={() => pauseModelJob(m.id)}>暂停</Button>
                     ) : m.status === 'paused' ? (
@@ -173,6 +198,7 @@ export default function ModelsTab() {
                               desc: out.kind === 'embedding' ? '已设为向量模型，请重建知识库索引。' : out.command ? 'ASR 命令已自动注册。' : out.commandRequired ? 'ASR 模型需在系统设置里配置命令包装（或放入 run.sh）。' : '已注册。',
                               tone: 'ok',
                             })
+                            loadInfo()
                           } catch (err: any) {
                             toast({ title: '注册失败', desc: String(err?.message ?? err).slice(0, 160) })
                           }
@@ -187,7 +213,7 @@ export default function ModelsTab() {
                     )}
                   </div>
                 ))}
-                {modelJobs.length === 0 && <Callout tone="info">还没有下载任务。添加模型 URL 后即可开始可恢复下载。</Callout>}
+                {modelJobs.length === 0 && <Callout tone="info">还没有下载任务。从下方「推荐模型」一键安装，或手动添加模型 URL。</Callout>}
                 <div style={{ padding: '12px 0' }}>
                   <Button size="sm" variant="outline" icon={<Plus size={12} />} onClick={() => setModelOpen(true)}>添加模型 URL</Button>
                 </div>
@@ -197,7 +223,7 @@ export default function ModelsTab() {
             <div className="set-card">
               <div className="set-head">
                 <h3>推荐模型</h3>
-                <p>一键安装，完成后自动注册运行时（bge → 向量目录，需重建索引）。</p>
+                <p>一键安装；下载完成后在上方队列点「启用」。向量模型启用后还需在知识库页重建索引。</p>
               </div>
               <div className="set-body">
                 {catalog.map((m) => (
@@ -246,7 +272,7 @@ export default function ModelsTab() {
                   </div>
                   <Select
                     value={source}
-                    onChange={setSource}
+                    onChange={switchSource}
                     options={[
                       { value: 'official', label: '官方源', meta: 'huggingface' },
                       { value: 'mirror', label: '国内镜像', meta: 'hf-mirror' },
@@ -301,7 +327,7 @@ export default function ModelsTab() {
               </div>
               <div className="metric-row">
                 <span className="k">离线检索</span>
-                <span className="v">BM25 + 本地向量</span>
+                <span className="v">{info?.embedding?.modelDir ? 'BM25 + 本地向量' : '仅 BM25（未装向量模型）'}</span>
               </div>
               <div className="metric-row">
                 <span className="k">本地对话模型</span>

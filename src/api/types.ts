@@ -1337,6 +1337,7 @@ export interface AdminSettingsResponse {
     ttsVoice: string
     ttsRate: string
     rerankCommand: string
+    modelSource: string
     ocrCommand: string
   }
 }

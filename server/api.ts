@@ -427,6 +427,7 @@ app.get('/api/v1/admin/settings', (c) => {
       ttsVoice: s.ttsVoice ?? '',
       ttsRate: s.ttsRate ?? '180',
       rerankCommand: s.rerankCommand ?? '',
+      modelSource: s.modelSource ?? 'official',
       ocrCommand: s.ocrCommand ?? '',
     },
   })
@@ -444,6 +445,7 @@ app.put('/api/v1/admin/settings', async (c) => {
       ttsVoice: z.string().max(80).optional(),
       ttsRate: z.union([z.number(), z.string()]).optional(),
       rerankCommand: z.string().max(400).optional(),
+      modelSource: z.enum(['official', 'mirror']).optional(),
       ocrCommand: z.string().max(400).optional(),
     }),
   )

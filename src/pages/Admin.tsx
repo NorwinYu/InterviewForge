@@ -34,6 +34,7 @@ export default function Admin() {
   const { profile } = useApp()
   const toast = useToast()
   const [allowCreate, setAllowCreate] = useState(false)
+  const [modelSource, setModelSource] = useState('official')
   const [settingsBusy, setSettingsBusy] = useState(false)
   const [storage, setStorage] = useState<any>(null)
   const [sharedProviders, setSharedProviders] = useState<{ id: string; name: string }[]>([])
@@ -131,6 +132,7 @@ export default function Admin() {
         setEmbedCommand(String(d.settings?.embedCommand ?? ''))
         setTtsVoice(String(d.settings?.ttsVoice ?? ''))
         setTtsRate(String(d.settings?.ttsRate ?? '180'))
+        setModelSource(d.settings?.modelSource === 'mirror' ? 'mirror' : 'official')
       })
       .catch(() => {})
   }, [])
@@ -383,22 +385,26 @@ export default function Admin() {
           </div>
           <div className="card-body">
             <div className="ret-row" style={{ gridTemplateColumns: '1fr 130px', padding: '9px 0' }}>
-              <span className="ret-name">默认保留期</span>
-              <Select
-                value="90"
-                onChange={() => {}}
-                options={[
-                  { value: '30', label: '30 天' },
-                  { value: '90', label: '90 天' },
-                  { value: '180', label: '180 天' },
-                ]}
-              />
-            </div>
-            <div className="ret-row" style={{ gridTemplateColumns: '1fr 130px', padding: '9px 0' }}>
               <span className="ret-name">模型下载源</span>
               <Select
-                value="official"
-                onChange={() => {}}
+                value={modelSource}
+                onChange={(v) => {
+                  const prev = modelSource
+                  setModelSource(v)
+                  api
+                    .saveAdminSettings({ modelSource: v })
+                    .then(() =>
+                      toast({
+                        title: '下载源已切换',
+                        desc: v === 'mirror' ? '推荐模型将使用 hf-mirror 镜像地址。' : '推荐模型将使用 HuggingFace 官方地址。',
+                        tone: 'ok',
+                      }),
+                    )
+                    .catch((err: any) => {
+                      setModelSource(prev)
+                      toast({ title: '切换失败', desc: String(err?.message ?? err).slice(0, 160) })
+                    })
+                }}
                 options={[
                   { value: 'official', label: '官方源' },
                   { value: 'mirror', label: '国内镜像' },
