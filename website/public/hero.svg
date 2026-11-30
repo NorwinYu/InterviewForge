@@ -1,0 +1,85 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 520 440" fill="none" role="img" aria-label="InterviewForge pipeline">
+  <defs>
+    <linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#6366f1"/>
+      <stop offset=".5" stop-color="#8b5cf6"/>
+      <stop offset="1" stop-color="#38bdf8"/>
+    </linearGradient>
+    <linearGradient id="gs" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#6366f1" stop-opacity=".55"/>
+      <stop offset="1" stop-color="#38bdf8" stop-opacity=".55"/>
+    </linearGradient>
+    <radialGradient id="halo" cx=".5" cy=".45" r=".6">
+      <stop offset="0" stop-color="#6366f1" stop-opacity=".22"/>
+      <stop offset="1" stop-color="#6366f1" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+
+  <rect x="0" y="0" width="520" height="440" fill="url(#halo)"/>
+
+  <!-- connectors -->
+  <path d="M170 76 C 200 76, 200 160, 228 168" stroke="url(#gs)" stroke-width="2"/>
+  <path d="M170 186 C 200 186, 200 190, 228 192" stroke="url(#gs)" stroke-width="2"/>
+  <path d="M170 296 C 200 296, 200 224, 228 216" stroke="url(#gs)" stroke-width="2"/>
+  <path d="M372 168 C 400 160, 400 96, 428 92" stroke="url(#gs)" stroke-width="2"/>
+  <path d="M372 216 C 400 224, 400 288, 428 292" stroke="url(#gs)" stroke-width="2"/>
+  <circle cx="228" cy="168" r="3" fill="#6366f1"/>
+  <circle cx="228" cy="192" r="3" fill="#8b5cf6"/>
+  <circle cx="228" cy="216" r="3" fill="#38bdf8"/>
+  <circle cx="428" cy="92" r="3" fill="#8b5cf6"/>
+  <circle cx="428" cy="292" r="3" fill="#38bdf8"/>
+
+  <!-- input cards -->
+  <g>
+    <rect x="20" y="40" width="150" height="72" rx="16" fill="#6366f1" fill-opacity=".10" stroke="#6366f1" stroke-opacity=".45"/>
+    <circle cx="48" cy="76" r="14" fill="#6366f1" fill-opacity=".22"/>
+    <path d="M43 70 h10 M43 76 h10 M43 82 h7" stroke="#8b93a7" stroke-width="2" stroke-linecap="round"/>
+    <rect x="72" y="62" width="76" height="8" rx="4" fill="#8b93a7" fill-opacity=".55"/>
+    <rect x="72" y="80" width="52" height="6" rx="3" fill="#8b93a7" fill-opacity=".3"/>
+  </g>
+  <g>
+    <rect x="20" y="150" width="150" height="72" rx="16" fill="#0ea5e9" fill-opacity=".10" stroke="#0ea5e9" stroke-opacity=".45"/>
+    <circle cx="48" cy="186" r="14" fill="#0ea5e9" fill-opacity=".22"/>
+    <path d="M42 180 h12 v12 h-12 z M42 186 h12" stroke="#8b93a7" stroke-width="2" stroke-linejoin="round"/>
+    <rect x="72" y="172" width="70" height="8" rx="4" fill="#8b93a7" fill-opacity=".55"/>
+    <rect x="72" y="190" width="58" height="6" rx="3" fill="#8b93a7" fill-opacity=".3"/>
+  </g>
+  <g>
+    <rect x="20" y="260" width="150" height="72" rx="16" fill="#10b981" fill-opacity=".10" stroke="#10b981" stroke-opacity=".45"/>
+    <circle cx="48" cy="296" r="14" fill="#10b981" fill-opacity=".22"/>
+    <circle cx="44" cy="292" r="3" fill="#8b93a7"/>
+    <circle cx="53" cy="300" r="3" fill="#8b93a7"/>
+    <path d="M46 294 l5 4" stroke="#8b93a7" stroke-width="2"/>
+    <rect x="72" y="282" width="64" height="8" rx="4" fill="#8b93a7" fill-opacity=".55"/>
+    <rect x="72" y="300" width="46" height="6" rx="3" fill="#8b93a7" fill-opacity=".3"/>
+  </g>
+
+  <!-- kernel card -->
+  <g>
+    <rect x="228" y="120" width="144" height="144" rx="22" fill="#6366f1" fill-opacity=".14" stroke="url(#g)" stroke-width="2"/>
+    <path d="M300 158 l7 16 16 7 -16 7 -7 16 -7 -16 -16 -7 16 -7 z" fill="url(#g)"/>
+    <rect x="256" y="216" width="88" height="8" rx="4" fill="#8b93a7" fill-opacity=".6"/>
+    <rect x="268" y="232" width="64" height="6" rx="3" fill="#8b93a7" fill-opacity=".35"/>
+  </g>
+
+  <!-- output cards -->
+  <g>
+    <rect x="380" y="56" width="120" height="72" rx="16" fill="#f59e0b" fill-opacity=".10" stroke="#f59e0b" stroke-opacity=".45"/>
+    <rect x="396" y="72" width="60" height="8" rx="4" fill="#8b93a7" fill-opacity=".55"/>
+    <rect x="396" y="88" width="88" height="6" rx="3" fill="#8b93a7" fill-opacity=".3"/>
+    <rect x="396" y="102" width="72" height="6" rx="3" fill="#8b93a7" fill-opacity=".3"/>
+  </g>
+  <g>
+    <rect x="380" y="256" width="120" height="72" rx="16" fill="#f43f5e" fill-opacity=".10" stroke="#f43f5e" stroke-opacity=".45"/>
+    <circle cx="404" cy="284" r="5" fill="#f43f5e" fill-opacity=".6"/>
+    <circle cx="428" cy="296" r="5" fill="#8b5cf6" fill-opacity=".6"/>
+    <circle cx="452" cy="280" r="5" fill="#38bdf8" fill-opacity=".6"/>
+    <path d="M408 287 l16 7 M432 293 l16 -10" stroke="#8b93a7" stroke-width="2"/>
+    <rect x="396" y="310" width="76" height="6" rx="3" fill="#8b93a7" fill-opacity=".3"/>
+  </g>
+
+  <!-- baseline badge -->
+  <rect x="150" y="380" width="220" height="34" rx="17" fill="#6366f1" fill-opacity=".10" stroke="#6366f1" stroke-opacity=".35"/>
+  <circle cx="172" cy="397" r="5" fill="url(#g)"/>
+  <rect x="186" y="392" width="160" height="9" rx="4.5" fill="#8b93a7" fill-opacity=".45"/>
+</svg>

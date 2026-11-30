@@ -1,0 +1,556 @@
+/* ============================================================
+   InterviewForge docs — premium brand theme
+   ============================================================ */
+
+:root {
+  --vp-c-brand-1: #5b5bd6;
+  --vp-c-brand-2: #6366f1;
+  --vp-c-brand-3: #8b5cf6;
+  --vp-c-brand-soft: rgba(99, 102, 241, 0.14);
+
+  --vp-c-bg: #ffffff;
+  --vp-c-bg-alt: #f7f8fc;
+  --vp-c-bg-soft: #f4f5fb;
+  --vp-c-bg-elv: #ffffff;
+
+  --vp-c-border: #e4e7f2;
+  --vp-c-divider: #e8eaf3;
+  --vp-c-gutter: #eef0f7;
+
+  --vp-home-hero-name-color: transparent;
+  --vp-home-hero-name-background: linear-gradient(120deg, #6366f1 10%, #8b5cf6 50%, #38bdf8 90%);
+
+  --vp-font-family-base: 'Inter', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto,
+    'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif;
+}
+
+.dark {
+  --vp-c-brand-1: #a5b4fc;
+  --vp-c-brand-2: #818cf8;
+  --vp-c-brand-3: #a78bfa;
+  --vp-c-brand-soft: rgba(129, 140, 248, 0.16);
+
+  --vp-c-bg: #0b0f1a;
+  --vp-c-bg-alt: #0e1322;
+  --vp-c-bg-soft: #121829;
+  --vp-c-bg-elv: #161d33;
+
+  --vp-c-text-1: #e7eaf3;
+  --vp-c-text-2: #aeb6cc;
+  --vp-c-text-3: #7c86a0;
+
+  --vp-c-border: #232c47;
+  --vp-c-divider: #1d2540;
+  --vp-c-gutter: #161d33;
+
+  --vp-home-hero-name-background: linear-gradient(120deg, #818cf8 10%, #a78bfa 50%, #38bdf8 90%);
+}
+
+/* ---------- Navbar ---------- */
+.VPNavBar {
+  background: color-mix(in srgb, var(--vp-c-bg) 78%, transparent);
+  backdrop-filter: saturate(160%) blur(14px);
+  -webkit-backdrop-filter: saturate(160%) blur(14px);
+  border-bottom: 1px solid var(--vp-c-divider);
+}
+.VPNavBarTitle .logo {
+  height: 26px;
+  margin-right: 10px;
+}
+.VPNavBarTitle .title {
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  border-bottom: none;
+}
+.VPNavBarMenuLink:hover,
+.VPNavBarMenuLink.active {
+  color: var(--vp-c-brand-1);
+}
+
+/* ---------- Home hero ---------- */
+.VPHero {
+  position: relative;
+  padding-top: 52px;
+}
+.VPHero::before {
+  content: '';
+  position: absolute;
+  inset: -120px -200px auto -200px;
+  height: 560px;
+  z-index: -1;
+  background:
+    radial-gradient(420px 320px at 22% 28%, rgba(99, 102, 241, 0.28), transparent 70%),
+    radial-gradient(460px 340px at 78% 18%, rgba(139, 92, 246, 0.22), transparent 70%),
+    radial-gradient(420px 320px at 55% 60%, rgba(56, 189, 248, 0.16), transparent 70%);
+  filter: blur(8px);
+  pointer-events: none;
+}
+.dark .VPHero::before {
+  background:
+    radial-gradient(440px 340px at 22% 28%, rgba(99, 102, 241, 0.34), transparent 70%),
+    radial-gradient(480px 360px at 78% 18%, rgba(139, 92, 246, 0.28), transparent 70%),
+    radial-gradient(440px 340px at 55% 60%, rgba(56, 189, 248, 0.18), transparent 70%);
+}
+.VPHero .name {
+  font-size: 48px;
+  line-height: 1.05;
+  letter-spacing: -0.03em;
+  font-weight: 800;
+}
+.VPHero .text {
+  font-size: 34px;
+  line-height: 1.15;
+  letter-spacing: -0.02em;
+  font-weight: 700;
+}
+.VPHero .tagline {
+  font-size: 17px;
+  line-height: 1.6;
+  color: var(--vp-c-text-2);
+  padding-top: 10px;
+}
+@media (max-width: 768px) {
+  .VPHero .name { font-size: 34px; }
+  .VPHero .text { font-size: 24px; }
+}
+
+/* ---------- Buttons ---------- */
+.VPButton {
+  border-radius: 11px;
+  font-weight: 600;
+  transition: transform 0.18s ease, box-shadow 0.18s ease, border-color 0.18s ease;
+}
+.VPButton.brand {
+  background: linear-gradient(120deg, #6366f1, #8b5cf6);
+  border-color: transparent;
+  color: #fff;
+  box-shadow: 0 8px 24px -10px rgba(99, 102, 241, 0.7);
+}
+.VPButton.brand:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 14px 30px -10px rgba(99, 102, 241, 0.8);
+  background: linear-gradient(120deg, #5457e5, #7c4fee);
+}
+.VPButton.alt {
+  background: var(--vp-c-bg-elv);
+  border-color: var(--vp-c-border);
+}
+.VPButton.alt:hover {
+  transform: translateY(-2px);
+  border-color: var(--vp-c-brand-2);
+  color: var(--vp-c-brand-1);
+}
+
+/* ---------- Feature cards ---------- */
+/* VitePress lays features out with flex + negative margins + item padding; adding
+   `gap` here breaks the 3-per-row width calc, so spacing goes through padding. */
+.VPFeatures .items {
+  gap: 0;
+  margin: -9px;
+}
+.VPFeatures .item {
+  padding: 9px;
+}
+.VPFeature {
+  border: 1px solid var(--vp-c-border);
+  border-radius: 16px;
+  background: var(--vp-c-bg-soft);
+  transition: transform 0.2s ease, box-shadow 0.2s ease, border-color 0.2s ease;
+}
+.VPFeature:hover {
+  transform: translateY(-4px);
+  border-color: color-mix(in srgb, var(--vp-c-brand-2) 55%, var(--vp-c-border));
+  box-shadow: 0 18px 40px -22px rgba(99, 102, 241, 0.55);
+}
+.VPFeature .box {
+  padding: 22px;
+}
+.VPFeature .icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 46px;
+  height: 46px;
+  font-size: 24px;
+  border-radius: 12px;
+  background: var(--vp-c-brand-soft);
+  margin-bottom: 16px;
+}
+.VPFeature .title {
+  font-size: 17px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+.VPFeature .details {
+  font-size: 13.5px;
+  line-height: 1.6;
+  color: var(--vp-c-text-2);
+}
+
+/* ---------- Content typography ---------- */
+.vp-doc h1 {
+  font-size: 30px;
+  letter-spacing: -0.02em;
+  font-weight: 800;
+}
+.vp-doc h2 {
+  font-size: 21px;
+  letter-spacing: -0.01em;
+  font-weight: 700;
+  border-top: none;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--vp-c-divider);
+}
+.vp-doc h3 {
+  font-size: 17px;
+  font-weight: 700;
+}
+.vp-doc a {
+  font-weight: 500;
+  text-decoration-color: color-mix(in srgb, var(--vp-c-brand-2) 45%, transparent);
+}
+.vp-doc a:hover {
+  text-decoration-color: var(--vp-c-brand-2);
+}
+
+/* ---------- Tables ---------- */
+/* display:block + overflow-x:auto is VitePress' scroll containment; display:table
+   lets wide tables escape the content column and overlap the right outline. */
+.vp-doc table {
+  display: block;
+  overflow-x: auto;
+  max-width: 100%;
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  border: 1px solid var(--vp-c-border);
+  border-radius: 12px;
+  font-size: 14px;
+}
+.vp-doc tr {
+  background: transparent;
+  border-top: 1px solid var(--vp-c-divider);
+}
+.vp-doc th {
+  background: var(--vp-c-brand-soft);
+  color: var(--vp-c-text-1);
+  font-weight: 700;
+  text-align: left;
+}
+.vp-doc th,
+.vp-doc td {
+  border: none;
+  border-bottom: 1px solid var(--vp-c-divider);
+  padding: 11px 16px;
+}
+.vp-doc tr:last-child td {
+  border-bottom: none;
+}
+.vp-doc tr:hover td {
+  background: color-mix(in srgb, var(--vp-c-brand-soft) 40%, transparent);
+}
+
+/* ---------- Code ---------- */
+.vp-doc div[class*='language-'] {
+  border-radius: 12px;
+  border: 1px solid var(--vp-c-border);
+  margin: 14px 0;
+}
+.vp-doc :not(pre) > code {
+  border-radius: 6px;
+  padding: 2px 6px;
+  background: var(--vp-c-brand-soft);
+  color: var(--vp-c-brand-1);
+  font-size: 0.88em;
+}
+
+/* ---------- Callouts ---------- */
+.vp-doc .custom-block {
+  border-radius: 12px;
+  border: 1px solid var(--vp-c-border);
+  border-left-width: 4px;
+  padding: 13px 16px;
+}
+.vp-doc .custom-block.warning {
+  border-left-color: #f59e0b;
+  background: color-mix(in srgb, #f59e0b 8%, var(--vp-c-bg-soft));
+}
+.vp-doc .custom-block.tip {
+  border-left-color: #10b981;
+  background: color-mix(in srgb, #10b981 8%, var(--vp-c-bg-soft));
+}
+.vp-doc .custom-block.info {
+  border-left-color: var(--vp-c-brand-2);
+  background: var(--vp-c-brand-soft);
+}
+
+/* ---------- Sidebar ---------- */
+.VPSidebarItem.is-active > .item .text {
+  color: var(--vp-c-brand-1);
+  font-weight: 600;
+}
+.VPSidebarItem.level-0 > .item .text {
+  font-weight: 700;
+}
+
+/* ---------- Footer ---------- */
+.VPFooter {
+  border-top: 1px solid var(--vp-c-divider);
+  background: var(--vp-c-bg-alt);
+}
+.VPFooter .message {
+  color: var(--vp-c-text-2);
+  font-weight: 500;
+}
+.VPFooter .copyright {
+  color: var(--vp-c-text-3);
+}
+
+/* ---------- Diagrams ---------- */
+.mermaid-diagram {
+  position: relative;
+  display: block;
+  margin: 1.4rem 0;
+  padding: 1.1rem 1rem;
+  overflow-x: auto;
+  border: 1px solid var(--vp-c-border);
+  border-radius: 16px;
+  background:
+    radial-gradient(600px 200px at 50% 0%, var(--vp-c-brand-soft), transparent 70%),
+    var(--vp-c-bg-soft);
+}
+:is(.mermaid-diagram, .dg-lb-stage) svg {
+  display: block;
+  margin: 0 auto;
+  max-width: none;
+  height: auto;
+}
+/* Mermaid's default theme paints clusters / edge-label chips pale yellow; retint them
+   to brand neutrals per mode (node fills & text still come from the active theme). */
+:is(.mermaid-diagram, .dg-lb-stage) svg .cluster rect {
+  fill: #f5f6fd !important;
+  stroke: #dde1f3 !important;
+}
+:is(.mermaid-diagram, .dg-lb-stage) svg .cluster-label rect.background {
+  fill: transparent !important;
+}
+:is(.mermaid-diagram, .dg-lb-stage) svg .cluster-label text {
+  fill: #475569 !important;
+}
+:is(.mermaid-diagram, .dg-lb-stage) svg .edgeLabel rect.background {
+  fill: #ffffff !important;
+}
+:is(.mermaid-diagram, .dg-lb-stage) svg .edgeLabel text {
+  fill: #334155 !important;
+}
+.dark :is(.mermaid-diagram, .dg-lb-stage) svg .cluster rect {
+  fill: #141a2e !important;
+  stroke: #2b3452 !important;
+}
+.dark :is(.mermaid-diagram, .dg-lb-stage) svg .cluster-label text {
+  fill: #c7cfe2 !important;
+}
+.dark :is(.mermaid-diagram, .dg-lb-stage) svg .edgeLabel rect.background {
+  fill: #10162a !important;
+}
+.dark :is(.mermaid-diagram, .dg-lb-stage) svg .edgeLabel text {
+  fill: #dbe2f0 !important;
+}
+
+/* ---------- Layer stack (overview) ---------- */
+/* Color-coded layer bands that wrap to the content column, so the architecture
+   overview stays legible without horizontal scrolling or mermaid downscaling. */
+.layer-stack {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  margin: 1.4rem 0;
+}
+.layer {
+  --lc: #6366f1;
+  position: relative;
+  border: 1px solid color-mix(in srgb, var(--lc) 35%, var(--vp-c-border));
+  border-radius: 14px;
+  padding: 11px 14px;
+  background: color-mix(in srgb, var(--lc) 6%, var(--vp-c-bg-soft));
+}
+.layer + .layer {
+  margin-top: 22px;
+}
+.layer + .layer::before {
+  content: '';
+  position: absolute;
+  top: -17px;
+  left: 50%;
+  width: 2px;
+  height: 11px;
+  background: var(--vp-c-text-3);
+}
+.layer + .layer::after {
+  content: '';
+  position: absolute;
+  top: -7px;
+  left: 50%;
+  transform: translateX(-50%);
+  border-left: 5px solid transparent;
+  border-right: 5px solid transparent;
+  border-top: 6px solid var(--vp-c-text-3);
+}
+.layer-name {
+  display: block;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  color: var(--lc);
+  margin-bottom: 7px;
+}
+.dark .layer-name {
+  color: color-mix(in srgb, var(--lc) 65%, #ffffff);
+}
+.layer .chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.layer .chips span {
+  border: 1px solid color-mix(in srgb, var(--lc) 45%, transparent);
+  border-radius: 9px;
+  padding: 5px 9px;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--vp-c-text-1);
+  background: color-mix(in srgb, var(--lc) 10%, var(--vp-c-bg-elv));
+}
+.layer.ui { --lc: #8b5cf6; }
+.layer.api { --lc: #6366f1; }
+.layer.cap { --lc: #0ea5e9; }
+.layer.store { --lc: #10b981; }
+.layer.ext { --lc: #f43f5e; border-style: dashed; }
+.layer .chips span.hot {
+  border-color: color-mix(in srgb, #6366f1 70%, transparent);
+  background: color-mix(in srgb, #6366f1 18%, var(--vp-c-bg-elv));
+  font-weight: 600;
+}
+.layer .chips span.job {
+  --lc: #f59e0b;
+  border-color: color-mix(in srgb, #f59e0b 50%, transparent);
+  background: color-mix(in srgb, #f59e0b 12%, var(--vp-c-bg-elv));
+}
+
+/* ---------- Home content sections ---------- */
+.VPHome .vp-doc h2 {
+  margin-top: 40px;
+}
+
+/* ---------- Layout containment ---------- */
+/* Center the home columns (default left-anchors them on wide screens) and clip the
+   hero glow pseudo-element so it never creates a horizontal scrollbar. */
+.VPHome .container,
+.VPHero .container,
+.VPFeatures .container {
+  margin-left: auto;
+  margin-right: auto;
+}
+.VPHome {
+  overflow-x: clip;
+}
+body {
+  overflow-x: clip;
+}
+
+/* ---------- Diagram fullscreen viewer ---------- */
+.dg-tools {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  z-index: 2;
+}
+.dg-expand {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border: 1px solid var(--vp-c-border);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--vp-c-bg-elv) 82%, transparent);
+  backdrop-filter: blur(6px);
+  color: var(--vp-c-text-2);
+  cursor: pointer;
+  transition: color 0.15s ease, border-color 0.15s ease, transform 0.15s ease;
+}
+.dg-expand:hover {
+  color: var(--vp-c-brand-1);
+  border-color: var(--vp-c-brand-2);
+  transform: translateY(-1px);
+}
+.dg-lightbox {
+  position: fixed;
+  inset: 0;
+  z-index: 200;
+  display: none;
+  flex-direction: column;
+  background: color-mix(in srgb, var(--vp-c-bg) 88%, transparent);
+  backdrop-filter: saturate(140%) blur(10px);
+  -webkit-backdrop-filter: saturate(140%) blur(10px);
+}
+.dg-lightbox.open {
+  display: flex;
+}
+.dg-lb-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--vp-c-divider);
+}
+.dg-lb-title {
+  font-weight: 700;
+  font-size: 14px;
+  color: var(--vp-c-text-1);
+}
+.dg-lb-hint {
+  flex: 1;
+  font-size: 12px;
+  color: var(--vp-c-text-3);
+}
+.dg-lb-btn {
+  min-width: 30px;
+  height: 30px;
+  padding: 0 8px;
+  border: 1px solid var(--vp-c-border);
+  border-radius: 8px;
+  background: var(--vp-c-bg-elv);
+  color: var(--vp-c-text-1);
+  font-size: 15px;
+  line-height: 1;
+  cursor: pointer;
+}
+.dg-lb-btn:hover {
+  border-color: var(--vp-c-brand-2);
+  color: var(--vp-c-brand-1);
+}
+.dg-lb-viewport {
+  flex: 1;
+  overflow: hidden;
+  cursor: grab;
+  touch-action: none;
+}
+.dg-lb-viewport.grabbing {
+  cursor: grabbing;
+}
+.dg-lb-stage {
+  position: absolute;
+  top: 0;
+  left: 0;
+  transform-origin: 0 0;
+  will-change: transform;
+}
+.dg-lb-stage svg {
+  display: block;
+  max-width: none;
+}
+.dg-lb-stage .layer-stack {
+  width: 720px;
+  max-width: 720px;
+}
