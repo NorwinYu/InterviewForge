@@ -63,7 +63,7 @@ export default function Resume() {
       const rows = (out.resumes ?? []).map((r: any) => ({
         id: r.id,
         version: r.version,
-        name: r.source_name ?? r.id,
+        name: r.name ?? r.source_name ?? r.id,
         createdAt: new Date(r.created_at).toLocaleDateString('zh-CN'),
         structured: Boolean(r.confirmed),
         current: Boolean(r.active),

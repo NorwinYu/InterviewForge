@@ -8,6 +8,7 @@ import { extractResumeText } from '../capabilities/resume-file'
 import { structureResume } from '../capabilities/resume-structure'
 import { assertBudget } from '../capabilities/budget'
 import { nowIso, shortId } from '../config'
+import { json } from '../db'
 import { z } from 'zod'
 import type { Hono } from 'hono'
 
@@ -16,7 +17,15 @@ export function registerMemory(app: Hono) {
 
 app.get('/api/v1/resumes', (c) => {
   const p = profileOf(c)
-  return c.json({ resumes: listResumes(p.store), current: getResume(p.store)?.version?.id ?? null })
+  // The resumes table has no name column — the human-readable name lives inside the
+  // structured doc. Ship it, or every dropdown falls back to showing "R6".
+  const resumes = listResumes(p.store).map((r: any) => {
+    const doc = json<any>(r.structured, {})
+    const name =
+      String(r.source_name ?? '').trim() || String(doc?.name ?? '').trim() || String(doc?.headline ?? '').trim() || r.id
+    return { ...r, name }
+  })
+  return c.json({ resumes, current: getResume(p.store)?.version?.id ?? null })
 })
 
 app.post('/api/v1/resumes', async (c) => {
