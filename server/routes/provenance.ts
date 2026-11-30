@@ -10,6 +10,23 @@ import type { Hono } from 'hono'
 export function registerProvenance(app: Hono) {
 /* ---------------- provenance ---------------- */
 
+// Payload blobs are zlib-compressed at write time; older rows may hold plain text.
+function decodePayload(db: any, ref: string): string {
+  if (!ref) return ''
+  try {
+    const row = db.prepare('SELECT data FROM payloads WHERE hash = ?').get(ref) as any
+    if (!row) return ''
+    const buf = Buffer.from(row.data)
+    try {
+      return zlib.inflateSync(buf).toString('utf8')
+    } catch {
+      return buf.toString('utf8')
+    }
+  } catch {
+    return ''
+  }
+}
+
 app.get('/api/v1/lineage/calls', (c) => {
   const p = profileOf(c)
   p.ledger.flush()
@@ -84,21 +101,7 @@ app.get('/api/v1/lineage/search', (c) => {
   if (!q) return c.json({ q, hits: [], tookMs: 0 })
   const started = Date.now()
   const needle = q.toLowerCase()
-  const decode = (ref: string) => {
-    if (!ref) return ''
-    try {
-      const row = p.store.lineage.prepare('SELECT data FROM payloads WHERE hash = ?').get(ref) as any
-      if (!row) return ''
-      const buf = Buffer.from(row.data)
-      try {
-        return zlib.inflateSync(buf).toString('utf8')
-      } catch {
-        return buf.toString('utf8')
-      }
-    } catch {
-      return ''
-    }
-  }
+  const decode = (ref: string) => decodePayload(p.store.lineage, ref)
   const hits: { call: string; type: string; text: string; id: string }[] = []
   const calls = p.store.lineage
     .prepare('SELECT id, agent, model, request_ref, response_ref, started_at FROM calls ORDER BY started_at DESC LIMIT 400')
@@ -189,6 +192,18 @@ app.get('/api/v1/llm-calls/:id', (c) => {
   const call = p.store.lineage.prepare('SELECT * FROM calls WHERE id = ?').get(c.req.param('id')) as any
   if (!call) return c.json({ code: 'not_found', message: 'call not found', retryable: false }, 404)
   return c.json({ call: { ...call, context: json(call.context, []), saw: json(call.saw, []) } })
+})
+
+app.get('/api/v1/lineage/calls/:id/payload', (c) => {
+  const p = profileOf(c)
+  p.ledger.flush()
+  const call = p.store.lineage.prepare('SELECT request_ref, response_ref, thinking FROM calls WHERE id = ?').get(c.req.param('id')) as any
+  if (!call) return c.json({ code: 'not_found', message: 'call not found', retryable: false }, 404)
+  return c.json({
+    request: decodePayload(p.store.lineage, call.request_ref),
+    response: decodePayload(p.store.lineage, call.response_ref),
+    thinking: String(call.thinking ?? ''),
+  })
 })
 
 }

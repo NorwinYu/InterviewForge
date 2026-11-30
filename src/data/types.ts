@@ -195,6 +195,8 @@ export interface LineageCall {
   start: number
   dur: number
   tokens: number
+  inTokens: number
+  outTokens: number
   cost: number
   model?: string
   outbound?: string
@@ -202,6 +204,9 @@ export interface LineageCall {
   output: string
   context: string[]
   ok: boolean
+  seq: number
+  promptVersion?: string
+  error?: string
 }
 
 export interface LineageClaim {

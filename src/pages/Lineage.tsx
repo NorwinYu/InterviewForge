@@ -23,13 +23,14 @@ import type { DagEdge, DagNode } from '../components/charts'
 import { api } from '../api/client'
 import type { LineageCall } from '../data/types'
 
-const totalMs = 36000
-
 const kindLabel: Record<LineageCall['kind'], string> = {
   llm: '模型调用',
   tool: '工具调用',
   capability: '能力调用',
 }
+
+const formatSec = (ms: number) => (ms >= 60000 ? `${Math.round(ms / 60000)}m` : ms >= 10000 ? `${Math.round(ms / 1000)}s` : `${(ms / 1000).toFixed(1)}s`)
+const fmtK = (n: number) => (n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n))
 
 type TabKey = 'waterfall' | 'graph' | 'citations' | 'stats' | 'search'
 
@@ -156,6 +157,8 @@ export default function Lineage() {
       start: Math.max(0, Date.parse(c.started_at ?? new Date().toISOString()) - t0),
       dur: Number(c.duration_ms ?? 0),
       tokens: Number(c.input_tokens ?? 0) + Number(c.output_tokens ?? 0),
+      inTokens: Number(c.input_tokens ?? 0),
+      outTokens: Number(c.output_tokens ?? 0),
       cost: Number(c.cost ?? 0),
       model: c.model,
       outbound: c.engine,
@@ -174,6 +177,9 @@ export default function Lineage() {
         }
       })(),
       ok: !c.error,
+      seq: i + 1,
+      promptVersion: c.prompt_version ?? undefined,
+      error: c.error ? String(c.error) : undefined,
       _i: i,
     }))
   }, [live])
@@ -211,6 +217,35 @@ export default function Lineage() {
   )
 
   const [selected, setSelected] = useState<LineageCall | null>(null)
+  const [payload, setPayload] = useState<{ request: string; response: string; thinking: string } | null>(null)
+  const [payloadState, setPayloadState] = useState<'idle' | 'loading' | 'ok' | 'missing'>('idle')
+  const [payloadFull, setPayloadFull] = useState(false)
+  const selectedId = selected?.id ?? null
+  useEffect(() => {
+    if (!selectedId) {
+      setPayload(null)
+      setPayloadState('idle')
+      return
+    }
+    let alive = true
+    setPayloadState('loading')
+    setPayloadFull(false)
+    api
+      .lineagePayload(selectedId)
+      .then((p) => {
+        if (!alive) return
+        setPayload(p)
+        setPayloadState('ok')
+      })
+      .catch(() => {
+        if (!alive) return
+        setPayload(null)
+        setPayloadState('missing')
+      })
+    return () => {
+      alive = false
+    }
+  }, [selectedId])
   const [dagSelected, setDagSelected] = useState<string | null>(null)
   const [citeFilter, setCiteFilter] = useState<'all' | 'bad' | 'unverified'>('all')
   const [query, setQuery] = useState('')
@@ -270,6 +305,39 @@ export default function Lineage() {
     () => (callKind === 'all' ? lineageCalls : lineageCalls.filter((c) => c.kind === callKind)),
     [callKind, lineageCalls],
   )
+
+  // The axis used to be pinned to 36s, so a longer run squeezed every bar against the left
+  // edge while the scale claimed otherwise. Derive the span from what is actually shown.
+  const spanMs = useMemo(() => calls.reduce((m, c) => Math.max(m, c.start + c.dur), 1000), [calls])
+
+  // Consecutive runs of one agent are a stage of the chain: planner, then N question-smith
+  // calls, then interviewer… The strip makes the hand-off order readable at a glance.
+  const stages = useMemo(() => {
+    const out: { agent: string; count: number; dur: number; cost: number; tokens: number }[] = []
+    for (const c of calls) {
+      const last = out[out.length - 1]
+      if (last && last.agent === c.agent) {
+        last.count += 1
+        last.dur += c.dur
+        last.cost += c.cost
+        last.tokens += c.tokens
+      } else out.push({ agent: c.agent, count: 1, dur: c.dur, cost: c.cost, tokens: c.tokens })
+    }
+    return out
+  }, [calls])
+
+  const groupAgg = useMemo(() => {
+    const m = new Map<string, { n: number; dur: number; cost: number; tokens: number }>()
+    for (const c of calls) {
+      const g = m.get(c.group) ?? { n: 0, dur: 0, cost: 0, tokens: 0 }
+      g.n += 1
+      g.dur += c.dur
+      g.cost += c.cost
+      g.tokens += c.tokens
+      m.set(c.group, g)
+    }
+    return m
+  }, [calls])
 
   const claims = useMemo(() => {
     if (citeFilter === 'bad') return lineageClaims.filter((c) => c.status === '不支持' || c.status === '引用无效')
@@ -479,10 +547,26 @@ export default function Lineage() {
                 </div>
               </div>
 
+              {stages.length > 0 && (
+                <div className="chain-strip" title={__t('调用链概览')}>
+                  {stages.map((s, i) => (
+                    <span className="chain-stage" key={`${s.agent}-${i}`}>
+                      {i > 0 && <ChevronRight size={11} />}
+                      <span className="chain-name">{localizeGroup(s.agent)}</span>
+                      {s.count > 1 && <span className="chain-x">×{s.count}</span>}
+                      <span className="chain-meta">
+                        {formatSec(s.dur)}
+                        {s.cost > 0 ? ` · ¥${s.cost.toFixed(3)}` : ''}
+                      </span>
+                    </span>
+                  ))}
+                </div>
+              )}
+
               <div className="wf-scale">
-                {[0, 6, 12, 18, 24, 30, 36].map((s) => (
-                  <span key={s} style={{ left: `${(s / 36) * 100}%` }}>
-                    {s}s
+                {[0, 1, 2, 3, 4].map((i) => (
+                  <span key={i} style={{ left: `${(i / 4) * 100}%` }}>
+                    {formatSec((spanMs * i) / 4)}
                   </span>
                 ))}
               </div>
@@ -491,31 +575,43 @@ export default function Lineage() {
                 {calls.map((c, i) => {
                   const prevGroup = i > 0 ? calls[i - 1].group : null
                   const showGroup = c.group !== prevGroup
+                  const agg = groupAgg.get(c.group)
                   return (
                     <div key={c.id}>
-                      {showGroup && <div className="wf-group">{localizeGroup(c.group)}</div>}
+                      {showGroup && (
+                        <div className="wf-group">
+                          <span>{localizeGroup(c.group)}</span>
+                          {agg && (
+                            <span className="wf-group-agg">
+                              {__tf('{n} 次调用 · {s} · {t} tokens', { n: agg.n, s: formatSec(agg.dur), t: fmtK(agg.tokens) })}
+                            </span>
+                          )}
+                        </div>
+                      )}
                       <div
                         className={`wf-row ${selected?.id === c.id ? 'selected' : ''}`}
                         onClick={() => setSelected(c)}
                       >
                         <div className="wf-label">
+                          <span className="wf-seq">#{c.seq}</span>
                           <span className={`wf-icon ${c.kind}`}>
                             {c.kind === 'llm' ? <Sparkles size={10} /> : c.kind === 'tool' ? <Terminal size={10} /> : <Layers size={10} />}
                           </span>
                           <span className="wf-name">{c.name}</span>
+                          {!c.ok && <span className="wf-err">{__t('失败')}</span>}
                         </div>
                         <div className="wf-track">
                           <span
                             className={`wf-bar ${c.kind === 'tool' ? 'tool' : c.kind === 'capability' ? 'cap' : ''}`}
                             style={{
-                              left: `${(c.start / totalMs) * 100}%`,
-                              width: `${Math.max(0.6, (c.dur / totalMs) * 100)}%`,
+                              left: `${Math.min(99, (c.start / spanMs) * 100)}%`,
+                              width: `${Math.max(0.6, (c.dur / spanMs) * 100)}%`,
                             }}
                           />
                         </div>
                         <div className="wf-meta">
                           <span className="ms">{(c.dur / 1000).toFixed(2)}s</span>
-                          <span>{c.cost > 0 ? `¥${c.cost.toFixed(3)}` : __t('本地')}</span>
+                          <span>{c.tokens > 0 ? `${fmtK(c.inTokens)}→${fmtK(c.outTokens)}` : c.cost > 0 ? `¥${c.cost.toFixed(3)}` : __t('本地')}</span>
                         </div>
                       </div>
                     </div>
@@ -547,8 +643,18 @@ export default function Lineage() {
                       <span>start {selected.start}ms</span>
                     </div>
                   </div>
-                  <Button size="sm" variant="outline" onClick={() => toast({ title: '完整负载', desc: '提示词、上下文清单与输出已脱敏保存，可在保留期内查看。' })}>
-                    完整负载
+                  <Button
+                    size="sm"
+                    variant={payloadFull ? 'primary' : 'outline'}
+                    onClick={() => {
+                      if (payloadState === 'missing') {
+                        toast({ title: '完整负载不可用', desc: '当前后端进程还没有负载接口，重启后端后即可加载。' })
+                        return
+                      }
+                      setPayloadFull((v) => !v)
+                    }}
+                  >
+                    {payloadFull ? __t('收起完整负载') : __t('展开完整负载')}
                   </Button>
                 </div>
                 <div className="wf-detail-body">
@@ -556,7 +662,13 @@ export default function Lineage() {
                     <div className="wf-pane-title">
                       输入与上下文 <span className="n">{selected.context.length} 个引用</span>
                     </div>
-                    <div className="prompt-box">{selected.prompt}</div>
+                    <div className="prompt-box" style={payloadFull ? { maxHeight: 520 } : undefined}>
+                      {payloadState === 'loading'
+                        ? __t('加载完整负载…')
+                        : payloadState === 'missing'
+                          ? __t('完整负载未取到：重启后端后可查看。')
+                          : payload?.request || __t('该调用未记录提示词负载')}
+                    </div>
                     <div className="ctx-chips" style={{ marginTop: 10 }}>
                       {selected.context.map((c, i) => (
                         <span className="src" key={`${c}-${i}`}>
@@ -570,7 +682,13 @@ export default function Lineage() {
                     <div className="wf-pane-title">
                       输出 <span className="n">已脱敏</span>
                     </div>
-                    <div className="prompt-box">{selected.output}</div>
+                    <div className="prompt-box" style={payloadFull ? { maxHeight: 520 } : undefined}>
+                      {payloadState === 'loading'
+                        ? __t('加载完整负载…')
+                        : payloadState === 'missing'
+                          ? __t('完整负载未取到：重启后端后可查看。')
+                          : payload?.response || __t('该调用未记录输出负载')}
+                    </div>
                     <div className="row gap-2" style={{ marginTop: 10 }}>
                       <Chip tone="ok">已写入溯源库</Chip>
                       <Chip>节点 {selected.id}</Chip>
@@ -686,9 +804,15 @@ export default function Lineage() {
                 onChange={(v) => setCiteFilter(v)}
                 size="sm"
                 options={[
-                  { value: 'all', label: '全部 6' },
-                  { value: 'bad', label: '无效 / 不支持 2' },
-                  { value: 'unverified', label: '未验证 2' },
+                  { value: 'all', label: __tf('全部 {n}', { n: lineageClaims.length }) },
+                  {
+                    value: 'bad',
+                    label: __tf('无效 / 不支持 {n}', { n: lineageClaims.filter((x) => x.status === '不支持' || x.status === '引用无效').length }),
+                  },
+                  {
+                    value: 'unverified',
+                    label: __tf('未验证 {n}', { n: lineageClaims.filter((x) => x.status === '未验证' || x.status === '部分支持').length }),
+                  },
                 ]}
               />
               <div className="filter-spacer" />
@@ -836,7 +960,7 @@ export default function Lineage() {
                     <span className="name">{s.name}</span>
                     <div style={{ width: 120 }}>
                       <div className="progress sm">
-                        <div className="progress-bar" style={{ width: `${(s.hits / 38) * 100}%` }} />
+                        <div className="progress-bar" style={{ width: `${(s.hits / Math.max(1, topSources[0]?.hits ?? 1)) * 100}%` }} />
                       </div>
                     </div>
                     <span className="hits">{s.hits}</span>

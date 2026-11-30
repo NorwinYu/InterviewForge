@@ -453,6 +453,8 @@ export const api = {
   lineageStats: () => request<LineageStatsResponse>('/lineage/stats'),
   lineageSearch: (q: string) => request<LineageSearchResponse>(`/lineage/search?q=${encodeURIComponent(q)}`),
   lineageGraph: (from?: string, depth = 2) => request<LineageGraphResponse>(`/lineage/graph?depth=${depth}${from ? `&from=${encodeURIComponent(from)}` : ''}`),
+  lineagePayload: (id: string) =>
+    request<{ request: string; response: string; thinking: string }>(`/lineage/calls/${encodeURIComponent(id)}/payload`),
   providers: () => request<ProvidersResponse>('/providers'),
   createProvider: (input: ProviderInput) =>
     request<{ ok: boolean; provider: CreatedProviderRow }>('/providers', { method: 'POST', body: JSON.stringify(input) }),
