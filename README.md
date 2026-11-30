@@ -14,9 +14,11 @@ React 19 · TypeScript 5.7 · Vite 6 · Bilingual UI · Local-first · No cloud 
 
 Keep your résumé, knowledge base and API keys on your machine. Meet an interviewer who knows your projects and keeps digging — with every question, score and claim traceable to its source.
 
+> **Local-first ≠ fully offline.** "On your machine" refers to **storage and keys**: data persists in SQLite + local files, keys are encrypted at rest, embeddings run on local ONNX, and the code sandbox denies network. But once you configure a real provider key, LLM inference sends your résumé, KB chunks, questions and answers **to that provider** (voice / OCR / vision / web likewise) — calling a cloud LLM cannot keep data from leaving. Only the keyless deterministic mock mode is fully offline (demo quality, not real AI). Every egress is recorded in the `egress` ledger, so "what was sent to whom" is auditable.
+
 This repository contains **two layers**: a high-fidelity UI covering every screen in chapter 10 of the *InterviewForge Technical Design v0.4*, and a **real local Agent Kernel backend** with an event log, tool runtime, provenance, memory and SSE. Every screen reads and writes the real API — there is no offline demo mode, no mocked page and no preset value behind a control. See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for the module/storage/API inventory and isolation test, [`docs/BACKEND.md`](docs/BACKEND.md) for the design-to-code map and the honest list of what is not production-ready, [`docs/OPERATIONS.md`](docs/OPERATIONS.md) for the data-source/API map, on-disk layout and a step-by-step guide to running it for real, and [`docs/TESTING.md`](docs/TESTING.md) for test coverage and the boundaries it does not cover. [`docs/RESEARCH.md`](docs/RESEARCH.md) records which external work informed the retrieval and topic-hierarchy design, what was measured, and what was evaluated and rejected.
 
-**Status** — 271 backend tests, 9 web unit tests, 30 trajectory checks, report hash + HMAC signature verified, `ifg doctor` green. What is *not* bundled: cloud API keys and larger embedding models — configure the DeepSeek key in Providers (one key drives chat/ASR/TTS/Search/Vision/OCR), and install `bge-small-zh` (or a larger bge) for semantic search. 
+**Status** — 278 backend tests, 9 web unit tests, 30 trajectory checks, report hash + HMAC signature verified, `ifg doctor` green. What is *not* bundled: cloud API keys and larger embedding models — configure the DeepSeek key in Providers (one key drives chat/ASR/TTS/Search/Vision/OCR), and install `bge-small-zh` (or a larger bge) for semantic search. 
 
 UI highlights:
 
@@ -55,7 +57,7 @@ The backend in `server/` is not a mock: it persists sessions, events, checkpoint
 - **ASR term correction** — deterministic post-ASR pass: collapsed spaced acronyms, a curated homophone map, an editable `from=>to` glossary and fuzzy matches against KB headings; corrections are returned with each transcription.
 - **Voice** — the live room records via `MediaRecorder` and uploads audio to `/asr/transcribe`; when `record` is enabled, audio is stored under the Profile with its question ID and can be played in the report (retention applies); transcription itself is a DeepSeek call (`/v1/tools/asr`), so audio leaves the machine only when you press the microphone button.
 - **Model activation** — `POST /models/:id/activate` wires an installed embedding model into the ONNX runtime (reindex required) and auto-registers `asrCommand` when an ASR model ships a `run.sh`.
-- **Local ONNX embeddings** — `onnxruntime-node` + a WordPiece tokenizer runtime (`tokenizer.json`) with mean pooling and L2 normalization; configure `embeddingModelDir` in Admin, probe with `GET /embed/info`, embed with `POST /embed`; a blocking worker bridge lets the existing synchronous KB pipeline use the ONNX model for import, reindex and search (falls back to hashed vectors when the model is missing).
+- **Local ONNX embeddings** — `onnxruntime-node` + a WordPiece tokenizer runtime (`tokenizer.json`) with mean pooling and L2 normalization; configure `embeddingModelDir` in Admin, probe with `GET /embed/info`, embed with `POST /embed`; a blocking worker bridge lets the existing synchronous KB pipeline use the ONNX model for import and search (falls back to hashed vectors when the model is missing). Reindex runs as a **background job**: a separate worker embeds chunks while the main thread awaits its reply, so the event loop stays free (SSE and live interviews keep working), with progress polled by the UI and an atomic index swap at the end.
 - **Embeddings** — default embeddings are local hashed vectors; set `IFG_EMBED_CMD` to pipe text into a local bge-m3/ONNX script and use its JSON vector (run a KB reindex afterward).
 - **Web tools** — agents can use `web.search` and `web.fetch`; fetched pages become local `web_snapshots` with `W` provenance refs and egress accounting; the Knowledge page lists snapshots and opens their stored text.
 - **MCP** — external servers over streamable HTTP **or stdio** (`command` based); tools can be discovered, inspected, toggled per tool, called manually and are audited.
@@ -219,7 +221,7 @@ pnpm preview
 | --- | --- |
 | 3.5 Profiles & isolation | `ProfilesPage`: live profile list, creation, PIN unlock, roles, isolation notes |
 | 4.13–4.15 Visibility & event protocol | Interview room: normal/debug panels, streamed turns, tool events |
-| 6.4 Three interview types | New interview: type, mix, difficulty, mode; room switches panels by type |
+| 6.4 Three interview types | New interview: type, mix, difficulty, interviewer style, mode; room switches panels by type |
 | 6.5 Coding runtime | “Code” panel: Monaco-like editor, run output, edge-case results |
 | 6.10 Scoring | Report: rubric, key-point verdicts, evidence, confidence, re-score |
 | 6.13 Knowledge heatmap | Map: treemap/sunburst, session replay, coverage & mastery |

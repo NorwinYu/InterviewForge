@@ -10,7 +10,7 @@
 Web UI (Vite :5178，或由 Host 直接托管 dist)
    │  fetch + SSE（Bearer Profile Token）
 Agent Host (Hono :8787)
-   ├── API 层       205 条 /api/v1 路由（routes/* 按领域拆分，api.ts 只做装配）
+   ├── API 层       208 条 /api/v1 路由（routes/* 按领域拆分，api.ts 只做装配）
    ├── Agent Kernel  8 Agent · 15 工具 · 事件日志 · 检查点 · 中断 · 溯源
    ├── Capability   知识库/考点/简历/语音/代码/网页/记忆/重排/OCR/沙箱
    └── Store 层     system.db · shared.db · profiles/<id>/{app,lineage}.db
@@ -24,7 +24,7 @@ Agent Host (Hono :8787)
 | **供应商 / 路由** | `providers` `provider_key_history` `capability_routes` | `/providers*` `/capability-routes/:key` `/probe` | Key 用 AES-256-GCM（`keys/master.key`）加密；成员不能改写路由或探针；**配了 Key 但路由仍指向 mock 时界面必须提示** |
 | **会话 / 面试** | `app.db`: `sessions` `events` `runs` `checkpoints` `interrupts` `tool_calls` | `/sessions*` | append-only 事件；检查点恢复；暂停/恢复；**首题先出、其余后台补齐**；同场题目按主题去重 |
 | **评分 / 报告** | `report_versions`（哈希+HMAC+meta） | `/versions*` `/rescore` `/citations/verify` | Judge 面板中位数；失败运行标 `unavailable` 而不是伪造分数；报告只有 `report-builder` 一个组装点 |
-| **知识库（私有）** | `kb_collections/documents/chunks/fts` `kb_eval_sets/runs` `web_snapshots` | `/kb/*` | 结构感知切分；FTS5 + 向量 RRF；URL/文件/收件箱导入；评测集 recall/MRR |
+| **知识库（私有）** | `kb_collections/documents/chunks/fts` `kb_eval_sets/runs` `web_snapshots` | `/kb/*` | 结构感知切分；FTS5 + 向量 RRF；URL/文件/收件箱导入；评测集 recall/MRR；**后台重建索引**（worker 异步嵌入 + 进度轮询，不堵事件循环） |
 | **考点（知识图谱）** | `kb_topics` `kb_topic_sources` `kb_topic_merges` | `/kb/topics`（含 `/rebuild`、`/merges*`、`/merge`、`PATCH /:id`） | 从标题抽取 → 归一化聚类 → **待确认的合并建议**；`kind` 区分技术考点与项目叙事；改名/合并可撤销 |
 | **共享库** | `shared.db`: `shared_collections/documents/chunks/versions/acl/audit` | `/kb/shared/*` `/kb/collections/:id/{acl,transfer}` | `use/edit/admin`；撤销即生效；所有权转交；审计 CSV |
 | **简历** | `resumes` | `/resumes*` | PDF/DOCX/MD/TXT 解析；**PDF 无 Markdown 标题时用模型结构化**（合并而非覆盖原文）；版本对比与激活 |
@@ -45,17 +45,17 @@ Agent Host (Hono :8787)
 
 ```text
 server/
-  api.ts           970 行 · 中间件、错误映射、健康检查、Profile 与 MCP 入口、挂载各路由
+  api.ts           972 行 · 中间件、错误映射、健康检查、Profile 与 MCP 入口、挂载各路由
   http.ts         192 行 · 共享依赖：runtime、token 签发、profileOf、sessionDto、readJson
   routes/
     sessions.ts     783 行 · 开始/作答/提示/暂停/代码/评分/报告/导出
-    knowledge.ts    717 行 · 私有库、考点、共享库、评测集、导入、审计
+    knowledge.ts    727 行 · 私有库、考点、共享库、评测集、导入、审计、后台重建索引
     runs.ts         494 行 · run 检查点、重放、SSE
     providers.ts   334 行 · 供应商、能力路由、TTS/ASR 设置、端口
-    provenance.ts  195 行 · 调用链、引用、谱系图、导出的脱敏 JSON
-    memory.ts      201 行 · 记忆块、事实、反思、复习、简历
+    provenance.ts  210 行 · 调用链、引用、谱系图、导出的脱敏 JSON
+    memory.ts      213 行 · 记忆块、事实、反思、复习、简历
   interview/
-    engine.ts       1518 行 · 会话状态机、逐题评分、结束与重评、暂停/继续、代码运行
+    engine.ts       1539 行 · 会话状态机、逐题评分、结束与重评、暂停/继续、代码运行
     scoring.ts             · 逐题评分的唯一入口（面板、修复、失败标 unavailable）
     report-builder.ts 92 行 · 报告的唯一组装点（首评与重评共用，签名前先装满派生字段）
   capabilities/
@@ -64,22 +64,24 @@ server/
     resume-structure.ts    · PDF 简历的模型结构化（失败不影响导入）
 ```
 
-拆分前 `api.ts` 是 2962 行。每个路由模块只依赖 `http.ts`，没有互相引用；`register*(app)` 在 `api.ts` 里按顺序挂载，路由行为与拆分前逐条一致（271 项测试覆盖）。
+拆分前 `api.ts` 是 2962 行。每个路由模块只依赖 `http.ts`，没有互相引用；`register*(app)` 在 `api.ts` 里按顺序挂载，路由行为与拆分前逐条一致（278 项测试覆盖）。
 
 ## 4. 会话生命周期（当前实现）
 
 ```text
 start ──► 规划（可选跳过）──► 出第一题 ──► 问出去（可答题）
                                   └──► 后台继续出剩下的题（会话锁内追加）
-answer ─► 分析 ∥ 评分 ─► followup（≤2）│ next ─► 下一题 │ 结束 ─► 报告
+answer ─► 分析 ∥ 评分 ─► followup（上限随风格 2–3）│ next ─► 下一题 │ 结束 ─► 报告
 ```
 
-三条不变量，都是过去踩过的坑：
+四条不变量，都是过去踩过的坑：
 
 1. **第一题不等全部题目**：真实模型下等全量准备要 26–42 秒，用户面对空房间。
 2. **同一主题不重复**：规划与出题都按归一化 topic 去重（前缀匹配），重复的先用未占用的主题替换。
 3. **后台生成不会与新状态打架**：追加题目走 `withSessionLock`，等待正在进行的评分而不是 409；
    宿主关闭时 `engine.dispose()` 让后台立即停手，否则进程不退出。
+4. **Coding 题必须真的运行代码**：该题 `codeRuns` 为空时强制 followup，明确要求在编辑器实现并点「运行代码」——
+   口头描述解法不算完成；覆盖率阈值与追问上限随面试官风格（`roundPolicy`）变化，不再写死。
 
 ## 5. 数据隔离（已实测）
 
@@ -130,4 +132,5 @@ answer ─► 分析 ∥ 评分 ─► followup（≤2）│ next ─► 下一�
 | ⑥ | 前端测试只覆盖传输与路由 | **已完成（部分）**：SSE 分帧/重连/401 与 hash 路由已覆盖；组件级渲染仍靠 E2E |
 | ⑦ | 只有预算检查，没有并发闸门 | **已完成**：预算在计费时刻生效；`IFG_MAX_CONCURRENT_SESSIONS` 限制跨会话并发 |
 | ⑧ | 候选代码只有进程级隔离 | **已完成**：进程组 + seatbelt（禁网、禁读写数据目录），四语言实测可用 |
+| ⑨ | 重建索引同步跑嵌入，`Atomics.wait` 死等 worker，整个事件循环冻结数分钟 | **已完成**：`AsyncOnnxEmbedder` 在独立 worker 跑 ONNX、主线程 await 完成消息；POST 启动作业即返回 + GET 轮询进度，末尾短事务原子换索引。4000 片段基准最长停顿 43 ms（旧同步路径全程冻结）。详见 `RESEARCH.md` §1.7 |
 

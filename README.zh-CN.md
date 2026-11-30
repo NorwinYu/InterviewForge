@@ -4,7 +4,7 @@
 
 中文 · [English](README.md)
 
-React 19 · TypeScript 5.7 · Vite 6 · 中英双语 · 纯本地 · 无需云端账号
+React 19 · TypeScript 5.7 · Vite 6 · 中英双语 · 本地优先 · 无需云端账号
 
 ![总览 · 浅色](docs/screenshots/dashboard-light-zh.png)
 
@@ -13,6 +13,8 @@ React 19 · TypeScript 5.7 · Vite 6 · 中英双语 · 纯本地 · 无需云�
 ## 一句话
 
 把简历、知识库和 API Key 留在本机，让一个了解你项目细节的面试官追问到底；每道题、每条评分、每个结论都能追回原文。
+
+> **本地优先 ≠ 纯本地。** 「留在本机」指**存储与密钥**：数据落盘 SQLite + 本地文件、Key 加密存储、嵌入用本地 ONNX、代码沙箱禁网。但一旦配置真实供应商 Key，LLM 推理会把简历、知识库片段、题目与你的作答**发给该供应商**（语音 / OCR / 识图 / 联网同理）——调用云端 LLM 就不可能数据绝不出网。只有不配任何 Key 的确定性 mock 模式才完全离线（演示质量，非真实 AI）。每次出网都写 `egress` 记录，可审计「发了什么给谁」。
 
 ## 这是什么
 
@@ -60,7 +62,7 @@ React 19 · TypeScript 5.7 · Vite 6 · 中英双语 · 纯本地 · 无需云�
 - **ASR 术语纠错**：转写后做确定性纠正——合并被拆开的英文缩写、内置同音混淆表、可编辑的 `from=>to` 术语表，以及与知识库标题的模糊匹配；每次转写返回纠正明细。
 - **语音**：真实面试间用 `MediaRecorder` 录音并上传到 `/asr/transcribe`；开启 record 后音频按题目关联存到 Profile 目录，可在报告中回放并受保留策略约束；转写本身是 DeepSeek 调用（`/v1/tools/asr`），只有按下麦克风时音频才会离开本机。
 - **模型启用**：`POST /models/:id/activate` 会把已安装的向量模型接入 ONNX 运行时（需重建索引）；若语音模型带有 `run.sh`，会自动注册 `asrCommand`。
-- **本地 ONNX 向量**：内置 `onnxruntime-node` 与 WordPiece 分词运行时（`tokenizer.json`），使用 mean pooling + L2 归一化；在管理后台配置 `embeddingModelDir`，用 `GET /embed/info` 检查、`POST /embed` 取向量；同步 Worker 桥让现有同步知识库管线在导入、重建与检索时直接使用 ONNX 模型（模型缺失时回退哈希向量）。
+- **本地 ONNX 向量**：内置 `onnxruntime-node` 与 WordPiece 分词运行时（`tokenizer.json`），使用 mean pooling + L2 归一化；在管理后台配置 `embeddingModelDir`，用 `GET /embed/info` 检查、`POST /embed` 取向量；同步 Worker 桥让现有同步知识库管线在导入与检索时直接使用 ONNX 模型（模型缺失时回退哈希向量）。重建索引走**后台作业**：独立 worker 嵌入片段、主线程 await 完成消息，事件循环保持空闲（SSE 与直播面试照常），UI 轮询进度，末尾一次短事务原子换索引。
 - **向量化**：默认使用本地哈希向量；可在管理后台配置并测试 `asrCommand` / `embedCommand`（或对应环境变量），把文本交给本地 bge-m3/ONNX 脚本并读取 JSON 向量（设置后需重建索引）。
 - **联网工具**：智能体可使用 `web.search` 与 `web.fetch`；抓取正文写入本地 `web_snapshots`，生成 `W` 引用并记录外发；知识库页可查看快照列表与正文。
 - **MCP**：支持 HTTP 与 **stdio**（基于 `command`，长驻进程会话；进程崩溃后下次调用自动重启，列表显示会话状态）两种外部服务；可发现工具、查看 schema、逐工具开关、手动调用并写审计。
@@ -214,8 +216,8 @@ pnpm preview
 | --- | --- |
 | 3.5 Profile 与多人隔离 | `ProfilesPage`：真实 Profile 列表、创建、PIN 解锁、角色与隔离提示 |
 | 4.13–4.15 运行可见性、事件协议 | 面试间：普通模式 / 调试面板、流式追问、工具事件 |
-| 6.4 三类面试 | 新建面试：题型、配比、难度、模式；面试间按题型切换面板 |
-| 6.5 Coding 与代码运行时 | 面试间「代码」：Monaco 风格的只读编辑器、运行结果与边界用例 |
+| 6.4 三类面试 | 新建面试：题型、配比、难度、面试官风格、模式；面试间按题型切换面板 |
+| 6.5 Coding 与代码运行时 | 面试间「代码」：Monaco 风格的可编辑代码编辑器、运行结果与边界用例 |
 | 6.10 评分 | 报告：量表、要点命中、证据引用、置信度、重评分 |
 | 6.13 知识热点图 | 热点图：矩形树图 / 旭日图、场次回放、覆盖率与掌握度 |
 | 7.7 溯源调试台 | 瀑布图、谱系图、引用校验、来源统计、全文搜索 |
