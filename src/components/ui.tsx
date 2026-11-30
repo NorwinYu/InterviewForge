@@ -401,11 +401,13 @@ export function Drawer({
   wide?: boolean
 }) {
   useEscape(onClose, open)
+  const dialogRef = useRef<HTMLDivElement>(null)
+  useFocusTrap(open, dialogRef)
   if (!open) return null
   return createPortal(
     <>
       <div className="drawer-overlay" onClick={onClose} />
-      <div className={cn('drawer', wide && 'wide')} role="dialog" aria-modal="true">
+      <div ref={dialogRef} tabIndex={-1} className={cn('drawer', wide && 'wide')} role="dialog" aria-modal="true">
         <div className="drawer-head">
           <div>
             {title && <h3 style={{ fontFamily: 'var(--font-display)', fontSize: 21, fontWeight: 500 }}>{typeof title === 'string' ? __t(title) : title}</h3>}

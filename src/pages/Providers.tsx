@@ -141,6 +141,12 @@ export default function Providers() {
   )
 
   const updateRoute = async (key: string, engine: string) => {
+    // An unknown engine used to be silently stored as providerId 'mock'; refuse it instead.
+    if (!/^(deepseek|claude|anthropic|bge|sensevoice)/.test(engine) && engine !== 'off') {
+      toast({ title: '不支持的引擎', desc: '该引擎没有对应的供应商，未保存。' })
+      return
+    }
+    const prev = routes
     setRoutes((prev) =>
       prev.map((r) => {
         if (r.key !== key) return r
@@ -158,6 +164,7 @@ export default function Providers() {
       const target = providerForEngine(engine)
       await api.setCapabilityRoute(key, target.providerId, target.dbEngine, engine, target.locality)
     } catch (err: any) {
+      setRoutes(prev)
       toast({ title: '路由保存失败', desc: String(err?.message ?? err).slice(0, 140) })
     }
   }
@@ -172,6 +179,31 @@ export default function Providers() {
       toast({ title: '自检失败', desc: String(err?.message ?? err).slice(0, 160) })
     } finally {
       setProbing(null)
+    }
+  }
+
+  const runAllChecks = async () => {
+    const targets = list.filter((p) => p.protocol !== 'Mock' && p.status !== 'offline')
+    if (!targets.length) {
+      toast({ title: '没有可自检的服务', desc: '先添加一个供应商并填写 Key。' })
+      return
+    }
+    setTesting(true)
+    try {
+      const results = await Promise.all(targets.map(async (p) => {
+        try { return { id: p.id, out: await api.probeProvider(p.id), err: null as any } }
+        catch (err: any) { return { id: p.id, out: null, err } }
+      }))
+      setList((prev) => prev.map((p) => {
+        const r = results.find((x) => x.id === p.id)
+        if (!r) return p
+        if (!r.out) return { ...p, status: 'degraded', note: String(r.err?.message ?? r.err).slice(0, 160) }
+        return { ...p, status: r.out.ok ? 'ok' : 'degraded', latency: r.out.latencyMs ?? 0, note: r.out.ok ? `自检通过 · ${r.out.sample ?? ''}` : r.out.error }
+      }))
+      const ok = results.filter((r) => r.out?.ok).length
+      toast({ title: '自检完成', desc: `${ok}/${results.length} 通过`, tone: ok === results.length ? 'ok' : undefined })
+    } finally {
+      setTesting(false)
     }
   }
 
@@ -204,7 +236,7 @@ export default function Providers() {
           </p>
         </div>
         <div className="page-actions">
-          <Button variant="outline" icon={<Activity size={14} />} onClick={() => toast({ title: '全部自检已开始', desc: '并发检查协议连通、鉴权与能力可用性，约需 2 秒。' })}>
+          <Button variant="outline" icon={<Activity size={14} />} loading={testing} onClick={runAllChecks}>
             全部自检
           </Button>
           <Button variant="primary" icon={<Plus size={14} />} onClick={() => setAddOpen(true)}>
@@ -405,38 +437,25 @@ export default function Providers() {
             <ShieldCheck size={14} style={{ color: 'var(--ok)' }} />
           </div>
           <div className="card-body">
-            {[
-              { name: '协议适配', detail: 'Chat Completions / SSE 解析', ok: true },
-              { name: '鉴权与配额', detail: 'Key 有效 · 余额充足', ok: true },
-              { name: '模型列表', detail: 'deepseek-flash / v4-pro', ok: true },
-              { name: '强档模型延迟', detail: 'Anthropic 2.4s · 超过阈值', ok: false },
-            ].map((x) => (
-              <div className="metric-row" key={x.name}>
+            {list.filter((p) => p.protocol !== 'Mock').map((p) => (
+              <div className="metric-row" key={p.id}>
                 <span className="k row gap-2">
-                  {x.ok ? <CheckCircle2 size={12} style={{ color: 'var(--ok)' }} /> : <Activity size={12} style={{ color: 'var(--warn)' }} />}
-                  {x.name}
+                  {p.status === 'ok' && p.latency ? <CheckCircle2 size={12} style={{ color: 'var(--ok)' }} /> : <Activity size={12} style={{ color: 'var(--warn)' }} />}
+                  {p.name}
                 </span>
-                <span className="v" style={{ color: x.ok ? 'var(--ink-2)' : 'var(--warn)' }}>
-                  {x.detail}
+                <span className="v" style={{ color: p.status === 'ok' ? 'var(--ink-2)' : 'var(--warn)' }}>
+                  {p.latency ? `${p.status === 'ok' ? '自检通过' : '自检失败'} · ${p.latency}ms` : p.note || '未自检'}
                 </span>
               </div>
             ))}
-            <div className="callout warn" style={{ marginTop: 12, fontSize: 10.5 }}>
-              强档默认路由指向 deepseek-v4-pro。如果切到 Anthropic，请在「本场服务」中确认超时重试策略。
-            </div>
+            {list.filter((p) => p.protocol !== 'Mock').length === 0 && <div className="tiny">还没有配置供应商。</div>}
             <Button
               size="sm"
               variant="primary"
               block
               style={{ marginTop: 12 }}
               loading={testing}
-              onClick={() => {
-                setTesting(true)
-                window.setTimeout(() => {
-                  setTesting(false)
-                  toast({ title: '自检完成', desc: '4 项检查：3 通过，1 警告。建议保持当前路由。', tone: 'ok' })
-                }, 1400)
-              }}
+              onClick={runAllChecks}
             >
               运行自检
             </Button>

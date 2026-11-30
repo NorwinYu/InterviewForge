@@ -44,18 +44,18 @@ export default function Knowledge() {
   const [importing, setImporting] = useState(false)
   const [importStep, setImportStep] = useState(0)
   const [targetCollection, setTargetCollection] = useState('backend')
-  const [query, setQuery] = useState('Redis AOF 重写 为什么不会阻塞主线程')
+  const [query, setQuery] = useState('')
   const [searching, setSearching] = useState(false)
   const [hit, setHit] = useState<KbSearchHit | null>(null)
   const [rerank, setRerank] = useState(true)
   const [live, setLive] = useState<any>(null)
   const [hits, setHits] = useState<KbSearchHit[]>([])
-  const [importContent, setImportContent] = useState('# 系统设计笔记\n\n## 限流\n\n令牌桶与漏桶的取舍……')
+  const [importContent, setImportContent] = useState('')
   const [importFile, setImportFile] = useState<File | null>(null)
   const [cloudOcr, setCloudOcr] = useState(false)
   const [importUrl, setImportUrl] = useState('')
-  const [importTitle, setImportTitle] = useState('系统设计笔记')
-  const [importPath, setImportPath] = useState('backend/system-design.md')
+  const [importTitle, setImportTitle] = useState('')
+  const [importPath, setImportPath] = useState('')
   const [importResult, setImportResult] = useState<any>(null)
   const [aclOpen, setAclOpen] = useState(false)
   const [aclCollection, setAclCollection] = useState<any>(null)
@@ -453,6 +453,13 @@ export default function Knowledge() {
       })
   }, [live, activeCollection, displayCollections, activeShared, sharedDocs])
   const sources = liveSources
+  const lastSync = useMemo(() => {
+    const docs = activeShared
+      ? sharedDocs
+      : (live?.documents ?? []).filter((d: any) => activeCollection === 'all' || d.collection_id === activeCollection)
+    const times = docs.map((d: any) => Date.parse(d.imported_at)).filter((n: number) => Number.isFinite(n))
+    return times.length ? new Date(Math.max(...times)).toLocaleDateString('zh-CN') : null
+  }, [live, activeCollection, activeShared, sharedDocs])
   const runImport = async () => {
     setImporting(true)
     setImportStep(1)
@@ -478,9 +485,13 @@ export default function Knowledge() {
         return
       }
       if (importContent.trim()) {
+        const title = importTitle.trim() || importContent.match(/^#\s+(.+)$/m)?.[1]?.trim() || __t('未命名笔记')
+        const path = importPath.trim() || `${activeShared ? activeShared.id : targetCollection}/${title}.md`
+        setImportTitle(title)
+        setImportPath(path)
         const out = activeShared
-          ? await api.importSharedDocument({ collectionId: activeShared.id, path: importPath, title: importTitle, content: importContent })
-          : await api.kbImport({ collectionId: targetCollection, path: importPath, title: importTitle, content: importContent })
+          ? await api.importSharedDocument({ collectionId: activeShared.id, path, title, content: importContent })
+          : await api.kbImport({ collectionId: targetCollection, path, title, content: importContent })
         setImportResult(out)
         setImportStep(4)
         await loadLive()
@@ -716,7 +727,9 @@ export default function Knowledge() {
               <div className="card-title">
                 {activeCollection === 'all' ? __t('全部来源') : __t(displayCollections.find((c) => c.id === activeCollection)?.name ?? '')}
               </div>
-              <div className="card-sub">{__tf('{n} 个来源 · 最近同步 2 小时前', { n: sources.length })}</div>
+              <div className="card-sub">
+                {lastSync ? __tf('{n} 个来源 · 最近入库 {d}', { n: sources.length, d: lastSync }) : __tf('{n} 个来源', { n: sources.length })}
+              </div>
             </div>
             <div className="row gap-2">
               <Button size="sm" variant="ghost" icon={<Upload size={12} />} onClick={syncInbox}>
@@ -1227,7 +1240,6 @@ export default function Knowledge() {
                     <i style={{ ['--w' as string]: `${h.score * 100}%` } as CSSProperties} />
                   </span>
                   <span className="score-pill">引用可回跳</span>
-                  <span className="score-pill">版本哈希 82ac…</span>
                   <span className="score-pill">点击查看片段</span>
                 </div>
               </button>
@@ -1597,14 +1609,14 @@ export default function Knowledge() {
         />
         <div className="grid" style={{ gridTemplateColumns: '1fr 1fr', marginTop: 16 }}>
           <Field label="文档标题">
-            <input className="input" value={importTitle} onChange={(e) => setImportTitle(e.target.value)} />
+            <input className="input" value={importTitle} onChange={(e) => setImportTitle(e.target.value)} placeholder={__t('留空则取正文一级标题')} />
           </Field>
           <Field label="来源路径" hint="写入知识库的逻辑路径。">
-            <input className="input mono" value={importPath} onChange={(e) => setImportPath(e.target.value)} />
+            <input className="input mono" value={importPath} onChange={(e) => setImportPath(e.target.value)} placeholder={__t('留空自动生成')} />
           </Field>
         </div>
         <Field label="Markdown 内容" hint="直接写入本地 Agent Host；按标题层级切分并建立 FTS5 + 本地向量索引。">
-          <textarea className="textarea mono" style={{ minHeight: 110, fontSize: 11 }} value={importContent} onChange={(e) => setImportContent(e.target.value)} />
+          <textarea className="textarea mono" style={{ minHeight: 110, fontSize: 11 }} value={importContent} onChange={(e) => setImportContent(e.target.value)} placeholder={__t('粘贴 Markdown 笔记…')} />
         </Field>
         <div className="grid" style={{ gridTemplateColumns: '1fr 1fr', marginTop: 16 }}>
           <Field label="目标集合">

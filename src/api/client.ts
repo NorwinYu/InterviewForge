@@ -174,6 +174,16 @@ function httpError(data: Record<string, unknown>, status: number) {
   return Object.assign(new Error(typeof data?.message === 'string' ? data.message : `HTTP ${status}`), { status, data })
 }
 
+function dropTokenOn401(status: number, data: Record<string, unknown> | null) {
+  if (status !== 401 || data?.code !== 'invalid_profile_token') return
+  try {
+    window.localStorage.removeItem('ifg-profile-token')
+    notifyAuth()
+  } catch {
+    /* ignore */
+  }
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   let res: Response
   try {
@@ -188,27 +198,35 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     throw Object.assign(new Error('无法连接本地 Agent Host'), { offline: true })
   }
   const data = parseJsonBody(await res.text())
-  if (res.status === 401 && data?.code === 'invalid_profile_token') {
-    try {
-      window.localStorage.removeItem('ifg-profile-token')
-      notifyAuth()
-    } catch {
-      /* ignore */
-    }
-  }
+  dropTokenOn401(res.status, data)
   if (!res.ok) throw httpError(data, res.status)
   return data as T
 }
 
+/** For non-JSON payloads (blobs, forms). Shares auth, reachability and 401-logout with request(). */
+async function rawRequest(path: string, init?: RequestInit): Promise<Response> {
+  let res: Response
+  try {
+    res = await fetch(`${BASE}${path}`, {
+      ...init,
+      headers: { 'x-ifg-profile': currentProfile(), ...authHeaders(), ...(init?.headers ?? {}) },
+    })
+    noteReachable(true)
+  } catch {
+    noteReachable(false)
+    throw Object.assign(new Error('无法连接本地 Agent Host'), { offline: true })
+  }
+  if (!res.ok) {
+    const data = parseJsonBody(await res.text())
+    dropTokenOn401(res.status, data)
+    throw httpError(data, res.status)
+  }
+  return res
+}
+
 async function postForm(path: string, form: FormData): Promise<any> {
-  const res = await fetch(`${BASE}${path}`, {
-    method: 'POST',
-    headers: { 'x-ifg-profile': currentProfile(), ...authHeaders() },
-    body: form,
-  })
-  const data = parseJsonBody(await res.text())
-  if (!res.ok) throw httpError(data, res.status)
-  return data
+  const res = await rawRequest(path, { method: 'POST', body: form })
+  return parseJsonBody(await res.text())
 }
 
 export const api = {
@@ -337,21 +355,16 @@ export const api = {
     request<RescoreResponse>(`/sessions/${id}/rescore`, { method: 'POST', body: JSON.stringify({ note }) }),
   recordings: (id: string) => request<{ recordings: RecordingRow[] }>(`/sessions/${id}/recordings`),
   recordingAudio: async (id: string) => {
-    const res = await fetch(`${BASE}/recordings/${id}/audio`, { headers: { 'x-ifg-profile': currentProfile(), ...authHeaders() } })
-    if (!res.ok) throw new Error(`HTTP ${res.status}`)
+    const res = await rawRequest(`/recordings/${id}/audio`)
     return res.blob()
   },
   validation: (id: string) => request<ValidationResponse>(`/sessions/${id}/validation`),
   tts: async (text: string, voice?: string) => {
-    const res = await fetch(`${BASE}/tts`, {
+    const res = await rawRequest('/tts', {
       method: 'POST',
-      headers: { 'x-ifg-profile': currentProfile(), ...authHeaders(), 'content-type': 'application/json' },
+      headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ text, voice }),
     })
-    if (!res.ok) {
-      const detail = await res.json().catch(() => null)
-      throw new Error(detail?.message ?? `HTTP ${res.status}`)
-    }
     return { blob: await res.blob(), engine: res.headers.get('x-ifg-tts-engine') ?? '' }
   },
   analyzeImage: async (file: File, prompt: string, sessionId?: string) => {
@@ -359,14 +372,8 @@ export const api = {
     form.append('image', file)
     form.append('prompt', prompt)
     if (sessionId) form.append('sessionId', sessionId)
-    const res = await fetch(`${BASE}/vision/analyze`, {
-      method: 'POST',
-      headers: { 'x-ifg-profile': currentProfile(), ...authHeaders() },
-      body: form,
-    })
-    const data = await res.json().catch(() => ({}))
-    if (!res.ok) throw new Error(data?.message ?? `HTTP ${res.status}`)
-    return data as { ok: boolean; text: string; model: string; usage: { input: number; output: number } }
+    const res = await rawRequest('/vision/analyze', { method: 'POST', body: form })
+    return parseJsonBody(await res.text()) as { ok: boolean; text: string; model: string; usage: { input: number; output: number } }
   },
   ttsSettings: () => request<TtsSettingsResponse>('/settings/tts'),
   saveTtsSettings: (warnOnFirst: boolean) => request<{ ok: boolean; warnOnFirst: boolean }>('/settings/tts', { method: 'PUT', body: JSON.stringify({ warnOnFirst }) }),
@@ -425,15 +432,17 @@ export const api = {
     request<AsrTranscribeResponse>('/asr/transcribe', { method: 'POST', body: JSON.stringify({ sessionId: id, text }) }),
   transcribeAudio: async (blob: Blob, sessionId: string, durationSec = 0, questionId?: string) => {
     const form = new FormData()
-    form.append('audio', blob, blob.type.includes('ogg') ? 'answer.ogg' : 'answer.webm')
+    // The filename must match the container: the ASR provider sniffs it, and the WAV
+    // recorder used to upload audio/wav under a .webm name.
+    const ext = blob.type.includes('wav') ? 'wav' : blob.type.includes('ogg') ? 'ogg' : blob.type.includes('mp4') || blob.type.includes('m4a') ? 'm4a' : 'webm'
+    form.append('audio', blob, `answer.${ext}`)
     form.append('sessionId', sessionId)
     form.append('durationSec', String(durationSec))
     if (questionId) form.append('questionId', questionId)
     return postForm('/asr/transcribe', form)
   },
   exportLineage: async () => {
-    const res = await fetch(`${BASE}/lineage/export`, { headers: { 'x-ifg-profile': currentProfile(), ...authHeaders() } })
-    if (!res.ok) throw new Error(`HTTP ${res.status}`)
+    const res = await rawRequest('/lineage/export')
     return res.blob()
   },
   calls: (sessionId?: string) => request<CallsResponse>(`/lineage/calls${sessionId ? `?sessionId=${sessionId}` : ''}`),
@@ -502,8 +511,7 @@ export const api = {
     return postForm(`/profiles/${id}/restore`, form)
   },
   exportProfile: async (id: string) => {
-    const res = await fetch(`${BASE}/profiles/${id}/export`, { headers: { 'x-ifg-profile': currentProfile(), ...authHeaders() } })
-    if (!res.ok) throw new Error(`HTTP ${res.status}`)
+    const res = await rawRequest(`/profiles/${id}/export`)
     return res.blob()
   },
   kbAcl: (collectionId: string) => request<{ collectionId: string; acl: SharedAclRow[] }>(`/kb/collections/${collectionId}/acl`),
@@ -525,8 +533,7 @@ export const api = {
   evalKb: (golden: GoldenQuery[], topK = 5, collection?: string) =>
     request<{ eval: RetrievalEval }>('/kb/eval', { method: 'POST', body: JSON.stringify({ golden, topK, collection }) }),
   exportKbAudit: async (collection?: string) => {
-    const res = await fetch(`${BASE}/kb/audit/export${collection ? `?collection=${encodeURIComponent(collection)}` : ''}`, { headers: { 'x-ifg-profile': currentProfile(), ...authHeaders() } })
-    if (!res.ok) throw new Error(`HTTP ${res.status}`)
+    const res = await rawRequest(`/kb/audit/export${collection ? `?collection=${encodeURIComponent(collection)}` : ''}`)
     return res.blob()
   },
   kbAudit: (collectionId?: string) =>
@@ -604,8 +611,7 @@ export const api = {
     }),
   adminExports: () => request<AdminExportsResponse>('/admin/exports'),
   downloadExport: async (name: string) => {
-    const res = await fetch(`${BASE}/admin/exports/${encodeURIComponent(name)}`, { headers: { 'x-ifg-profile': currentProfile(), ...authHeaders() } })
-    if (!res.ok) throw new Error(`HTTP ${res.status}`)
+    const res = await rawRequest(`/admin/exports/${encodeURIComponent(name)}`)
     return res.blob()
   },
   exportAudit: async (params: { q?: string; from?: string; to?: string } = {}) => {
@@ -613,8 +619,7 @@ export const api = {
     if (params.q) q.set('q', params.q)
     if (params.from) q.set('from', params.from)
     if (params.to) q.set('to', params.to)
-    const res = await fetch(`${BASE}/admin/audit/export${q.toString() ? `?${q}` : ''}`, { headers: { 'x-ifg-profile': currentProfile(), ...authHeaders() } })
-    if (!res.ok) throw new Error(`HTTP ${res.status}`)
+    const res = await rawRequest(`/admin/audit/export${q.toString() ? `?${q}` : ''}`)
     return res.blob()
   },
   audit: (params: { limit?: number; offset?: number; q?: string; from?: string; to?: string } = {}) => {

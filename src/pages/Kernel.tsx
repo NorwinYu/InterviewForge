@@ -79,6 +79,8 @@ export default function Kernel() {
   const [claims, setClaims] = useState<any[]>([])
   const abortRef = useRef<AbortController | null>(null)
   const consoleRef = useRef<HTMLDivElement>(null)
+  const lastSeq = useRef(0)
+  const [connected, setConnected] = useState(false)
 
   const loadHealth = useCallback(async () => {
     setLoading(true)
@@ -106,15 +108,37 @@ export default function Kernel() {
     abortRef.current?.abort()
     const controller = new AbortController()
     abortRef.current = controller
-    streamSessionEvents(
-      sid,
-      'debug',
-      (e) => {
-        setEvents((prev) => (prev.some((x) => x.seq === e.seq) ? prev : [...prev.slice(-400), e]))
-        if (e.type === 'ReportReady') setReport(e.report)
-      },
-      controller.signal,
-    ).catch(() => {})
+    let cancelled = false
+    controller.signal.addEventListener('abort', () => { cancelled = true })
+    // A dropped stream used to freeze the console silently while the status light stayed
+    // green. Reconnect with backoff, resuming from the last seq so nothing is lost or duped.
+    const loop = async () => {
+      let retry = 0
+      while (!cancelled) {
+        try {
+          await streamSessionEvents(
+            sid,
+            'debug',
+            (e) => {
+              lastSeq.current = Math.max(lastSeq.current, e.seq)
+              setEvents((prev) => (prev.some((x) => x.seq === e.seq) ? prev : [...prev.slice(-400), e]))
+              if (e.type === 'ReportReady') setReport(e.report)
+            },
+            controller.signal,
+            lastSeq.current,
+            () => setConnected(true),
+          )
+          setConnected(false)
+        } catch (err: any) {
+          setConnected(false)
+          if (err?.status === 401) break
+        }
+        if (cancelled) break
+        retry += 1
+        await new Promise((r) => setTimeout(r, Math.min(4000, 500 * retry)))
+      }
+    }
+    void loop()
   }
 
   const start = async () => {
@@ -123,6 +147,7 @@ export default function Kernel() {
     setCalls([])
     setClaims([])
     setEvents([])
+    lastSeq.current = 0
     try {
       const out = await api.start({
         type: 'fundamentals',
@@ -270,8 +295,8 @@ export default function Kernel() {
                 </div>
               </div>
               <div className="row gap-2">
-                <span className={`status-dot ${sessionId ? 'ok live' : 'idle'}`} />
-                <span className="tiny">{sessionId ? 'streaming' : 'idle'}</span>
+                <span className={`status-dot ${sessionId && connected ? 'ok live' : 'idle'}`} />
+                <span className="tiny">{sessionId ? (connected ? 'streaming' : 'reconnecting') : 'idle'}</span>
               </div>
             </div>
             <div className="kernel-events" ref={consoleRef}>

@@ -291,11 +291,15 @@ export default function LiveReport({ sessionId }: { sessionId: string }) {
     }
   }
 
+  // Rapidly switching the from/to selects fires overlapping requests; only the latest may win.
+  const compareSeq = useRef(0)
   const compare = async (from: number, to: number) => {
+    const seq = ++compareSeq.current
     try {
-      setComparison(await api.compareVersions(sessionId, from, to))
+      const out = await api.compareVersions(sessionId, from, to)
+      if (seq === compareSeq.current) setComparison(out)
     } catch (err: any) {
-      toast({ title: '版本对比失败', desc: String(err?.message ?? err).slice(0, 140) })
+      if (seq === compareSeq.current) toast({ title: '版本对比失败', desc: String(err?.message ?? err).slice(0, 140) })
     }
   }
 
@@ -1445,7 +1449,7 @@ export default function LiveReport({ sessionId }: { sessionId: string }) {
             )}
 
             <Callout tone="info" style={{ marginTop: 12 }}>
-              当前确定性 MockProvider 下两次评分通常一致；接入真实模型后，这里会显示模型与温度变化带来的分数和证据差异。
+              版本对比展示两次评分在模型、温度与证据上的差异；使用确定性 mock 供应商时，两次评分通常一致。
             </Callout>
           </>
         )}

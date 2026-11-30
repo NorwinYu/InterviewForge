@@ -76,7 +76,7 @@ export default function Admin() {
   const [createOpen, setCreateOpen] = useState(false)
   const [newName, setNewName] = useState('')
   const [newTitle, setNewTitle] = useState('')
-  const [newPin, setNewPin] = useState('1234')
+  const [newPin, setNewPin] = useState('')
   const [newRole, setNewRole] = useState<'member' | 'admin'>('member')
   const [creating, setCreating] = useState(false)
 
@@ -189,6 +189,7 @@ export default function Admin() {
       setCreateOpen(false)
       setNewName('')
       setNewTitle('')
+      setNewPin('')
       toast({ title: 'Profile 已创建', desc: `${out.profile.name} · 独立数据库目录已初始化`, tone: 'ok' })
       loadProfiles()
       refreshStorage()
@@ -208,11 +209,8 @@ export default function Admin() {
           <p className="page-sub">管理 Profile、共享供应商与系统设置。可以管理，但看不到其他人的简历、面试、记忆与溯源内容。</p>
         </div>
         <div className="page-actions">
-          <Button variant="outline" icon={<UserPlus size={14} />} onClick={() => setCreateOpen(true)}>
+          <Button variant="primary" icon={<UserPlus size={14} />} onClick={() => setCreateOpen(true)}>
             新建 Profile
-          </Button>
-          <Button variant="primary" icon={<ShieldCheck size={14} />} onClick={() => toast({ title: '提权窗口已开启', desc: '高权限操作在 PIN 验证后 5 分钟内有效。', tone: 'ok' })}>
-            验证管理员 PIN
           </Button>
         </div>
       </div>
@@ -260,9 +258,11 @@ export default function Admin() {
             <div className="card-title">Profile 与角色</div>
             <div className="card-sub">至少保留一个管理员；最后一个管理员不能被降级或删除</div>
           </div>
-          <Chip tone="ok">
-            <ShieldCheck size={10} /> {__t('已提权 · 4:51')}
-          </Chip>
+          {isAdmin && (
+            <Chip tone="ok">
+              <ShieldCheck size={10} /> {__t('管理员')}
+            </Chip>
+          )}
         </div>
         <div className="table-wrap">
           <table className="table">
@@ -763,7 +763,7 @@ export default function Admin() {
         footer={
           <>
             <Button variant="ghost" onClick={() => setCreateOpen(false)} disabled={creating}>取消</Button>
-            <Button variant="primary" onClick={createProfile} disabled={creating || !newName.trim()}>创建</Button>
+            <Button variant="primary" onClick={createProfile} disabled={creating || !newName.trim() || (newPin.length > 0 && newPin.length < 4)}>创建</Button>
           </>
         }
       >
@@ -773,7 +773,7 @@ export default function Admin() {
           <Field label="角色">
             <Select value={newRole} onChange={(v) => setNewRole(v as any)} options={[{ value: 'member', label: '成员' }, { value: 'admin', label: '管理员' }]} />
           </Field>
-          <Field label="PIN"><input className="input" value={newPin} maxLength={8} onChange={(e) => setNewPin(e.target.value.replace(/\D/g, ''))} /></Field>
+          <Field label="PIN"><input className="input" value={newPin} maxLength={8} onChange={(e) => setNewPin(e.target.value.replace(/\D/g, ''))} placeholder={__t('4–8 位，可留空')} /></Field>
         </div>
       </Modal>
 

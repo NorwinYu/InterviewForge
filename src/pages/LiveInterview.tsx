@@ -191,6 +191,22 @@ export default function LiveInterview({ sessionId }: { sessionId: string }) {
   const ttsWarned = useRef(false)
   const audioRef = useRef<HTMLAudioElement | null>(null)
   const ttsCacheRef = useRef<Map<string, string>>(new Map())
+  const ttsUnmounted = useRef(false)
+  // Leaving the page used to keep the voice playing and leak every cached blob URL.
+  useEffect(() => {
+    const cache = ttsCacheRef.current
+    return () => {
+      ttsUnmounted.current = true
+      audioRef.current?.pause()
+      audioRef.current = null
+      for (const url of cache.values()) URL.revokeObjectURL(url)
+      cache.clear()
+    }
+  }, [])
+  // A retry must carry the SAME Idempotency-Key or the server appends the answer twice and
+  // bills a second judge run. Kept across failures, cleared on success or a moved question.
+  const pendingAnswerRef = useRef<{ text: string; qid: string | undefined; key: string } | null>(null)
+  const pendingHintRef = useRef<{ qid: string | undefined; key: string } | null>(null)
   // The "以后不再提示" choice is persisted server-side; without loading it the dialog came back
   // on every session no matter what the user had chosen.
   useEffect(() => {
@@ -230,7 +246,14 @@ export default function LiveInterview({ sessionId }: { sessionId: string }) {
   const [codeByQ, setCodeByQ] = useState<Record<string, string>>({})
   const [runHistory, setRunHistory] = useState<{ passed: number; total: number; status: string }[]>([])
   const [codingLang, setCodingLang] = useState<'python' | 'javascript' | 'cpp' | 'java'>('python')
-  const [langAvail ] = useState<Record<string, boolean> | null>(null)
+  const [langAvail, setLangAvail] = useState<Record<string, boolean> | null>(null)
+  useEffect(() => {
+    let alive = true
+    api.codeLanguages().then((r) => alive && setLangAvail(r.languages)).catch(() => {})
+    return () => {
+      alive = false
+    }
+  }, [])
   const [runResult, setRunResult] = useState<any>(null)
   const [approvals, setApprovals] = useState<any[]>([])
   const [running, setRunning] = useState(false)
@@ -256,7 +279,7 @@ export default function LiveInterview({ sessionId }: { sessionId: string }) {
     const name = String(spec.signature ?? '').match(/(?:def|class|function)\s+(\w+)/)?.[1] ?? ''
     if (!name) return ''
     if (codingLang === 'java') return `class Solution { public ... ${name}(...) }`
-    if (codingLang === 'cpp') return `${name}(...)  // 自由函数，不要包 class`
+    if (codingLang === 'cpp') return `${name}(...)  // free function, no class wrapper`
     if (codingLang === 'javascript') return `function ${name}(...)`
     return `def ${name}(...)`
   })()
@@ -498,12 +521,15 @@ export default function LiveInterview({ sessionId }: { sessionId: string }) {
     if (!text || busy || finished) return
     // Reused if this same submit is retried after a timeout: the server then replays the first
     // result instead of appending the answer twice and billing a second judge run.
-    const requestKey = newRequestKey()
+    const pending = pendingAnswerRef.current
+    const requestKey = pending && pending.text === text && pending.qid === current?.id ? pending.key : newRequestKey()
+    pendingAnswerRef.current = { text, qid: current?.id, key: requestKey }
     setDraft('')
     setBusy(true)
     setMessages((prev) => [...prev, { id: `local-${Date.now()}`, role: 'candidate', text }])
     try {
       const out = await api.answer(sessionId, text, current?.id, requestKey)
+      pendingAnswerRef.current = null
       if (out.session) {
         setSession(out.session)
         setIndex(out.session.state?.index ?? 0)
@@ -533,6 +559,9 @@ export default function LiveInterview({ sessionId }: { sessionId: string }) {
         return
       }
       if (err?.status === 409) {
+        // Only a moved question invalidates the key; for "answer still processing" the retry
+        // must keep it so the server replays the in-flight result instead of billing again.
+        if (err?.data?.code === 'question_moved') pendingAnswerRef.current = null
         toast({ title: err?.data?.code === 'question_moved' ? '题目已切换' : '正在处理上一条作答', desc: String(err?.message ?? '').slice(0, 160) })
         // Sync to whatever the server considers current.
         refresh()
@@ -550,7 +579,11 @@ export default function LiveInterview({ sessionId }: { sessionId: string }) {
   const askHint = async () => {
     try {
       setBusy(true)
-      const out = await api.hint(sessionId, newRequestKey())
+      const pending = pendingHintRef.current
+      const key = pending && pending.qid === current?.id ? pending.key : newRequestKey()
+      pendingHintRef.current = { qid: current?.id, key }
+      const out = await api.hint(sessionId, key)
+      pendingHintRef.current = null
       setHintLevel(out.level)
       if (out.session) setSession(out.session)
     } catch (err: any) {
@@ -831,6 +864,7 @@ export default function LiveInterview({ sessionId }: { sessionId: string }) {
       let url = ttsCacheRef.current.get(text)
       if (!url) {
         const out = await api.tts(text, 'stella')
+        if (ttsUnmounted.current) return
         url = URL.createObjectURL(out.blob)
         if (ttsCacheRef.current.size > 12) {
           const [oldestKey, oldestUrl] = ttsCacheRef.current.entries().next().value as [string, string]

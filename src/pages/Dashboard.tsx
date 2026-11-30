@@ -489,15 +489,15 @@ export default function Dashboard() {
           <div className="row-between" style={{ marginTop: 10 }}>
             <div>
               <div className="num" style={{ fontSize: 24 }}>
-                {storage ? `${(storage.total / 1024 / 1024).toFixed(1)} MB` : '—'}
+                {storage ? `${((Number(storage.total) || 0) / 1024 / 1024).toFixed(1)} MB` : '—'}
               </div>
               <div className="tiny" style={{ marginTop: 3 }}>
-                模型 {(storage?.models / 1024 / 1024).toFixed(1) ?? 0} MB · 导出 {((storage?.exports ?? 0) / 1024).toFixed(0)} KB
+                模型 {((Number(storage?.models) || 0) / 1024 / 1024).toFixed(1)} MB · 导出 {((Number(storage?.exports) || 0) / 1024).toFixed(0)} KB
               </div>
             </div>
           </div>
           <div className="progress sm" style={{ marginTop: 12 }}>
-            <div className="progress-bar info" style={{ width: `${Math.min(100, Math.max(2, storage ? Math.round((storage.models / Math.max(1, storage.total)) * 100) : 2))}%` }} />
+            <div className="progress-bar info" style={{ width: `${Math.min(100, Math.max(2, storage ? Math.round(((Number(storage.models) || 0) / Math.max(1, Number(storage.total) || 0)) * 100) : 2))}%` }} />
           </div>
         </div>
         <div className="card span-3 card-pad">
