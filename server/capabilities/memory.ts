@@ -45,6 +45,33 @@ export function memorySearch(store: ProfileStore, query: string, limit = 6): Mem
   return hits.sort((a, b) => b.score - a.score).slice(0, limit)
 }
 
+/**
+ * Retrieval chunk ids (`K13579`) sometimes arrive as knowledgePointIds: the generator quotes the
+ * citation ids it was given. Resolve them back to the heading they cite, so the learner model
+ * stores a label a human recognises instead of an internal id.
+ */
+export function resolveKpLabel(store: ProfileStore, kpId: string): { name: string; theme?: string } | null {
+  if (!/^K\d+$/.test(String(kpId ?? ''))) return null
+  const chunk = store.db.prepare('SELECT heading, document_id FROM kb_chunks WHERE id = ?').get(kpId) as any
+  if (!chunk) return null
+  const title = String((store.db.prepare('SELECT title FROM kb_documents WHERE id = ?').get(chunk.document_id) as any)?.title ?? '').trim()
+  // Chunk headings are stored as a "title › section" path; topics key on the section alone.
+  // A heading without the separator is either the section (rare, untitled doc) or the title
+  // itself (code imports), and only the former is a label.
+  const path = String(chunk.heading ?? '').trim()
+  let name = path.includes(' › ') ? path.slice(path.lastIndexOf(' › ') + 3).trim() : path && path !== title ? path : ''
+  if (!name) {
+    // "pool.js" reads better than "java-interview-3d/src/chapters/pool.js".
+    const base = title.split('/').pop() ?? title
+    name = base.replace(/\.[A-Za-z0-9]+$/, '') || title
+  }
+  if (!name) return null
+  const topic = store.db
+    .prepare('SELECT t.theme FROM kb_topic_sources s JOIN kb_topics t ON t.id = s.topic_id WHERE s.heading = ? LIMIT 1')
+    .get(name) as any
+  return { name, theme: topic?.theme ? String(topic.theme) : undefined }
+}
+
 export function updateLearnerModel(store: ProfileStore, sessionId: string, question: Question, score: QuestionScore) {
   const hits = score.keyPoints.filter((k) => k.verdict === 'hit').length
   const partials = score.keyPoints.filter((k) => k.verdict === 'partial').length
@@ -54,8 +81,9 @@ export function updateLearnerModel(store: ProfileStore, sessionId: string, quest
   for (const kpId of question.knowledgePointIds ?? []) {
     const row = store.db.prepare('SELECT * FROM learner_kp WHERE kp_id = ?').get(kpId) as any
     if (!row) {
-      const name = kpId.includes('·') ? kpId.split('·').pop()!.trim() : kpId
-      const theme = kpId.includes('·') ? kpId.split('·')[0].trim() : '其他'
+      const label = resolveKpLabel(store, kpId)
+      const name = label?.name ?? (kpId.includes('·') ? kpId.split('·').pop()!.trim() : kpId)
+      const theme = label?.theme ?? (kpId.includes('·') ? kpId.split('·')[0].trim() : '其他')
       store.db
         .prepare('INSERT INTO learner_kp(kp_id,theme,name,importance,mastery,confidence,attempts,last_at) VALUES (?,?,?,?,?,?,?,?)')
         .run(kpId, theme, name, 0.6, 0.5, 0.3, 0, at)

@@ -713,6 +713,34 @@ CREATE INDEX IF NOT EXISTS idx_idempotency_created ON idempotency_keys(created_a
       db.exec('UPDATE sessions SET archived = 0 WHERE archived IS NULL')
     },
   },
+  {
+    version: 14,
+    note: 'learner_kp rows named after a chunk id get the heading they cite',
+    up: (db) => {
+      // The generator sometimes quotes retrieval ids (K13579) as knowledgePointIds, and the
+      // learner model stored them verbatim — the heatmap then showed ids instead of points.
+      const bad = db.prepare("SELECT kp_id, theme FROM learner_kp WHERE kp_id GLOB 'K[0-9]*' AND name = kp_id").all() as any[]
+      if (!bad.length) return
+      const chunkOf = db.prepare('SELECT heading, document_id FROM kb_chunks WHERE id = ?')
+      const docOf = db.prepare('SELECT title FROM kb_documents WHERE id = ?')
+      const themeOf = db.prepare('SELECT t.theme AS theme FROM kb_topic_sources s JOIN kb_topics t ON t.id = s.topic_id WHERE s.heading = ? LIMIT 1')
+      const rename = db.prepare('UPDATE learner_kp SET name = ?, theme = ? WHERE kp_id = ?')
+      for (const row of bad) {
+        const chunk = chunkOf.get(row.kp_id) as any
+        if (!chunk) continue
+        const title = String((docOf.get(chunk.document_id) as any)?.title ?? '').trim()
+        // Chunk headings are a "title › section" path; topics and labels use the section alone.
+        const path = String(chunk.heading ?? '').trim()
+        let name = path.includes(' › ') ? path.slice(path.lastIndexOf(' › ') + 3).trim() : path && path !== title ? path : ''
+        if (!name) {
+          const base = title.split('/').pop() ?? title
+          name = base.replace(/\.[A-Za-z0-9]+$/, '') || title
+        }
+        if (!name) continue
+        rename.run(name, (themeOf.get(name) as any)?.theme ?? row.theme, row.kp_id)
+      }
+    },
+  },
 ]
 
 export function schemaVersion(db: DB): number {
