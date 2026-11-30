@@ -72,7 +72,7 @@ export const enUS: Record<string, string> = {
   "选择工作空间": 'Choose workspace',
   "谁在使用这台机器？": 'Who is using this machine?',
   "个人数据已按 Profile 物理隔离。": 'Personal data is physically isolated per profile.',
-  "输入 4 位 PIN": 'Enter a 4-digit PIN',
+  "输入 PIN（4–8 位）": 'Enter your PIN (4–8 digits)',
   "进入": 'Enter',
   "进入 Profile": 'Enter profile',
   "创建新的 Profile": 'Create a profile',

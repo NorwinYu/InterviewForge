@@ -908,9 +908,9 @@ export function ProfilesPage() {
               <input
                 type="password"
                 inputMode="numeric"
-                placeholder="输入 4 位 PIN"
+                placeholder="输入 PIN（4–8 位）"
                 value={pin}
-                maxLength={4}
+                maxLength={8}
                 onChange={(e) => setPin(e.target.value.replace(/\D/g, ''))}
                 onKeyDown={(e) => e.key === 'Enter' && unlock()}
               />
