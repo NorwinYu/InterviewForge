@@ -1,5 +1,6 @@
 import path from 'node:path'
 import fs from 'node:fs'
+import { resolvePooling } from './embed-metadata'
 import { WordPieceTokenizer } from './tokenizer'
 
 export interface EmbeddingRuntimeInfo {
@@ -7,6 +8,8 @@ export interface EmbeddingRuntimeInfo {
   modelFile: string
   tokenizerFile: string
   dimensions?: number
+  /** How sentence vectors are pooled. Same width with a different pooling is a different index. */
+  pooling?: 'cls' | 'mean'
 }
 
 /** Mean pooling over token embeddings, then L2 normalization (bge-m3 style). */
@@ -51,6 +54,7 @@ export class LocalOnnxEmbedder {
       modelFile,
       tokenizerFile: path.join(this.dir, 'tokenizer.json'),
       dimensions: this.loaded?.dims,
+      pooling: this.pooling(),
     }
   }
 
@@ -86,9 +90,15 @@ export class LocalOnnxEmbedder {
     return pending
   }
 
-  /** bge models are trained with CLS pooling; others use mean pooling. */
+  /** Decided by the model's metadata; see capabilities/embed-metadata.ts for why not by path. */
   private pooling(): 'cls' | 'mean' {
-    return /bge/i.test(this.dir) ? 'cls' : 'mean'
+    return resolvePooling(this.dir, (file) => {
+      try {
+        return fs.readFileSync(file, 'utf8')
+      } catch {
+        return null
+      }
+    })
   }
 
   async embed(texts: string[]): Promise<Float32Array[]> {

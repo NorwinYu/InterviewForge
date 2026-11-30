@@ -50,7 +50,7 @@ server/
   routes/
     sessions.ts     783 行 · 开始/作答/提示/暂停/代码/评分/报告/导出
     knowledge.ts    717 行 · 私有库、考点、共享库、评测集、导入、审计
-    runs.ts         486 行 · run 检查点、重放、SSE
+    runs.ts         494 行 · run 检查点、重放、SSE
     providers.ts   334 行 · 供应商、能力路由、TTS/ASR 设置、端口
     provenance.ts  195 行 · 调用链、引用、谱系图、导出的脱敏 JSON
     memory.ts      201 行 · 记忆块、事实、反思、复习、简历
@@ -64,7 +64,7 @@ server/
     resume-structure.ts    · PDF 简历的模型结构化（失败不影响导入）
 ```
 
-拆分前 `api.ts` 是 2962 行。每个路由模块只依赖 `http.ts`，没有互相引用；`register*(app)` 在 `api.ts` 里按顺序挂载，路由行为与拆分前逐条一致（253 项测试覆盖）。
+拆分前 `api.ts` 是 2962 行。每个路由模块只依赖 `http.ts`，没有互相引用；`register*(app)` 在 `api.ts` 里按顺序挂载，路由行为与拆分前逐条一致（255 项测试覆盖）。
 
 ## 4. 会话生命周期（当前实现）
 

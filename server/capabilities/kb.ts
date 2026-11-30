@@ -91,14 +91,56 @@ export function localEmbeddingFallbacks() {
 }
 
 /** Identity of the vectors currently produced, used to detect stale indexes. */
-export function embeddingIdentity(): { kind: string; dims: number; detail: string } {
+export function embeddingIdentity(): { kind: string; dims: number; detail: string; pooling?: string } {
   if (localEmbedder) {
     const info = localEmbedder.info() as any
     // `localDims` is only known after the first embed; the model file knows its own width.
-    return { kind: 'onnx', dims: localDims || Number(info?.dimensions ?? 0) || 0, detail: info.modelFile }
+    return {
+      kind: 'onnx',
+      dims: localDims || Number(info?.dimensions ?? 0) || 0,
+      detail: info.modelFile,
+      pooling: info?.pooling,
+    }
   }
   if (process.env.IFG_EMBED_CMD) return { kind: 'command', dims: 0, detail: process.env.IFG_EMBED_CMD }
   return { kind: 'hashed', dims: 256, detail: 'hashed-256' }
+}
+
+/**
+ * Fingerprint of the vectors actually stored in the index.
+ *
+ * Width alone is not enough: switching a model's pooling keeps the width and changes every
+ * vector, and a dims-only check would happily call that index fresh.
+ */
+export function recordEmbeddingIndex(store: ProfileStore) {
+  const id = embeddingIdentity()
+  const fingerprint = JSON.stringify({ kind: id.kind, dims: indexEmbeddingDims(store), pooling: id.pooling ?? null })
+  store.db
+    .prepare("INSERT INTO settings(key,value) VALUES('embedding.index',?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
+    .run(fingerprint)
+}
+
+export function indexedEmbeddingFingerprint(store: ProfileStore): { kind?: string; dims?: number; pooling?: string | null } | null {
+  const row = store.db.prepare("SELECT value FROM settings WHERE key = 'embedding.index'").get() as any
+  if (!row?.value) return null
+  try {
+    return JSON.parse(String(row.value))
+  } catch {
+    return null
+  }
+}
+
+/** True when the active embedder would produce vectors the index does not contain. */
+export function indexIsStale(store: ProfileStore): boolean {
+  const indexed = indexedEmbeddingFingerprint(store)
+  const current = embeddingIdentity()
+  const dims = indexEmbeddingDims(store)
+  if (!dims) return false
+  if (current.dims && dims !== current.dims) return true
+  if (!indexed) return false
+  if (indexed.kind && current.kind && indexed.kind !== current.kind) return true
+  if ((indexed.pooling ?? null) !== (current.pooling ?? null)) return true
+  return false
 }
 
 /** Dimensions recorded in the index (0 when the KB is empty). */
@@ -654,6 +696,7 @@ export function reindexKb(store: ProfileStore) {
     }
   })
   tx()
+  recordEmbeddingIndex(store)
   return { chunks: chunks.length, collections: new Set(chunks.map((c) => c.collection_id)).size }
 }
 

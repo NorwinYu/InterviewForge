@@ -2841,3 +2841,66 @@ test('session cleanup previews first, skips running and locked sessions', async 
     p.store.db.prepare('DELETE FROM sessions WHERE id = ?').run(id)
   }
 })
+
+test('pooling comes from model metadata, not from the folder name', async () => {
+  const { resolvePooling, embedMetadataFor, EMBED_META_FILE } = await import('../capabilities/embed-metadata')
+  const read = (files: Record<string, string>) => (file: string) => files[file] ?? null
+  // The directory is `model_<random>`: the old path check always guessed "mean" here.
+  const dir = '/models/model_ab12cd'
+  assert.equal(resolvePooling(dir, read({})), 'mean', 'no metadata and no hint in the path falls back to mean')
+  assert.equal(
+    resolvePooling(dir, read({ [`${dir}/${EMBED_META_FILE}`]: JSON.stringify({ pooling: 'cls' }) })),
+    'cls',
+    'explicit metadata wins over the path',
+  )
+  assert.equal(
+    resolvePooling(dir, read({ [`${dir}/${EMBED_META_FILE}`]: JSON.stringify({ id: 'bge-small-zh' }) })),
+    'cls',
+    'older metadata without a pooling field still identifies a bge model',
+  )
+  assert.equal(
+    resolvePooling(dir, read({ [`${dir}/${EMBED_META_FILE}`]: 'not json' })),
+    'mean',
+    'corrupt metadata degrades to the fallback instead of throwing',
+  )
+  // What activation writes for the catalog entry we ship.
+  const meta = JSON.parse(embedMetadataFor({ id: 'bge-small-zh', name: 'bge-small-zh-v1.5 · ONNX (量化)' }))
+  assert.equal(meta.pooling, 'cls')
+  assert.equal(meta.id, 'bge-small-zh')
+})
+
+test('a changed embedder makes the index stale even when the width matches', async () => {
+  const kb = await import('../capabilities/kb')
+  const p = rt.get('lin')
+  // Build a tiny index so dims are non-zero.
+  kb.importDocument(p.store, {
+    collectionId: 'inbox',
+    path: 'stale.md',
+    title: '新鲜度样本',
+    content: '# 线程池\n\n核心线程数与队列决定并发行为，拒绝策略决定过载时的表现。',
+  })
+  const dims = kb.indexEmbeddingDims(p.store)
+  assert.ok(dims > 0, 'the fixture has vectors')
+
+  // Same width and kind as the active (hashed) embedder: fresh.
+  p.store.db
+    .prepare("INSERT INTO settings(key,value) VALUES('embedding.index',?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
+    .run(JSON.stringify({ kind: 'hashed', dims, pooling: null }))
+  assert.equal(kb.indexIsStale(p.store), false)
+
+  // A different pooling with the same width is a different index, which dims alone cannot see.
+  p.store.db
+    .prepare("INSERT INTO settings(key,value) VALUES('embedding.index',?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
+    .run(JSON.stringify({ kind: 'hashed', dims, pooling: 'cls' }))
+  assert.equal(kb.indexIsStale(p.store), true, 'pooling change is detected')
+
+  // A different engine at the same width too.
+  p.store.db
+    .prepare("INSERT INTO settings(key,value) VALUES('embedding.index',?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
+    .run(JSON.stringify({ kind: 'onnx', dims, pooling: null }))
+  assert.equal(kb.indexIsStale(p.store), true, 'engine change is detected')
+
+  // No recorded fingerprint: fall back to the dims comparison, never a false alarm.
+  p.store.db.prepare("DELETE FROM settings WHERE key = 'embedding.index'").run()
+  assert.equal(kb.indexIsStale(p.store), false)
+})

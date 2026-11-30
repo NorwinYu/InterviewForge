@@ -9,7 +9,7 @@ import { embedTopicNames, hierarchyPreview, proposeHierarchy } from '../capabili
 import { glossaryTerms } from '../capabilities/asr-glossary'
 import { assertBudget } from '../capabilities/budget'
 import { coachQuestionReply } from '../capabilities/coach-chat'
-import { deleteDocument, embedBatch, embeddingIdentity, getChunk, importDocument, inboxDirFor, inboxExcludes, indexEmbeddingDims, listCollections, listDocumentChunks, listDocuments, reindexKb, searchKb, syncKbInbox } from '../capabilities/kb'
+import { deleteDocument, embedBatch, embeddingIdentity, getChunk, importDocument, inboxDirFor, inboxExcludes, indexEmbeddingDims, indexIsStale, listCollections, listDocumentChunks, listDocuments, reindexKb, searchKb, syncKbInbox } from '../capabilities/kb'
 import { deleteEvalSet, evaluateRetrieval, getEvalSet, listEvalRuns, listEvalSets, runEvalSet, saveEvalSet } from '../capabilities/kb-eval'
 import { buildHeadingGoldenSet } from '../capabilities/kb-eval-golden'
 import { extractResumeText } from '../capabilities/resume-file'
@@ -96,7 +96,7 @@ app.get('/api/v1/kb/collections', (c) => {
       pending: Math.max(0, chunks - indexed),
       avgChars: chunks ? Math.round(bytes / chunks) : 0,
     },
-    embed: { identity, indexDims, mismatch: Boolean(indexDims && identity.dims && indexDims !== identity.dims) },
+    embed: { identity, indexDims, mismatch: indexIsStale(p.store) },
     documents,
   })
 })

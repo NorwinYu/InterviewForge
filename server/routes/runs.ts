@@ -9,6 +9,7 @@ import { sandboxIsolation } from '../capabilities/sandbox'
 import { codePoolStatus, codeQuotaSnapshot, resetCodeQuota, runPython } from '../capabilities/code'
 import { languageAvailability } from '../capabilities/code-multi'
 import { activateLocalEmbedding } from '../capabilities/kb'
+import { EMBED_META_FILE, embedMetadataFor } from '../capabilities/embed-metadata'
 import { ocrDeepSeek, ocrImage, ocrPagesToText } from '../capabilities/ocr'
 import { listRecordings, recordingFile, saveRecording } from '../capabilities/recordings'
 import { billingChars, synthesizeDeepSeek, synthesizeSpeech } from '../capabilities/tts'
@@ -447,6 +448,13 @@ app.post('/api/v1/models/:id/activate', (c) => {
   if (!runtime) return c.json({ code: 'bad_request', message: 'model directory missing', retryable: false }, 400)
   if (/embedding|vector|bge/i.test(String(row.capability))) {
     rt.system.setSetting('embeddingModelDir', runtime.dir)
+    // Record what this model is, so pooling is a fact rather than a guess from the folder name.
+    try {
+      const existing = fs.existsSync(path.join(runtime.dir, EMBED_META_FILE))
+      if (!existing) fs.writeFileSync(path.join(runtime.dir, EMBED_META_FILE), embedMetadataFor({ id: row.id, name: row.name }))
+    } catch {
+      /* metadata is an optimisation for correctness of pooling; failure must not block activation */
+    }
     activateLocalEmbedding(runtime.dir)
     rt.system.audit(p.store.profileId, 'model.activate', row.id, `embedding dir ${runtime.dir}`)
     return c.json({ ok: true, kind: 'embedding', dir: runtime.dir, reindexRequired: true })

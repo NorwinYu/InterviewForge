@@ -24,7 +24,7 @@ import { codePoolStatus, codeQuotaSnapshot } from './capabilities/code'
 import { analyzeJd } from './capabilities/jd'
 import { deepseekFetch, deepseekSearch } from './capabilities/web'
 import { LocalOnnxEmbedder } from './capabilities/local-embed'
-import { embeddingIdentity, indexEmbeddingDims, localEmbeddingFallbacks, localEmbeddingInfo } from './capabilities/kb'
+import { embeddingIdentity, indexEmbeddingDims, indexIsStale, indexedEmbeddingFingerprint, localEmbeddingFallbacks, localEmbeddingInfo } from './capabilities/kb'
 import { exportProfile, importProfile } from './capabilities/backup'
 import { asrBench, characterErrorRate } from './capabilities/asr-bench'
 import { transcribeDeepSeek } from './capabilities/asr'
@@ -293,11 +293,8 @@ app.get('/api/v1/embed/info', (c) => {
     identity: embeddingIdentity(),
     indexedDims: indexEmbeddingDims(p.store),
     fallbacks: localEmbeddingFallbacks(),
-    mismatch: (() => {
-      const id = embeddingIdentity()
-      const idx = indexEmbeddingDims(p.store)
-      return idx > 0 && id.dims > 0 && idx !== id.dims
-    })(),
+    mismatch: indexIsStale(p.store),
+    indexed: indexedEmbeddingFingerprint(p.store),
   })
 })
 

@@ -98,7 +98,15 @@ parentPort.on('message', async (msg) => {
     const dims = tensor.dims[2]
     const seq = tensor.dims[1]
     const dataAll = tensor.data
-    const clsPooling = /bge/i.test(dir)
+    // Metadata first: the directory is `model_<random>`, so a path check always said "mean".
+    let clsPooling = /bge/i.test(dir)
+    try {
+      const meta = JSON.parse(fs.readFileSync(path.join(dir, 'ifg-embed.json'), 'utf8'))
+      if (meta.pooling === 'cls') clsPooling = true
+      else if (meta.pooling === 'mean') clsPooling = false
+    } catch {
+      /* pre-metadata installs keep the path heuristic */
+    }
     let offset = 0
     const vectors = []
     for (let i = 0; i < texts.length; i += 1) {
