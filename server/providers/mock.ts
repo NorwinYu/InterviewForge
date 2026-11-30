@@ -32,6 +32,7 @@ function usage(req: ChatRequest, text: string): { input: number; output: number 
 
 export function planFor(config: any) {
   const counts = config?.counts ?? { fundamentals: 3, project: 1, coding: 1 }
+  const diff = Math.min(5, Math.max(1, Number(config?.difficulty) || 3))
   const items: any[] = []
   const baseTopics = ['Redis AOF', 'MySQL MVCC', '线程池', 'CAP']
   const jd = String(config?.jd ?? '').toLowerCase()
@@ -48,14 +49,19 @@ export function planFor(config: any) {
   const chosen = Array.isArray(config?.focusKps) && config.focusKps.length ? config.focusKps : config?.focusKp ? [config.focusKp] : []
   const focus = [...new Set([...chosen, ...(config?.jdFocus ?? [])].filter((x: unknown) => typeof x === 'string' && x.trim()))] as string[]
   const fundTopics = [...focus, ...sortedTopics.filter((t) => !focus.includes(t))]
-  for (let i = 0; i < (counts.project ?? 0); i += 1) items.push({ type: 'project', topic: '数据迁移', knowledgePointId: '项目经历 · 数据迁移', difficulty: 3 })
+  for (let i = 0; i < (counts.project ?? 0); i += 1) items.push({ type: 'project', topic: '数据迁移', knowledgePointId: '项目经历 · 数据迁移', difficulty: diff })
   for (let i = 0; i < (counts.fundamentals ?? 0); i += 1) {
     const topic = fundTopics[i % fundTopics.length]
-    items.push({ type: 'fundamentals', topic, knowledgePointId: QUESTION_KP[topic], difficulty: 3 })
+    items.push({ type: 'fundamentals', topic, knowledgePointId: QUESTION_KP[topic], difficulty: diff })
   }
-  const codingTopics = ['两数之和', '区间求和', 'LRU 缓存', '排序输出']
-  for (let i = 0; i < (counts.coding ?? 0); i += 1) items.push({ type: 'coding', topic: codingTopics[i % codingTopics.length], knowledgePointId: ['算法 · 哈希表', '算法 · 前缀和', '算法 · LRU', '算法 · 排序'][i % 4], difficulty: 3 })
-  if (items.length === 0) items.push({ type: 'fundamentals', topic: 'Redis AOF', knowledgePointId: 'Redis · AOF 重写', difficulty: 3 })
+  // The built-in bank spans difficulties 2-4; steer the mock plan toward the matching tier.
+  const KP: Record<string, string> = { 两数之和: '算法 · 哈希表', 区间求和: '算法 · 前缀和', 'LRU 缓存': '算法 · LRU', 排序输出: '算法 · 排序' }
+  const codingPool = diff >= 4 ? ['LRU 缓存', '区间求和'] : diff <= 2 ? ['两数之和', '排序输出'] : ['两数之和', '区间求和', 'LRU 缓存', '排序输出']
+  for (let i = 0; i < (counts.coding ?? 0); i += 1) {
+    const topic = codingPool[i % codingPool.length]
+    items.push({ type: 'coding', topic, knowledgePointId: KP[topic], difficulty: diff })
+  }
+  if (items.length === 0) items.push({ type: 'fundamentals', topic: 'Redis AOF', knowledgePointId: 'Redis · AOF 重写', difficulty: diff })
   return {
     title: config?.title ?? '综合面试 · 全真模拟',
     role: config?.recruiterRole ?? '后端工程师',

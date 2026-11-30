@@ -307,7 +307,12 @@ export function coerceAction(value: unknown): 'next' | 'followup' | undefined {
   return undefined
 }
 
-export function normalizeAnalystOutput(raw: any, question: { keyPoints?: { point: string }[] }, followUps = 0) {
+export function normalizeAnalystOutput(
+  raw: any,
+  question: { keyPoints?: { point: string }[] },
+  followUps = 0,
+  policy: { coverageNext: number; maxFollowUps: number } = { coverageNext: 0.62, maxFollowUps: 2 },
+) {
   const issues = validateAnalystOutput(raw)
   if (!issues.length) return raw
   const action = coerceAction(raw?.action)
@@ -321,11 +326,11 @@ export function normalizeAnalystOutput(raw: any, question: { keyPoints?: { point
   // much the answer covered, so derive the step from it instead of defaulting to a follow-up:
   // a strong answer used to get two extra "补充失败路径" rounds it did not need.
   if (hitsOk && Number.isFinite(coverage) && coverage >= 0 && coverage <= 1) {
-    return { ...raw, action: coverage >= 0.62 ? 'next' : followUps < 2 ? 'followup' : 'next', issues }
+    return { ...raw, action: coverage >= policy.coverageNext ? 'next' : followUps < policy.maxFollowUps ? 'followup' : 'next', issues }
   }
   return {
     coverage: 0.3,
-    action: followUps < 2 ? 'followup' : 'next',
+    action: followUps < policy.maxFollowUps ? 'followup' : 'next',
     hits: (question.keyPoints ?? []).map((kp) => ({ point: kp.point, verdict: 'miss' })),
     direction: '请补充失败路径、边界条件与对账闭环。',
     summary: '分析输出不完整，已转为结构化追问。',

@@ -62,6 +62,7 @@ const DEFAULT_CONFIG: SessionConfig = {
   mode: 'practice',
   durationMin: 45,
   difficulty: 3,
+  style: 'standard',
   basis: 'kb_first',
   webTiming: 'off',
   locale: 'zh-CN',
@@ -99,8 +100,17 @@ export function normalizeConfig(partial: Partial<SessionConfig> = {}): SessionCo
     ...partial,
     type,
     counts,
+    difficulty: Math.min(5, Math.max(1, Number(partial.difficulty ?? DEFAULT_CONFIG.difficulty) || DEFAULT_CONFIG.difficulty)),
+    style: partial.style === 'calm' || partial.style === 'sharp' ? partial.style : 'standard',
     services: { ...DEFAULT_CONFIG.services, ...(partial.services ?? {}) },
   }
+}
+
+/** How hard a round pushes before it may close: style tunes the coverage bar and follow-up cap. */
+export function roundPolicy(style?: string): { coverageNext: number; maxFollowUps: number } {
+  if (style === 'sharp') return { coverageNext: 0.75, maxFollowUps: 3 }
+  if (style === 'calm') return { coverageNext: 0.55, maxFollowUps: 2 }
+  return { coverageNext: 0.62, maxFollowUps: 2 }
 }
 
 export interface StartInterviewInput {
@@ -766,7 +776,7 @@ export class InterviewEngine {
         if (item.type === 'coding') {
           // A coding question without a runnable spec is useless: fall back to a built-in
           // problem that ships with signature/starter and test cases.
-          const bank = pickCodingQuestion(item.topic, i)
+          const bank = pickCodingQuestion(item.topic, i, item.difficulty)
           q = { ...bank, id: `q${i + 1}` } as Question
         } else {
           q = {
@@ -784,7 +794,7 @@ export class InterviewEngine {
         }
       }
       if (item.type === 'coding' && (!q.coding || !q.coding.tests?.length)) {
-        q = { ...pickCodingQuestion(item.topic, i), id: `q${i + 1}` } as Question
+        q = { ...pickCodingQuestion(item.topic, i, item.difficulty), id: `q${i + 1}` } as Question
       }
       q.id = `q${i + 1}`
       q.type = item.type
@@ -900,6 +910,8 @@ export class InterviewEngine {
         difficulty: q.difficulty,
         sources: q.sources,
       },
+      codeRuns: q.type === 'coding' ? state.codeRuns.filter((c) => c.questionId === q.id).map((c) => ({ status: c.status, passed: c.passed, total: c.total })) : [],
+      style: state.config.style ?? 'standard',
       allowTool: true,
     }
     const countersBefore = { ...state.counters }
@@ -1030,6 +1042,7 @@ export class InterviewEngine {
               question: { id: q.id, stem: q.stem, topic: q.topic, type: q.type, keyPoints: q.keyPoints },
               answer: answer.text,
               followUps: state.followUps,
+              style: state.config.style ?? 'standard',
             },
             taskLabel: '分析作答',
             answer: answer.text,
@@ -1039,7 +1052,7 @@ export class InterviewEngine {
         .catch((err: any) => ({ json: { action: 'followup', summary: `分析不可用：${String(err?.message ?? err).slice(0, 80)}` }, text: '' })),
       this.judgeQuestion(sessionId, state, q, this.answerThread(state, q.id)),
     ])
-    const a = normalizeAnalystOutput((analysis.json ?? {}) as any, q, state.followUps)
+    const a = normalizeAnalystOutput((analysis.json ?? {}) as any, q, state.followUps, roundPolicy(state.config.style))
     this.noteValidation(sessionId, 'turn-analyst', a.issues ?? [])
     this.store.appendEvent({
       sessionId,
@@ -1062,11 +1075,19 @@ export class InterviewEngine {
       data: { questionId: q.id, score, evidenceCount: score.keyPoints.length },
     })
 
-    const action = a.action === 'next' || (a.coverage ?? 0) >= 0.62 ? 'next' : state.followUps >= 2 ? 'next' : 'followup'
+    // Coding rounds must produce actual code: verbal answers alone used to reach the
+    // coverage threshold and close the round without the editor ever being touched.
+    const ranCode = q.type !== 'coding' || state.codeRuns.some((c) => c.questionId === q.id)
+    const forceCode = !ranCode && state.followUps < 3
+    const policy = roundPolicy(state.config.style)
+    const action = forceCode ? 'followup' : a.action === 'next' || (a.coverage ?? 0) >= policy.coverageNext ? 'next' : state.followUps >= policy.maxFollowUps ? 'next' : 'followup'
     if (action === 'followup') {
       state.followUps += 1
-      this.store.appendEvent({ sessionId, audience: 'debug', type: 'RoundDecision', data: { action: 'followup', reason: a.summary, followUps: state.followUps } })
-      await this.askCurrent(sessionId, state, { followUp: a.direction ?? '失败路径与对账闭环' })
+      const direction = forceCode
+        ? `${a.direction ? `${a.direction}；` : ''}候选人还没有在代码编辑器中运行过任何代码，请明确要求对方在右侧代码编辑器中实现本题并点击「运行代码」，通过样例后再继续讨论思路`
+        : (a.direction ?? '失败路径与对账闭环')
+      this.store.appendEvent({ sessionId, audience: 'debug', type: 'RoundDecision', data: { action: 'followup', reason: forceCode ? `未运行代码，强制要求编码：${a.summary ?? ''}` : a.summary, followUps: state.followUps } })
+      await this.askCurrent(sessionId, state, { followUp: direction })
       state.updatedAt = nowIso()
       this.store.setSessionState(sessionId, state)
       return { state, done: false, followUp: true, analysis: a, score }
@@ -1309,7 +1330,7 @@ export class InterviewEngine {
       markIncomplete: this.markIncomplete.bind(this),
       citations,
       degradedSteps: degradedStepCount(this.store, sessionId),
-      save: (r) => this.saveReportVersion(sessionId, r, 'agent-kernel', 'initial report', { services: state.config.services, difficulty: state.config.difficulty }),
+      save: (r) => this.saveReportVersion(sessionId, r, 'agent-kernel', 'initial report', { services: state.config.services, difficulty: state.config.difficulty, style: state.config.style }),
     })
     state.report = report
     transition(state, 'coaching')
@@ -1450,7 +1471,7 @@ export class InterviewEngine {
       markIncomplete: this.markIncomplete.bind(this),
       citations,
       degradedSteps: degradedStepCount(this.store, sessionId),
-      save: (r) => this.saveReportVersion(sessionId, r, 'agent-kernel', note, { services: state.config.services, difficulty: state.config.difficulty, rescore: true }),
+      save: (r) => this.saveReportVersion(sessionId, r, 'agent-kernel', note, { services: state.config.services, difficulty: state.config.difficulty, style: state.config.style, rescore: true }),
     })
     state.report = report
     this.store.updateSession(sessionId, { state, score: report.score, report })

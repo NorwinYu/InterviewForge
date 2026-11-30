@@ -316,12 +316,18 @@ export const QUESTION_BANK_EN: Record<string, any> = {
 const CODING_BANK = ['两数之和', '区间求和', 'LRU 缓存', '排序输出']
 
 /** Pick a runnable built-in coding problem (function or stdin mode) by topic or index. */
-export function pickCodingQuestion(topic?: string, index = 0) {
+export function pickCodingQuestion(topic?: string, index = 0, difficulty?: number) {
   const t = String(topic ?? '')
   if (t.includes('LRU') || t.includes('缓存') || t.includes('类')) return QUESTION_BANK['LRU 缓存']
   if (t.includes('排序') || t.includes('sort')) return QUESTION_BANK['排序输出']
   if (t.includes('区间') || t.includes('前缀') || t.includes('stdin') || t.includes('ACM')) return QUESTION_BANK['区间求和']
   if (t.includes('两数') || t.includes('哈希') || t.includes('target')) return QUESTION_BANK['两数之和']
+  const want = Number(difficulty)
+  if (Number.isFinite(want) && want > 0) {
+    const near = CODING_BANK.filter((k) => Math.abs(Number((QUESTION_BANK[k] as any).difficulty ?? 3) - want) <= 1)
+    const pool = near.length ? near : CODING_BANK
+    return QUESTION_BANK[pool[index % pool.length]]
+  }
   return QUESTION_BANK[CODING_BANK[index % CODING_BANK.length]]
 }
 

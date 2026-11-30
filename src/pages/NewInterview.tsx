@@ -33,6 +33,13 @@ const steps = [
 
 const durationOptions = [30, 45, 60]
 
+const STYLE_LABEL: Record<'calm' | 'standard' | 'sharp', string> = { calm: '稳健', standard: '标准', sharp: '犀利' }
+const STYLE_DESC: Record<'calm' | 'standard' | 'sharp', string> = {
+  calm: '语气平和，答出要点即推进。',
+  standard: '默认节奏与追问强度。',
+  sharp: '持续施压，追问边界与失败路径。',
+}
+
 const basisOptions = [
   {
     key: 'kb_strict',
@@ -107,6 +114,7 @@ export default function NewInterview() {
   const [topicLoading, setTopicLoading] = useState(false)
   const [duration, setDuration] = useState(45)
   const [difficulty, setDifficulty] = useState(3)
+  const [style, setStyle] = useState<'calm' | 'standard' | 'sharp'>('standard')
   const [mode, setMode] = useState<'模拟模式' | '练习模式'>('模拟模式')
   const [selCollections, setSelCollections] = useState<string[]>([])
   useEffect(() => {
@@ -175,7 +183,12 @@ export default function NewInterview() {
     api
       .resumes()
       .then((d) => {
-        const rows = (d.resumes ?? []).map((r: any) => ({ id: r.id, name: r.title ?? r.name ?? r.id, active: Boolean(r.active) }))
+        // Versions of one file share the same name; the version tag is what tells them apart.
+        const rows = (d.resumes ?? []).map((r: any) => ({
+          id: r.id,
+          name: `${r.title ?? r.name ?? r.id}${r.version ? ` · ${r.version}` : ''}`,
+          active: Boolean(r.active),
+        }))
         setResumeOptions(rows)
         setResume((cur) => cur || rows[0]?.id || '')
       })
@@ -239,6 +252,7 @@ export default function NewInterview() {
           mode: mode === '模拟模式' ? 'simulation' : 'practice',
           durationMin: duration,
           difficulty,
+          style,
           basis: webTiming === 'off' && basis === 'kb_web' ? 'kb_first' : basis === 'kb_web' ? 'kb_web' : basis,
           webTiming,
           locale: 'zh-CN',
@@ -455,6 +469,18 @@ export default function NewInterview() {
                         <span style={{ color: 'var(--ink-2)' }}>{__t(['', '基础', '进阶', '标准', '挑战', '专家'][difficulty])}</span>
                         <span>专家</span>
                       </div>
+                    </div>
+                  </Field>
+                  <Field label="面试官风格">
+                    <div className="col gap-3">
+                      <div className="row gap-2">
+                        {(['calm', 'standard', 'sharp'] as const).map((s) => (
+                          <Button key={s} size="sm" variant={style === s ? 'primary' : 'ghost'} onClick={() => setStyle(s)}>
+                            {__t(STYLE_LABEL[s])}
+                          </Button>
+                        ))}
+                      </div>
+                      <div className="tiny" style={{ color: 'var(--ink-2)' }}>{__t(STYLE_DESC[style])}</div>
                     </div>
                   </Field>
                 </div>
@@ -961,6 +987,7 @@ export default function NewInterview() {
                     { k: '题目数量', v: `${totalQuestions} 题` },
                     { k: '时长上限', v: `${duration} 分钟` },
                     { k: '难度', v: `${difficulty} / 5` },
+                    { k: '风格', v: STYLE_LABEL[style] },
                     { k: '模式', v: mode },
                     { k: '出题依据', v: basisOptions.find((b) => b.key === basis)?.title },
                   ].map((x, i) => (

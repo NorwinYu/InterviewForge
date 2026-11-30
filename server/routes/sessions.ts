@@ -14,7 +14,7 @@ import { sessionSummary } from '../dto'
 import { applySessionCleanup, planSessionCleanup, setSessionLock } from '../capabilities/session-retention'
 import { idempotencyKeyFrom, withIdempotency } from '../capabilities/idempotency'
 import { encodeEventBatch } from '../capabilities/sse'
-import { assistantReply } from '../capabilities/assistant'
+import { assistantReply, trimIncompleteReply } from '../capabilities/assistant'
 import { buildReportDiff } from '../capabilities/report-diff'
 import { listCollections } from '../capabilities/kb'
 import { persistCitationCoverage, verifySessionCitations } from '../capabilities/citation'
@@ -30,6 +30,7 @@ const configSchema = z.object({
   mode: z.enum(['simulation', 'practice']).optional(),
   durationMin: z.number().int().min(5).max(180).optional(),
   difficulty: z.number().int().min(1).max(5).optional(),
+  style: z.enum(['calm', 'standard', 'sharp']).optional(),
   basis: z.enum(['kb_strict', 'kb_first', 'kb_web', 'llm_only']).optional(),
   webTiming: z.enum(['off', 'prepare', 'live', 'auto']).optional(),
   locale: z.enum(['zh-CN', 'en-US']).optional(),
@@ -63,12 +64,15 @@ app.post('/api/v1/assistant/chat', async (c) => {
           { role: 'user', content: input.message },
         ],
         json: false,
+        // Plans and multi-day tables routinely exceed the provider default (1600); without
+        // headroom the reply gets cut mid-line and renders as broken markdown.
+        maxTokens: 3000,
         meta: { profileId: p.store.profileId, sessionId: '', runId: `assistant_${Date.now()}`, step: 0, streamText: false },
       },
       {},
-      AbortSignal.timeout(25_000),
+      AbortSignal.timeout(40_000),
     )
-    const text = String(result.text ?? '').trim()
+    const text = trimIncompleteReply(String(result.text ?? ''), result.finishReason)
     if (text) return c.json({ reply: { paragraphs: [text], bullets: [], cites: ['本地 Profile 数据'] }, engine: 'llm' })
   } catch (err: any) {
     // Falling back silently hides provider problems; keep a line in the log for `ifg doctor` users.

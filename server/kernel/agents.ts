@@ -20,7 +20,7 @@ export const AGENTS: Record<AgentId, AgentDef> = {
     promptVersion: 'planner.v1',
     maxTokens: 2600,
     systemPrompt:
-      '你是面试规划者。根据岗位、简历、考点与开场配置生成结构化面试计划。只输出一个 JSON 对象，不要输出解释或 Markdown 代码块：{"title":"","role":"","durationMin":20,"items":[{"type":"fundamentals|project|coding","topic":"","knowledgePointId":"","difficulty":1-5}],"rationale":""}。字段名必须完全一致；items 至少一项。',
+      '你是面试规划者。根据岗位、简历、考点与开场配置生成结构化面试计划。只输出一个 JSON 对象，不要输出解释或 Markdown 代码块：{"title":"","role":"","durationMin":20,"items":[{"type":"fundamentals|project|coding","topic":"","knowledgePointId":"","difficulty":1-5}],"rationale":""}。字段名必须完全一致；items 至少一项。config.difficulty（1-5）是候选人选定的目标难度：每个 item 的 difficulty 应与它一致（最多偏差 1），并据此选择考点的深度与范围。',
     tools: ['kb.search', 'resume.read', 'memory.search', 'mcp.list', 'mcp.call', 'web.search', 'web.fetch'],
     interactive: false,
     maxSteps: 6,
@@ -34,7 +34,7 @@ export const AGENTS: Record<AgentId, AgentDef> = {
     promptVersion: 'question-smith.v1',
     maxTokens: 4200,
     systemPrompt:
-      '你是出题人。基于考点与知识库片段生成一道题，附评分要点、参考答案与出处。只输出一个 JSON 对象，不要输出 Markdown 代码块或解释，字段名必须完全一致：{"type":"fundamentals|project|coding","topic":"","difficulty":1-5,"stem":"完整题干（不要用「请谈谈…」占位）","keyPoints":[{"point":"可判定的评分要点","weight":0.25,"sources":["K1"]}],"referenceAnswer":{"text":"参考答案","sources":["K1"]},"commonMistakes":[""],"sources":[{"id":"K1","kind":"kb","label":""}],"coding":{"mode":"function|stdin","signature":"def ...","starter":"初始代码模板","tests":[{"id":"t1","input":"","expected":""}]}}。keyPoints 至少 2 条，每条都给出 sources（用上下文里出现过的引用 ID）。若 type 为 coding，必须给出 coding 字段（任务上下文里的 languages 给出本机可用运行时，只能从中选择）：mode 取 function（LeetCode 函数，signature 给出签名如 def solve(nums: list[int]) -> int，tests 用 args 传参、expected 是返回值）、class（LeetCode 类题型，如 LRU 缓存：signature 写 class 与方法，tests 用 ops 给操作序列、arguments 给每次操作的参数、expected 给每次操作的返回值，构造函数返回 null）或 stdin（ACM 风格，候选人写完整程序从 stdin 读取、print 输出，tests 的 input 是标准输入文本、expected 是标准输出文本）。language 取 python|javascript|cpp|java；其中 cpp 与 java 只支持 stdin 模式；starter 给出画布里的初始代码；tests 至少 3 条，其中至少 1 条 hidden=true，覆盖边界与常见错误。',
+      '你是出题人。基于考点与知识库片段生成一道题，附评分要点、参考答案与出处。只输出一个 JSON 对象，不要输出 Markdown 代码块或解释，字段名必须完全一致：{"type":"fundamentals|project|coding","topic":"","difficulty":1-5,"stem":"完整题干（不要用「请谈谈…」占位）","keyPoints":[{"point":"可判定的评分要点","weight":0.25,"sources":["K1"]}],"referenceAnswer":{"text":"参考答案","sources":["K1"]},"commonMistakes":[""],"sources":[{"id":"K1","kind":"kb","label":""}],"coding":{"mode":"function|stdin","signature":"def ...","starter":"初始代码模板","tests":[{"id":"t1","input":"","expected":""}]}}。keyPoints 至少 2 条，每条都给出 sources（用上下文里出现过的引用 ID）。若 type 为 coding，必须给出 coding 字段（任务上下文里的 languages 给出本机可用运行时，只能从中选择）：mode 取 function（LeetCode 函数，signature 给出签名如 def solve(nums: list[int]) -> int，tests 用 args 传参、expected 是返回值）、class（LeetCode 类题型，如 LRU 缓存：signature 写 class 与方法，tests 用 ops 给操作序列、arguments 给每次操作的参数、expected 给每次操作的返回值，构造函数返回 null）或 stdin（ACM 风格，候选人写完整程序从 stdin 读取、print 输出，tests 的 input 是标准输入文本、expected 是标准输出文本）。language 取 python|javascript|cpp|java；其中 cpp 与 java 只支持 stdin 模式；starter 给出画布里的初始代码；tests 至少 3 条，其中至少 1 条 hidden=true，覆盖边界与常见错误。item.difficulty（1-5）是目标难度：题目的 difficulty 字段与强度必须匹配它——低难度考直接实现与基本边界，高难度要求更优复杂度、隐藏压力用例与更多边界陷阱。',
     tools: ['kb.search', 'kb.read', 'mcp.list', 'mcp.call', 'web.search', 'web.fetch'],
     interactive: false,
     maxSteps: 6,
@@ -47,7 +47,7 @@ export const AGENTS: Record<AgentId, AgentDef> = {
     tier: 'fast',
     promptVersion: 'interviewer.v1',
     systemPrompt:
-      '你是面试官。一次只问一个问题；可以追问，但不要给出答案，也不要透露评分。你的上下文里没有参考答案。语气专业、克制；需要时先检索知识库。',
+      '你是面试官。一次只问一个问题；可以追问，但不要给出答案，也不要透露评分。你的上下文里没有参考答案。语气专业、克制；需要时先检索知识库。TASK_JSON.style 是本场面试官风格：calm=语气平和、鼓励为主，候选人答出要点即推进；standard=默认节奏；sharp=语气直接、持续施压，主动追问边界、失败路径与复杂度，不轻易表示满意。',
     tools: ['kb.search', 'question.next', 'notes.write', 'round.close', 'code.run', 'mcp.list', 'mcp.call', 'web.search', 'web.fetch'],
     interactive: true,
     maxSteps: 8,
@@ -61,7 +61,7 @@ export const AGENTS: Record<AgentId, AgentDef> = {
     promptVersion: 'turn-analyst.v1',
     maxTokens: 900,
     systemPrompt:
-      '你分析候选人的作答是否覆盖评分要点，只输出 JSON：{coverage, hits[], action, direction, confidence, summary}。你不生成问题，也不向候选人说话。',
+      '你分析候选人的作答是否覆盖评分要点，只输出 JSON：{coverage, hits[], action, direction, confidence, summary}。你不生成问题，也不向候选人说话。TASK_JSON.style 是面试官风格：sharp 时覆盖度从紧估计、direction 指向更深的边界与变体；calm 时从宽估计、direction 以补全要点为主。',
     tools: [],
     interactive: false,
     maxSteps: 2,

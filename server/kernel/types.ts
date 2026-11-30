@@ -116,6 +116,7 @@ export interface SessionConfig {
   mode: 'simulation' | 'practice'
   durationMin: number
   difficulty: number
+  style: 'calm' | 'standard' | 'sharp'
   basis: 'kb_strict' | 'kb_first' | 'kb_web' | 'llm_only'
   webTiming: 'off' | 'prepare' | 'live' | 'auto'
   locale: 'zh-CN' | 'en-US'

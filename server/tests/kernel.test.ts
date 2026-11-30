@@ -20,8 +20,8 @@ const { ProfileAuth } = await import('../auth')
 const { buildTools, ToolRuntime } = await import('../kernel/tools')
 const { getRetention, setRetention, cleanupRetention, retentionStats } = await import('../retention')
 const { parseResumeText, createResumeVersion, forkResumeVersion, activateResume, listResumes, getResume, updateResume } = await import('../capabilities/resume')
-const { deleteDocument, embed, expandQuery, fuseHybrid, importDocument, listDocumentChunks, matchesGlob, reindexKb, searchKb, syncKbInbox } = await import('../capabilities/kb')
-const { completeReview, consolidateSession } = await import('../capabilities/memory')
+const { deleteDocument, embed, embedBatchAsync, expandQuery, fuseHybrid, importDocument, listDocumentChunks, matchesGlob, reindexJobStatus, reindexKb, reindexKbAsync, searchKb, startReindexJob, syncKbInbox } = await import('../capabilities/kb')
+const { completeReview, consolidateSession, updateLearnerModel } = await import('../capabilities/memory')
 const { webFetch } = await import('../capabilities/web')
 const { transcribeDeepSeek } = await import('../capabilities/asr')
 const { synthesizeSpeech } = await import('../capabilities/tts')
@@ -44,7 +44,7 @@ const { l2normalize, meanPool } = await import('../capabilities/local-embed')
 const { listRecordings, recordingFile, saveRecording } = await import('../capabilities/recordings')
 const { config } = await import('../config')
 const { codePoolStatus, codeQuotaSnapshot, resetCodeQuota, runPython } = await import('../capabilities/code')
-const { normalizeConfig } = await import('../interview/engine')
+const { normalizeConfig, roundPolicy } = await import('../interview/engine')
 const { coerceAction, judgeScoreIssues, normalizeAnalystOutput, normalizeCoachReport, normalizeCuratorOutput, validateAnalystOutput, validateCoachReport, validateCuratorOutput, validateJudgeScore, validatePlan, validateQuestion } = await import('../interview/validate')
 const { analyzeJd } = await import('../capabilities/jd')
 const { planFor } = await import('../providers/mock')
@@ -204,6 +204,26 @@ test('agent kernel runs a full interview with tools, scoring and provenance', as
   assert.ok(rescored.report.score > 0)
   const versions = p.store.db.prepare('SELECT COUNT(*) AS n FROM report_versions WHERE session_id = ?').get(sid) as any
   assert.ok(versions.n >= 2)
+})
+
+test('coding round: a verbal-only answer cannot close the round before any code runs', async () => {
+  const p = rt.get('lin')
+  const started = await p.engine.start({
+    config: { type: 'coding', mode: 'practice', counts: { fundamentals: 0, project: 0, coding: 1 }, durationMin: 20 },
+  })
+  const sid = started.sessionId
+  // A fluent verbal answer used to reach the coverage threshold and end the question
+  // without the candidate ever touching the editor.
+  const res = await p.engine.answer(sid, {
+    text: '用哈希表一遍扫描：边遍历边查 target-num 是否已经出现过，时间 O(n)、空间 O(n)；如果要求 O(1) 空间就先排序再用双指针，注意溢出和大输入量。',
+    inputMode: 'text',
+  })
+  assert.equal(res.done, false, 'a coding question must not finish on a verbal answer alone')
+  assert.equal(res.followUp, true)
+  const decisions = p.store.eventsSince(sid, 0, ['debug']).filter((e) => e.type === 'RoundDecision')
+  assert.match(String((decisions.at(-1) as any)?.reason ?? ''), /未运行代码/, 'the forced follow-up must say why')
+  const followUps = p.store.eventsSince(sid, 0, ['candidate']).filter((e) => e.type === 'FollowUpAsked')
+  assert.ok(followUps.length >= 1, 'the interviewer must come back and ask for code')
 })
 
 test('shared knowledge base is ACL scoped across Profiles', () => {
@@ -399,6 +419,39 @@ test('private knowledge reindex rebuilds FTS and vectors', () => {
   assert.equal(after.n, before.n)
 })
 
+test('background reindex runs as a polled job for private and shared KBs', async () => {
+  const p = rt.get('lin')
+  const total = (p.store.db.prepare('SELECT COUNT(*) AS n FROM kb_chunks').get() as any).n
+
+  const vecs = await embedBatchAsync(['缓存击穿', '线程池'])
+  assert.equal(vecs.length, 2)
+
+  const direct = await reindexKbAsync(p.store)
+  assert.equal(direct.chunks, total)
+
+  startReindexJob(p.store)
+  let status = reindexJobStatus(p.store.profileId)
+  const deadline = Date.now() + 10_000
+  while (status?.status === 'running' && Date.now() < deadline) {
+    await new Promise((r) => setTimeout(r, 20))
+    status = reindexJobStatus(p.store.profileId)
+  }
+  assert.equal(status?.status, 'success')
+  assert.equal(status?.chunks, total)
+  assert.equal((p.store.db.prepare('SELECT COUNT(*) AS n FROM kb_fts').get() as any).n, total)
+
+  assert.throws(() => rt.sharedKb.startReindex('chen', 'team-interview'), /admin permission/)
+  rt.sharedKb.startReindex('lin', 'team-interview')
+  let shared = rt.sharedKb.reindexStatus()
+  const sharedDeadline = Date.now() + 10_000
+  while (shared?.status === 'running' && Date.now() < sharedDeadline) {
+    await new Promise((r) => setTimeout(r, 20))
+    shared = rt.sharedKb.reindexStatus()
+  }
+  assert.equal(shared?.status, 'success')
+  assert.ok((shared?.chunks ?? 0) >= 1)
+})
+
 test('private and shared inbox sync is incremental', () => {
   const p = rt.get('lin')
   const inbox = path.join(config.dataDir, 'profiles', 'lin', 'inbox')
@@ -557,6 +610,25 @@ test('custom inbox path is used by incremental sync', () => {
 test('JD is preserved in normalized session config', () => {
   const config = normalizeConfig({ jd: '负责 Redis 缓存与高并发系统设计', type: 'mixed' })
   assert.match(config.jd ?? '', /Redis/)
+})
+
+test('style and difficulty knobs are normalized and drive the round policy', () => {
+  assert.equal(normalizeConfig({ style: 'sharp' } as any).style, 'sharp')
+  assert.equal(normalizeConfig({ style: 'calm' } as any).style, 'calm')
+  assert.equal(normalizeConfig({ style: 'nope' } as any).style, 'standard', 'unknown style falls back')
+  assert.equal(normalizeConfig({}).style, 'standard')
+  assert.equal(normalizeConfig({ difficulty: 9 } as any).difficulty, 5)
+  assert.equal(normalizeConfig({ difficulty: 0 } as any).difficulty, 3)
+  assert.deepEqual(roundPolicy('calm'), { coverageNext: 0.55, maxFollowUps: 2 })
+  assert.deepEqual(roundPolicy('standard'), { coverageNext: 0.62, maxFollowUps: 2 })
+  assert.deepEqual(roundPolicy('sharp'), { coverageNext: 0.75, maxFollowUps: 3 })
+  assert.deepEqual(roundPolicy(undefined), roundPolicy('standard'))
+  // The mock planner must honour the chosen difficulty, including the coding tier.
+  const hard = planFor({ counts: { fundamentals: 1, project: 0, coding: 1 }, difficulty: 5 })
+  assert.ok(hard.items.every((it: any) => it.difficulty === 5))
+  assert.ok(hard.items.filter((it: any) => it.type === 'coding').every((it: any) => ['LRU 缓存', '区间求和'].includes(it.topic)))
+  const easy = planFor({ counts: { fundamentals: 0, project: 0, coding: 1 }, difficulty: 1 })
+  assert.ok(easy.items.every((it: any) => ['两数之和', '排序输出'].includes(it.topic)))
 })
 
 test('JD analysis matches resume keywords and reports gaps', () => {
@@ -1545,6 +1617,29 @@ test('context keeps a byte-stable cached prefix and moves volatile data to the t
   assert.match(iv.messages.at(-1)!.content, /<conversation_summary>/)
 })
 
+test('kernel rules keep internal citation ids out of user-facing speech', () => {
+  const p = rt.get('lin')
+  const base: any = {
+    phase: 'interviewing',
+    config: { type: 'fundamentals', locale: 'zh-CN', mode: 'real', durationMin: 20, counts: { fundamentals: 1, project: 0, coding: 0 }, services: {} },
+    questions: [{ id: 'q1', type: 'fundamentals', topic: 'Redis AOF', stem: 'x', keyPoints: [], difficulty: 3 }],
+    index: 0,
+    followUps: 0,
+    answers: [],
+    scores: [],
+    hints: [],
+    codeRuns: [],
+    counters: { tokens: 0, costUsd: 0 },
+    startedAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+  }
+  const sys = new ContextEngine(p.store)
+    .assemble(AGENTS.interviewer, base, { task: { question: base.questions[0] } } as any)
+    .messages.find((m) => m.role === 'system')!.content
+  assert.match(sys, /不要直接报编号/)
+  assert.ok(!sys.includes('生成结论时使用上下文中出现的引用 ID'))
+})
+
 test('tool schemas are byte-stable so the cached prefix does not break', () => {
   const p = rt.get('lin')
   const a = new ToolRuntime(buildTools({ store: p.store, ledger: p.ledger }), { store: p.store, ledger: p.ledger })
@@ -2335,7 +2430,7 @@ test('kb topics: stored points survive a rebuild and merges are auditable', () =
 
   // Batch accept is a convenience over the same decision, and undo restores the exact state.
   const beforeBatch = topicStore.listStoredTopics(p.store, { collectionIds: ['backend'] }).length
-  topicStore.acceptMergesAbove(p.store, 0.9)
+  topicStore.acceptMergesAbove(p.store, 0.8)
   const accepted = topicStore.recentMerges(p.store, 3)
   if (accepted.length) {
     const undone = topicStore.undoMerge(p.store, accepted[0].id)
@@ -2344,6 +2439,58 @@ test('kb topics: stored points survive a rebuild and merges are auditable', () =
     assert.ok(restored >= beforeBatch - 1, 'undo brings the absorbed topic back')
   }
   for (const sug of topicStore.listMergeSuggestions(p.store, 5)) assert.ok(sug.intoTopic && sug.fromName)
+})
+
+test('kb topics: merging two points that hold the same heading does not collide', () => {
+  const p = rt.get('lin')
+  importDocument(p.store, {
+    collectionId: 'backend',
+    path: 'topics/dup-a.md',
+    title: 'DUPA',
+    content: '# DUPA\n\n## 索引下推与回表\n\n内容 A\n\n## 慢查询日志分析\n\n内容 B',
+  })
+  topicStore.rebuildTopics(p.store, { suggest: false })
+  const all = topicStore.listStoredTopics(p.store, { collectionIds: ['backend'], includeIgnored: true })
+  const keep = all.find((t) => /索引下推/.test(t.name))!
+  const fold = all.find((t) => /慢查询/.test(t.name))!
+  assert.ok(keep && fold, 'both points exist before the merge')
+
+  // Rebuilds re-cluster headings while an absorbed point keeps its stale source row, so the same
+  // heading can sit under two topics — and sources are keyed by (topic_id, heading).
+  p.store.db
+    .prepare('INSERT OR IGNORE INTO kb_topic_sources(topic_id, heading, path, document_id, chunks) VALUES (?,?,?,?,?)')
+    .run(fold.id, '索引下推与回表', 'topics/dup-a.md', null, 1)
+
+  const merged = topicStore.mergeTopics(p.store, keep.id, fold.id)
+  assert.ok(merged, 'the merge succeeds instead of throwing on the primary key')
+  const left = p.store.db.prepare('SELECT COUNT(*) AS n FROM kb_topic_sources WHERE topic_id = ?').get(fold.id) as { n: number }
+  assert.equal(left.n, 0, 'the folded point keeps no sources of its own')
+  const kept = p.store.db
+    .prepare('SELECT COUNT(*) AS n FROM kb_topic_sources WHERE topic_id = ? AND heading = ?')
+    .get(keep.id, '索引下推与回表') as { n: number }
+  assert.equal(kept.n, 1, 'the shared heading survives exactly once')
+})
+
+test('learner model: a retrieval chunk id cited as a knowledge point becomes its heading', () => {
+  const p = rt.get('lin')
+  const doc = importDocument(p.store, {
+    collectionId: 'backend',
+    path: 'topics/kp-label.md',
+    title: 'KPL',
+    content: '# KPL\n\n## 布隆过滤器的误判率\n\n内容一二三四五六',
+  })
+  const chunkId = doc.chunks[0].id
+  assert.match(chunkId, /^K\d+$/, 'chunk ids use the K scheme the heatmap was showing')
+
+  updateLearnerModel(p.store, 'sess-kp-label', { knowledgePointIds: [chunkId] } as any, { keyPoints: [{ verdict: 'hit' }] } as any)
+  const row = p.store.db.prepare('SELECT name, theme FROM learner_kp WHERE kp_id = ?').get(chunkId) as any
+  assert.equal(row.name, '布隆过滤器的误判率', 'the heading replaces the chunk id')
+
+  // Rows stored by older builds keep the id as their name; migration 14 repairs them in place.
+  p.store.db.prepare("UPDATE learner_kp SET name = kp_id, theme = '其他' WHERE kp_id = ?").run(chunkId)
+  db.APP_MIGRATIONS.find((m) => m.version === 14)!.up(p.store.db)
+  const fixed = p.store.db.prepare('SELECT name FROM learner_kp WHERE kp_id = ?').get(chunkId) as any
+  assert.equal(fixed.name, '布隆过滤器的误判率', 'the migration restores the label')
 })
 
 test('question topics stay labels, not paragraphs', () => {
