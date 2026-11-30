@@ -2662,7 +2662,7 @@ test('candidate code is confined: data dir unreadable, network denied', async ()
 })
 
 test('wire contracts match what the routes actually send', async () => {
-  const { check, SessionDtoSchema, TopicTreeSchema, KbHitSchema } = await import('../../shared/contracts')
+  const { check, SessionDtoSchema, SessionSummarySchema, TopicTreeSchema, KbHitSchema } = await import('../../shared/contracts')
   const { sessionDto } = await import('../dto')
   const { topicTree } = await import('../capabilities/kb-topics-store')
   const { importDocument, searchKb } = await import('../capabilities/kb')
@@ -2724,6 +2724,16 @@ test('wire contracts match what the routes actually send', async () => {
   const dto = sessionDto(p.store, p.store.getSession(id))!
   check(SessionDtoSchema, dto, 'sessionDto')
   assert.equal(typeof dto.durationSec, 'number')
+
+  // The list shape must stay small: no full state, no full report, and the fields the lists
+  // actually render (a missing `verdict` used to fall back to a guess).
+  const { sessionSummary } = await import('../dto')
+  const summary = sessionSummary(p.store, p.store.getSession(id))!
+  check(SessionSummarySchema, summary, 'sessionSummary')
+  assert.equal(summary.questionCount, 1)
+  assert.equal((summary as any).state, undefined, 'the list does not ship full state')
+  assert.equal((summary as any).report, undefined, 'the list does not ship the full report')
+  assert.ok(JSON.stringify(summary).length < 2000, 'a summary row stays small')
 
   // The report the UI renders must carry the fields the report screen reads.
   const report = p.store.getSession(id)!.report ? JSON.parse(p.store.getSession(id)!.report!) : null

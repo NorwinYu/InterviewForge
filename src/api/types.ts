@@ -110,8 +110,32 @@ export interface SessionResponse {
   session: SessionRow
 }
 
+/** List shape: enough for every list view, without shipping full state or report. */
+export interface SessionSummaryRow {
+  id: string
+  title: string
+  retryOf: string | null
+  role: string | null
+  type: string | null
+  status: string
+  phase: Phase
+  startedAt: string | null
+  endedAt: string | null
+  score: number | null
+  costUsd: number | null
+  tokens: number | null
+  config: SessionConfig
+  durationSec: number
+  events: number
+  questionCount: number
+  answeredCount: number
+  verdict: string | null
+  prepareDone: number
+  prepareTotal: number
+}
+
 export interface SessionsResponse {
-  sessions: SessionRow[]
+  sessions: SessionSummaryRow[]
 }
 
 export interface AnswerResponse {

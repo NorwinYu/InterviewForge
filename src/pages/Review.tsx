@@ -53,10 +53,10 @@ export function ReviewCenter() {
           type: (s.config?.type ?? 'mixed') as any,
           score: s.score ?? 0,
           previous: s.score ?? 0,
-          verdict: s.report?.verdict ?? (s.status === 'completed' ? __t('已完成') : __t('进行中')),
+          verdict: s.verdict ?? (s.status === 'completed' ? __t('已完成') : __t('进行中')),
           cost: `$${Number(s.costUsd ?? 0).toFixed(4)}`,
           tokens: String(s.tokens ?? 0),
-          questions: s.state?.questions?.length ?? 0,
+          questions: s.questionCount ?? 0,
           mode,
           tags: [s.config?.type === 'coding' ? 'Coding' : s.config?.type === 'project' ? '项目' : s.config?.type === 'fundamentals' ? '八股' : '综合'],
         } as SessionSummary

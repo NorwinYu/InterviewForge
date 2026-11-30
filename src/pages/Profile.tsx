@@ -453,7 +453,8 @@ export default function ProfilePage() {
                       {__t(s.title)}
                     </div>
                     <div className="mini-session-meta">
-                      {__date(s.dateLabel)} · {s.duration}
+                      {__date(s.startedAt ? new Date(s.startedAt).toISOString().slice(0, 10) : '')} ·{' '}
+                      {s.durationSec ? __tf('{n} 分钟', { n: Math.max(1, Math.round(s.durationSec / 60)) }) : __t('进行中')}
                     </div>
                   </div>
                   <div className="mini-score" style={{ fontSize: 19 }}>

@@ -111,6 +111,30 @@ export const SessionDtoSchema = z.object({
   // fail a contract that does not care about it.
 }).passthrough()
 
+/** List shape: if this grows a full `state` or `report` again, the contract test fails. */
+export const SessionSummarySchema = z.object({
+  id: z.string(),
+  title: z.string(),
+  retryOf: z.string().nullable(),
+  role: z.string().nullable(),
+  type: z.string().nullable(),
+  status: z.string(),
+  phase: PhaseSchema,
+  startedAt: z.string().nullable(),
+  endedAt: z.string().nullable(),
+  score: z.number().nullable(),
+  costUsd: z.number().nullable(),
+  tokens: z.number().nullable(),
+  config: sparse,
+  durationSec: z.number(),
+  events: z.number(),
+  questionCount: z.number(),
+  answeredCount: z.number(),
+  verdict: z.string().nullable(),
+  prepareDone: z.number(),
+  prepareTotal: z.number(),
+})
+
 export const StoredTopicSchema = z.object({
   id: z.string(),
   collectionId: z.string(),
@@ -159,6 +183,7 @@ export const KbHitSchema = z
   .passthrough()
 
 export type SessionDto = z.infer<typeof SessionDtoSchema>
+export type SessionSummaryDto = z.infer<typeof SessionSummarySchema>
 export type ReportQuestionDto = z.infer<typeof ReportQuestionSchema>
 export type StoredTopicDto = z.infer<typeof StoredTopicSchema>
 export type TopicTreeDto = z.infer<typeof TopicTreeSchema>

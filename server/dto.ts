@@ -50,3 +50,44 @@ export function sessionDto(store: any, row: any) {
   }
 }
 
+/**
+ * The list shape. A list needs "which session, how did it go, how long" — not the full state
+ * and report. The detail DTO is ~50 KB per session on a real corpus, so fifty of them made
+ * `GET /sessions` a 2.5 MB response that the list views never read.
+ *
+ * `state` is parsed once here (the detail DTO used to parse it twice: once for the payload and
+ * once inside durationSec).
+ */
+export function sessionSummary(store: any, row: any) {
+  if (!row) return null
+  const state = json<SessionState>(row.state, {} as SessionState)
+  const report = row.report ? json<any>(row.report, null) : null
+  const started = row.started_at ? Date.parse(row.started_at) : 0
+  const end = row.ended_at ? Date.parse(row.ended_at) : Date.now()
+  const pausedMs = Number((state as any)?.pausedMs ?? 0)
+  const pausedAt = (state as any)?.pausedAt ? Date.parse((state as any).pausedAt) : 0
+  const openPause = pausedAt ? Math.max(0, end - pausedAt) : 0
+  return {
+    id: row.id,
+    title: row.title,
+    retryOf: row.retry_of ?? null,
+    role: row.role,
+    type: row.type,
+    status: row.status,
+    phase: row.phase,
+    startedAt: row.started_at,
+    endedAt: row.ended_at,
+    score: row.score,
+    costUsd: row.cost,
+    tokens: row.tokens,
+    config: json(row.config, {}),
+    durationSec: started ? Math.max(0, Math.floor((end - started - pausedMs - openPause) / 1000)) : 0,
+    events: store.lastEventSeq(row.id),
+    /** What the lists actually display, so they never have to parse a full state themselves. */
+    questionCount: Array.isArray((state as any)?.questions) ? (state as any).questions.length : 0,
+    answeredCount: Array.isArray((state as any)?.answers) ? (state as any).answers.length : 0,
+    verdict: typeof report?.verdict === 'string' ? report.verdict : null,
+    prepareDone: Number((state as any)?.prepare?.done ?? 0),
+    prepareTotal: Number((state as any)?.prepare?.total ?? 0),
+  }
+}

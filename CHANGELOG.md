@@ -4,6 +4,13 @@
 
 ## [Unreleased]
 
+### Performance
+- **会话列表载荷缩小 54 倍**：`GET /sessions` 过去对每条会话返回**完整 state 与整份 report**，实测 9 条会话 = 452 KB（每条约 50 KB），50 条会到 2.5 MB；而且 `sessionDto` 把同一个 state JSON **解析了两遍**（一次给 payload，一次在 durationSec 里）。现在列表走新的 `sessionSummary`：只给列表真正渲染的字段（`questionCount`/`answeredCount`/`verdict`/`durationSec`…），state 只解析一次。9 条会话实测 **452,488 → 8,364 字节**，并加了契约测试断言「列表行不得携带 state/report 且体积有上限」，防止它慢慢长回去。
+
+### Fixed
+- **个人页的日期与时长一直是 undefined**：页面读 `s.dateLabel` / `s.duration`，而接口从来没这两个字段（真正的字段是 `startedAt` / `durationSec`）。同一次排查发现的第二处同类缺陷。
+
+
 ### Added
 - **幂等重放（路线图 ⑤ 的保守路径）**：作答与提示是「秒级到分钟级 + 按次计费」的请求，客户端超时重试过去会**再追加一条作答并再计费一次**。现在支持 `Idempotency-Key`：首次结果入库，重放直接返回同一份响应（响应里带 `replayed: true`），并发重试会等待第一次而不是并行再跑一遍。键按路由命名空间隔离，超长键直接拒绝而不是写进表；表保留 30 天自动清理。
 - **断流明确告知**：provider 在流中途断开时，错误现在带 `partialChars`（已经吐出的字符数）。面试间据此显示「服务商在生成 N 字后断开，本题未计入评分，可以重试」，而不是在草稿被恢复后只看到一句失败。这不是续写——真正的续写需要 provider 支持，未做也不假装做了。

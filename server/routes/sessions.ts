@@ -10,6 +10,7 @@ import { json } from '../db'
 import { rt, profileOf, sessionDto, readJson } from '../http'
 import { analyzeJd } from '../capabilities/jd'
 import { assertBudget } from '../capabilities/budget'
+import { sessionSummary } from '../dto'
 import { idempotencyKeyFrom, withIdempotency } from '../capabilities/idempotency'
 import { encodeEventBatch } from '../capabilities/sse'
 import { assistantReply } from '../capabilities/assistant'
@@ -184,7 +185,9 @@ app.get('/api/v1/sessions', (c) => {
   const p = profileOf(c)
   const archived = c.req.query('archived') === '1'
   const rows = p.store.listSessions(50, archived || c.req.query('all') === '1')
-  return c.json({ sessions: rows.filter((r: any) => (archived ? r.archived : true)).map((r) => sessionDto(p.store, r)) })
+  // Summary shape: the list views never read full state or report, and shipping them made this
+  // endpoint megabytes large on a real corpus.
+  return c.json({ sessions: rows.filter((r: any) => (archived ? r.archived : true)).map((r) => sessionSummary(p.store, r)) })
 })
 
 app.post('/api/v1/sessions', async (c) => {
