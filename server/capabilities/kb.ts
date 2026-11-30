@@ -378,11 +378,25 @@ export function getChunk(store: ProfileStore, id: string): KbChunk | undefined {
 }
 
 type CachedChunk = KbChunk & { embedding: Float32Array }
+
+/**
+ * All embeddings in one contiguous buffer.
+ *
+ * Fourteen thousand separate Float32Arrays each carry their own object header and point at
+ * scattered Buffer slices, so a scan chases pointers instead of streaming memory. Flattening
+ * costs one copy on the first vector search and makes every later scan a linear walk.
+ */
+interface VectorMatrix {
+  data: Float32Array
+  dims: number
+  /** Row index for each chunk, in the same order as `chunks`. */
+  rows: Map<string, number>
+}
 // Search is a hot path (every agent kb.search call): loading every chunk's text and
 // embedding from SQLite per query dominates once the KB grows. Cache the matrix per
 // Profile and validate it against kb_meta.version, which triggers bump on ANY write.
 // WeakMap so an unloaded Profile's cache is garbage-collected with its store.
-const chunkCache = new WeakMap<ProfileStore, { version: number; chunks: CachedChunk[] }>()
+const chunkCache = new WeakMap<ProfileStore, { version: number; chunks: CachedChunk[]; matrix?: VectorMatrix }>()
 
 function kbVersion(store: ProfileStore): number {
   const row = store.db.prepare('SELECT version FROM kb_meta WHERE id = 1').get() as { version: number } | undefined
@@ -457,7 +471,7 @@ export function searchKb(
   if (opts.vectorOnly) {
     const qVec = embed(expanded)
     // Compact scan: score every row once, keep a bounded top list, hydrate only the winners.
-    return topVectors(pool, qVec, topK).map((c) => ({ ...c, bm25: 0, vector: c.vector, score: c.vector }))
+    return topVectors(store, pool, qVec, topK).map((c) => ({ ...c, bm25: 0, vector: c.vector, score: c.vector }))
   }
 
   // Lexical leg: top-80 with the heading column weighted 10x the body.
@@ -499,7 +513,7 @@ export function searchKb(
   }
 
   // Vector leg: only when a real embedder is active AND the lexical leg is not confident.
-  const vecTop = vectorOn && !lexicalConfident ? topVectors(pool, embed(expanded), 200) : []
+  const vecTop = vectorOn && !lexicalConfident ? topVectors(store, pool, embed(expanded), 200) : []
 
   // Union of the two legs, hydrated: at most 80 + 200 candidates instead of the whole corpus.
   const candidates: CachedChunk[] = []
@@ -521,10 +535,13 @@ export function searchKb(
     const bm = fts.get(id) ?? 0
     return bm > 0 ? Math.min(1, bm / (bm + 1)) : 0
   }
+  // Map lookup instead of a linear find per candidate: 280 candidates × 200 vector hits is
+  // 56k string comparisons for data that is already keyed by id.
+  const vectorById = new Map(vecTop.map((v) => [v.id, v.vector]))
   const scored = candidates.map((c) => ({
     ...c,
     bm25: bmNorm(c.id),
-    vector: vecTop.find((v) => v.id === c.id)?.vector ?? 0,
+    vector: vectorById.get(c.id) ?? 0,
     score: 0,
   }))
   const fused = fuseHybrid(scored, topK, (x) => x.documentId)
@@ -540,19 +557,66 @@ export function searchKb(
  * Score every cached chunk against `qVec` and return the best `limit` without sorting the
  * whole corpus: a bounded buffer updated only when a row beats its current minimum.
  */
-function topVectors(pool: CachedChunk[], qVec: Float32Array, limit: number): (CachedChunk & { vector: number })[] {
+function matrixFor(store: ProfileStore, chunks: CachedChunk[]): VectorMatrix {
+  const version = kbVersion(store)
+  const cached = chunkCache.get(store)
+  if (cached?.matrix && cached.version === version) return cached.matrix
+  const dims = chunks[0]?.embedding.length ?? 0
+  const data = new Float32Array(chunks.length * dims)
+  const rows = new Map<string, number>()
+  chunks.forEach((c, i) => {
+    rows.set(c.id, i)
+    // Copy row by row: chunk vectors can differ in length for a stale row, and writing past
+    // the row boundary would silently corrupt a neighbour.
+    const n = Math.min(dims, c.embedding.length)
+    data.set(c.embedding.subarray(0, n), i * dims)
+  })
+  const matrix: VectorMatrix = { data, dims, rows }
+  chunkCache.set(store, { version, chunks, matrix })
+  return matrix
+}
+
+function topVectors(
+  store: ProfileStore,
+  pool: CachedChunk[],
+  qVec: Float32Array,
+  limit: number,
+): (CachedChunk & { vector: number })[] {
+  const matrix = matrixFor(store, allChunks(store))
+  const { data, dims, rows } = matrix
   const buffer: { chunk: CachedChunk; vector: number }[] = []
+  let worstIndex = -1
   let worst = 0
-  for (const c of pool) {
-    const v = Math.max(0, cosine(qVec, c.embedding))
-    if (v <= worst && buffer.length >= limit) continue
-    buffer.push({ chunk: c, vector: v })
-    if (buffer.length > limit) {
-      // Drop the current minimum; a full sort of 200 is cheap and rare.
-      buffer.sort((a, b) => b.vector - a.vector)
-      buffer.pop()
+  /** Index of the smallest score in the buffer — replaced when a better row arrives. */
+  const recomputeWorst = () => {
+    worst = Infinity
+    for (let i = 0; i < buffer.length; i += 1) {
+      if (buffer[i].vector < worst) {
+        worst = buffer[i].vector
+        worstIndex = i
+      }
     }
-    worst = buffer[buffer.length - 1]?.vector ?? 0
+  }
+  for (const c of pool) {
+    const row = rows.get(c.id)
+    if (row === undefined) continue
+    // Hot loop over a contiguous row: dot product only, because stored vectors are normalised
+    // (see `embed`), which makes the dot product the cosine.
+    const base = row * dims
+    let dot = 0
+    for (let i = 0; i < dims; i += 1) dot += qVec[i] * data[base + i]
+    const v = dot > 0 ? dot : 0
+    if (buffer.length < limit) {
+      buffer.push({ chunk: c, vector: v })
+      // Recompute only when the buffer fills: the first `limit` rows are cheap to track.
+      if (buffer.length === limit) recomputeWorst()
+      continue
+    }
+    if (v <= worst) continue
+    // Replace the current minimum in place. Sorting on every insert (the previous version)
+    // made this O(n · limit log limit): 14k rows paying a 200-element sort each time.
+    buffer[worstIndex] = { chunk: c, vector: v }
+    recomputeWorst()
   }
   buffer.sort((a, b) => b.vector - a.vector)
   return buffer.map((b) => ({ ...b.chunk, vector: b.vector }))
