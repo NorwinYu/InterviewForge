@@ -4,7 +4,7 @@ import path from 'node:path'
 import type { Runtime } from './runtime'
 import { cleanupRetention } from './retention'
 import { inboxDirFor, inboxExcludes, syncKbInbox } from './capabilities/kb'
-import { config, nowIso, shortId } from './config'
+import { config, nowIso, shortId, envNum } from './config'
 
 /** Periodic maintenance: daily retention + incremental inbox sync. */
 export class JobScheduler {
@@ -21,8 +21,8 @@ export class JobScheduler {
 
   constructor(
     private runtime: Runtime,
-    intervalHours = Number(process.env.IFG_JOB_INTERVAL_HOURS ?? 24),
-    inboxMinutes = Number(process.env.IFG_INBOX_INTERVAL_MINUTES ?? 5),
+    intervalHours = envNum('IFG_JOB_INTERVAL_HOURS', 24),
+    inboxMinutes = envNum('IFG_INBOX_INTERVAL_MINUTES', 5),
   ) {
     this.intervalMs = Math.max(1, intervalHours) * 3600_000
     this.inboxIntervalMs = Math.max(1, inboxMinutes) * 60_000
@@ -163,8 +163,10 @@ export class JobScheduler {
     try {
       const results: Record<string, any> = {}
       for (const profile of this.runtime.system.profiles()) {
-        const rt = this.runtime.get(profile.id)
         try {
+          // Opening the profile is inside the try: one corrupt database must not abort
+          // every other profile's inbox sync.
+          const rt = this.runtime.get(profile.id)
           results[profile.id] = syncKbInbox(rt.store)
         } catch (err: any) {
           results[profile.id] = { error: String(err?.message ?? err).slice(0, 200) }

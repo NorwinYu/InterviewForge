@@ -116,10 +116,29 @@ export class McpClient {
       existing.idle = undefined
       return existing
     }
-    const child = spawn('/bin/sh', ['-c', String(server.command ?? '')], { stdio: ['pipe', 'pipe', 'pipe'] })
+    // detached: the command runs via /bin/sh, so killing only the shell would orphan the
+    // actual server process; a process group lets closeAll() take the whole tree down.
+    const child = spawn('/bin/sh', ['-c', String(server.command ?? '')], { stdio: ['pipe', 'pipe', 'pipe'], detached: true })
     const session = { child, pending: new Map(), buffer: '', initialized: false, idle: undefined as NodeJS.Timeout | undefined }
+    // A write to a dead child's stdin emits EPIPE on the stream; without a listener that is
+    // an uncaughtException and takes the whole host down.
+    child.stdin?.on('error', () => { /* exit/error handlers reject the pending calls */ })
+    const failPending = (message: string) => {
+      for (const [, entry] of session.pending) {
+        clearTimeout(entry.timer)
+        entry.reject(new Error(message))
+      }
+      session.pending.clear()
+      this.sessions.delete(server.id)
+    }
     child.stdout?.on('data', (chunk) => {
       session.buffer += String(chunk)
+      // A server that spews garbage without newlines must not grow the buffer until OOM.
+      if (session.buffer.length > 8 * 1024 * 1024) {
+        session.buffer = ''
+        try { child.kill('SIGKILL') } catch { /* gone */ }
+        return
+      }
       const lines = session.buffer.split('\n')
       session.buffer = lines.pop() ?? ''
       for (const line of lines) {
@@ -138,17 +157,8 @@ export class McpClient {
         }
       }
     })
-    child.on('exit', () => {
-      for (const [, entry] of session.pending) {
-        clearTimeout(entry.timer)
-        entry.reject(new Error('MCP stdio process exited'))
-      }
-      session.pending.clear()
-      this.sessions.delete(server.id)
-    })
-    child.on('error', () => {
-      this.sessions.delete(server.id)
-    })
+    child.on('exit', () => failPending('MCP stdio process exited'))
+    child.on('error', () => failPending('MCP stdio process failed to start'))
     child.unref()
     this.sessions.set(server.id, session)
     return session
@@ -184,10 +194,13 @@ export class McpClient {
 
   closeAll() {
     for (const [, session] of this.sessions) {
+      const pid = session.child.pid
       try {
-        session.child.kill()
+        // Kill the whole group: the shell's child (the real server) must not survive.
+        if (pid) process.kill(-pid, 'SIGKILL')
+        else session.child.kill('SIGKILL')
       } catch {
-        /* ignore */
+        try { session.child.kill('SIGKILL') } catch { /* ignore */ }
       }
     }
     this.sessions.clear()

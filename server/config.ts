@@ -15,13 +15,24 @@ export const VERSION: string = (() => {
 
 export const ROOT = path.resolve(import.meta.dirname, '..')
 
+/**
+ * Number(env) with a real fallback: a typo like IFG_PROFILE_TOKEN_TTL_HOURS=abc must not
+ * become NaN — a NaN TTL locks everyone out and a NaN setInterval fires every millisecond.
+ */
+export function envNum(name: string, fallback: number): number {
+  const raw = process.env[name]
+  if (raw === undefined || raw.trim() === '') return fallback
+  const n = Number(raw)
+  return Number.isFinite(n) ? n : fallback
+}
+
 export const config = {
-  port: Number(process.env.IFG_PORT ?? 8787),
+  port: envNum('IFG_PORT', 8787),
   host: process.env.IFG_HOST ?? '127.0.0.1',
   dataDir: process.env.IFG_DATA_DIR ?? path.join(os.homedir(), '.interviewforge'),
   requireToken: process.env.IFG_REQUIRE_TOKEN === '1',
   requireProfileToken: process.env.IFG_REQUIRE_PROFILE_TOKEN !== '0',
-  profileTokenTtlHours: Number(process.env.IFG_PROFILE_TOKEN_TTL_HOURS ?? 12),
+  profileTokenTtlHours: envNum('IFG_PROFILE_TOKEN_TTL_HOURS', 12),
   /**
    * Legacy default kept for the CLI when it cannot discover a Profile. Real installs create
    * `p_…` ids, so this is only a fallback hint — the runtime picks the first Profile instead
@@ -29,14 +40,14 @@ export const config = {
    */
   defaultProfile: 'lin',
   /** How long full prompt/output payloads are retained in lineage.db. */
-  payloadRetentionDays: Number(process.env.IFG_PAYLOAD_RETENTION_DAYS ?? 90),
+  payloadRetentionDays: envNum('IFG_PAYLOAD_RETENTION_DAYS', 90),
   /** Deterministic local model is the default; real providers are used when keys are present. */
   mock: process.env.IFG_MOCK === '1',
-  maxAgentSteps: Number(process.env.IFG_MAX_STEPS ?? 8),
-  perSessionBudgetUsd: Number(process.env.IFG_SESSION_BUDGET_USD ?? 2),
+  maxAgentSteps: envNum('IFG_MAX_STEPS', 8),
+  perSessionBudgetUsd: envNum('IFG_SESSION_BUDGET_USD', 2),
   /** Max provider call retries (429/5xx) before falling back to Mock. */
-  providerRetries: Number(process.env.IFG_PROVIDER_RETRIES ?? 3),
-  providerQps: Number(process.env.IFG_PROVIDER_QPS ?? 20),
+  providerRetries: envNum('IFG_PROVIDER_RETRIES', 3),
+  providerQps: envNum('IFG_PROVIDER_QPS', 20),
 }
 
 /**

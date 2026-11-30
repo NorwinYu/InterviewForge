@@ -1,4 +1,4 @@
-import { config } from '../config'
+import { config, envNum } from '../config'
 
 /**
  * Time to first byte. `fetch` resolves as soon as headers arrive, so bounding only that
@@ -7,7 +7,7 @@ import { config } from '../config'
  * one real answer took 17 minutes and then failed with a raw 500.
  */
 export async function fetchWithHeadersTimeout(url: string, init: RequestInit): Promise<Response> {
-  const timeoutMs = Number(process.env.IFG_PROVIDER_HEADERS_TIMEOUT_MS ?? 120_000)
+  const timeoutMs = envNum('IFG_PROVIDER_HEADERS_TIMEOUT_MS', 120_000)
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(new Error(`provider timeout: no response headers in ${timeoutMs}ms`)), timeoutMs)
   const signal = init.signal ? AbortSignal.any([init.signal, controller.signal]) : controller.signal

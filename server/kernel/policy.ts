@@ -1,4 +1,5 @@
 import type { SessionConfig, SessionState } from './types'
+import { envNum } from '../config'
 
 export class BudgetExceededError extends Error {
   constructor(message: string) {
@@ -28,7 +29,7 @@ export class Policy {
     // steps, interviewer 114k over 29, judge 38k). The old 120k cap was hit before the first
     // answer, and every answer after that failed and scored a fabricated 50. This is a safety
     // valve, not a product limit — raise it for longer sessions.
-    const tokenBudget = Number(process.env.IFG_SESSION_TOKEN_BUDGET ?? 1_000_000)
+    const tokenBudget = envNum('IFG_SESSION_TOKEN_BUDGET', 1_000_000)
     if (state.counters.tokens > tokenBudget) throw new BudgetExceededError('session token budget exceeded')
   }
 

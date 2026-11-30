@@ -1,7 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { serve } from '@hono/node-server'
-import { config, VERSION } from './config'
+import { config, VERSION, envNum } from './config'
 import { languageAvailability } from './capabilities/code-multi'
 import { app, auth } from './api'
 import { waitForIdle } from './http'
@@ -114,7 +114,7 @@ console.log(`\nInterviewForge Agent Host`)
 // A real answer takes 12-20 s (analyst + judge + follow-up), and judging takes longer still.
 // An 8 s budget therefore cancelled the run and dropped the client's request on every
 // Ctrl-C during a live turn. 30 s covers one answer; raise it if you judge with a panel.
-const GRACE_MS = Math.max(0, Number(process.env.IFG_SHUTDOWN_GRACE_MS ?? 30_000))
+const GRACE_MS = Math.max(0, envNum('IFG_SHUTDOWN_GRACE_MS', 30_000))
 let shuttingDown = false
 
 async function shutdown(signal: string) {
