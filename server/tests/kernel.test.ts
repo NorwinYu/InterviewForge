@@ -1783,6 +1783,17 @@ test('coding: function + stdin (ACM) execution modes', async () => {
   assert.equal(std.cases.filter((c) => c.passed).length, 2, JSON.stringify(std.cases))
 })
 
+test('coding: the harness source is not left in the candidate cwd', async () => {
+  const { runPythonSubprocess } = await import('../capabilities/code')
+  const out = await runPythonSubprocess({
+    code: "import os\nprint(sorted(os.listdir('.')))\n",
+    mode: 'stdin',
+    tests: [],
+  })
+  assert.equal(out.status, 'ok', JSON.stringify(out).slice(0, 200))
+  assert.equal(out.stdout.trim(), '[]', 'a harness file in cwd would leak the hidden expected values')
+})
+
 test('coding: infinite loop is killed by the timeout', async () => {
   const { runPython } = await import('../capabilities/code')
   const started = Date.now()
@@ -2863,10 +2874,14 @@ test('pooling comes from model metadata, not from the folder name', async () => 
     'mean',
     'corrupt metadata degrades to the fallback instead of throwing',
   )
-  // What activation writes for the catalog entry we ship.
-  const meta = JSON.parse(embedMetadataFor({ id: 'bge-small-zh', name: 'bge-small-zh-v1.5 · ONNX (量化)' }))
-  assert.equal(meta.pooling, 'cls')
-  assert.equal(meta.id, 'bge-small-zh')
+  // What activation writes for every catalog entry we ship: bge models must pool with CLS.
+  const { modelCatalog } = await import('../model-catalog')
+  for (const entry of modelCatalog()) {
+    if (entry.capability !== 'embedding') continue
+    const meta = JSON.parse(embedMetadataFor({ id: entry.id, name: entry.name }))
+    assert.equal(meta.pooling, 'cls', `${entry.id} is a bge model and must use CLS pooling`)
+    assert.equal(meta.id, entry.id)
+  }
 })
 
 test('a changed embedder makes the index stale even when the width matches', async () => {
@@ -2903,4 +2918,84 @@ test('a changed embedder makes the index stale even when the width matches', asy
   // No recorded fingerprint: fall back to the dims comparison, never a false alarm.
   p.store.db.prepare("DELETE FROM settings WHERE key = 'embedding.index'").run()
   assert.equal(kb.indexIsStale(p.store), false)
+})
+
+test('search stands the vector leg down while the index fingerprint is stale', async () => {
+  const kb = await import('../capabilities/kb')
+  const p = rt.get('lin')
+  kb.importDocument(p.store, {
+    collectionId: 'inbox',
+    path: 'stale-guard.md',
+    title: '守卫样本',
+    content: '# 缓存\n\n缓存穿透与雪崩的应对策略。',
+  })
+  const dims = kb.indexEmbeddingDims(p.store)
+  assert.ok(dims > 0)
+  const marker = path.join(dir, `embed-marker-${Date.now()}`)
+  const prev = process.env.IFG_EMBED_CMD
+  // A query with no lexical overlap forces the vector leg whenever it is allowed to run.
+  const query = '完全无关的查询词汇'
+  const setFingerprint = (kind: string) =>
+    p.store.db
+      .prepare("INSERT INTO settings(key,value) VALUES('embedding.index',?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
+      .run(JSON.stringify({ kind, dims, pooling: null }))
+  process.env.IFG_EMBED_CMD = `touch ${marker}; printf '[0.1,0.2]'`
+  try {
+    setFingerprint('onnx')
+    kb.searchKb(p.store, query)
+    assert.equal(fs.existsSync(marker), false, 'a stale index must not embed the query')
+    setFingerprint('command')
+    kb.searchKb(p.store, query)
+    assert.equal(fs.existsSync(marker), true, 'a fresh index runs the vector leg')
+  } finally {
+    if (prev === undefined) delete process.env.IFG_EMBED_CMD
+    else process.env.IFG_EMBED_CMD = prev
+    fs.rmSync(marker, { force: true })
+    p.store.db.prepare("DELETE FROM settings WHERE key = 'embedding.index'").run()
+  }
+})
+
+test('prepare: a pause during first-question generation survives the commit', async () => {
+  const p = rt.get('lin')
+  const engine = p.engine as any
+  const orig = engine.generateQuestions.bind(engine)
+  let injected = false
+  engine.generateQuestions = async (...args: any[]) => {
+    const out = await orig(...args)
+    if (!injected) {
+      injected = true
+      // The persisted phase is already `round` here, exactly like a candidate clicking pause
+      // while the first question is still generating.
+      await engine.pause(args[0], 'mid-prepare')
+    }
+    return out
+  }
+  try {
+    const started = await engine.start({
+      config: { type: 'mixed', mode: 'practice', counts: { fundamentals: 2, project: 0, coding: 0 }, durationMin: 20 },
+    })
+    const row = p.store.getSession(started.sessionId)!
+    const live = JSON.parse(row.state) as any
+    assert.equal(row.status, 'paused', 'the pause must not be resurrected by the prepare commit')
+    assert.equal(live.phase, 'paused')
+    assert.ok(live.questions.length >= 1, 'the generated question is still delivered')
+    assert.ok(live.prepare, 'background preparation keeps running while paused')
+    const resumed = await engine.resume(started.sessionId)
+    assert.equal(resumed.phase, 'round')
+    assert.ok(resumed.questions.length >= 1)
+  } finally {
+    engine.generateQuestions = orig
+  }
+})
+
+test('envNum: a malformed environment value falls back instead of becoming NaN', async () => {
+  const { envNum } = await import('../config')
+  process.env.IFG_TEST_NAN = 'abc'
+  assert.equal(envNum('IFG_TEST_NAN', 12), 12, 'NaN TTL used to lock everyone out; NaN setInterval fired every ms')
+  process.env.IFG_TEST_NAN = ''
+  assert.equal(envNum('IFG_TEST_NAN', 12), 12)
+  process.env.IFG_TEST_NAN = '7'
+  assert.equal(envNum('IFG_TEST_NAN', 12), 7)
+  delete process.env.IFG_TEST_NAN
+  assert.equal(envNum('IFG_TEST_NAN', 12), 12)
 })

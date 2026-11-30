@@ -14,6 +14,7 @@ const { SystemStore } = await import('../store/system-store')
 const { ProviderGateway, providerForService } = await import('../providers/gateway')
 const { openSystemDb } = await import('../db')
 const { SecretStore } = await import('../store/secrets')
+const { AnthropicProvider } = await import('../providers/anthropic')
 
 const store = new SystemStore(openSystemDb(), new SecretStore(dir))
 const gateway = new ProviderGateway(store)
@@ -121,5 +122,128 @@ test.after(() => {
     fs.rmSync(dir, { recursive: true, force: true })
   } catch {
     /* the temp dir is disposable */
+  }
+})
+
+function sseResponse(events: any[]): Response {
+  return new Response(events.map((e) => `data: ${JSON.stringify(e)}\n`).join('\n'), { status: 200 })
+}
+
+const anthropic = () => new AnthropicProvider('anthropic-test', { baseUrl: 'https://api.anthropic.test/', apiKey: 'sk-test' })
+const anthropicReq = (extra: Record<string, unknown> = {}) => ({
+  model: 'claude-sonnet-4-5',
+  messages: [{ role: 'user', content: 'hi' }],
+  meta: { profileId: 'p', runId: 'r', step: 1, streamText: true },
+  ...extra,
+}) as any
+
+test('anthropic adapter: SSE events assemble into text, reasoning, tool calls and usage', async () => {
+  const origFetch = globalThis.fetch
+  let captured: any
+  globalThis.fetch = (async (_url: any, init: any) => {
+    captured = JSON.parse(String(init.body))
+    return sseResponse([
+      { type: 'message_start', message: { usage: { input_tokens: 120, cache_read_input_tokens: 40 } } },
+      { type: 'content_block_delta', delta: { type: 'thinking_delta', thinking: '先想一下' } },
+      { type: 'content_block_delta', delta: { type: 'text_delta', text: 'Hello' } },
+      { type: 'content_block_delta', delta: { type: 'text_delta', text: ' world' } },
+      { type: 'content_block_start', content_block: { type: 'tool_use', id: 'tu_1', name: 'kb_search' } },
+      { type: 'content_block_delta', delta: { type: 'input_json_delta', partial_json: '{"query":' } },
+      { type: 'content_block_delta', delta: { type: 'input_json_delta', partial_json: '"local first"}' } },
+      { type: 'message_delta', delta: { stop_reason: 'tool_use' }, usage: { output_tokens: 33 } },
+      { type: 'message_stop' },
+    ])
+  }) as any
+  try {
+    const texts: string[] = []
+    const thoughts: string[] = []
+    const res = await anthropic().stream(
+      anthropicReq({
+        messages: [
+          { role: 'system', content: 'be brief' },
+          { role: 'user', content: 'hi' },
+          { role: 'assistant', content: 'calling', toolCalls: [{ id: 'tu_0', name: 'kb.search', args: { query: 'x' } }] },
+          { role: 'tool', toolCallId: 'tu_0', content: 'result' },
+        ],
+        tools: [{ name: 'kb.search', description: 'search', parameters: { type: 'object' } }],
+      }),
+      { onText: (d) => texts.push(d), onReasoning: (d) => thoughts.push(d) },
+    )
+    assert.equal(res.text, 'Hello world')
+    assert.deepEqual(texts, ['Hello', ' world'])
+    assert.equal(res.reasoning, '先想一下')
+    assert.deepEqual(thoughts, ['先想一下'])
+    assert.equal(res.toolCalls.length, 1)
+    assert.equal(res.toolCalls[0].name, 'kb.search', 'the wire name maps back to the namespaced tool')
+    assert.deepEqual(res.toolCalls[0].args, { query: 'local first' })
+    assert.equal(res.usage.input, 120)
+    assert.equal(res.usage.cacheHit, 40)
+    assert.equal(res.usage.output, 33)
+    assert.equal(res.finishReason, 'tool_calls')
+    assert.equal(captured.system, 'be brief')
+    assert.equal(captured.messages[1].content[1].name, 'kb_search', 'tool names are sanitised on the wire')
+    assert.equal(captured.messages[2].content[0].type, 'tool_result')
+    assert.equal(captured.tools[0].name, 'kb_search')
+  } finally {
+    globalThis.fetch = origFetch
+  }
+})
+
+test('anthropic adapter: a stream without message_stop is a retryable truncation, not an answer', async () => {
+  const origFetch = globalThis.fetch
+  globalThis.fetch = (async () =>
+    sseResponse([
+      { type: 'message_start', message: { usage: { input_tokens: 5 } } },
+      { type: 'content_block_delta', delta: { type: 'text_delta', text: 'half an ans' } },
+    ])) as any
+  try {
+    await assert.rejects(
+      () => anthropic().stream(anthropicReq(), {}),
+      (err: any) => err.code === 'provider_truncated' && err.retryable === true,
+    )
+  } finally {
+    globalThis.fetch = origFetch
+  }
+})
+
+test('anthropic adapter: effort mapping, mid-stream errors and broken tool JSON', async () => {
+  const origFetch = globalThis.fetch
+  let captured: any
+  globalThis.fetch = (async (_url: any, init: any) => {
+    captured = JSON.parse(String(init.body))
+    return sseResponse([
+      { type: 'message_start', message: { usage: {} } },
+      { type: 'content_block_start', content_block: { type: 'tool_use', id: 'tu_b', name: 'kb_search' } },
+      { type: 'content_block_delta', delta: { type: 'input_json_delta', partial_json: '{broken' } },
+      { type: 'message_stop' },
+    ])
+  }) as any
+  try {
+    const off = await anthropic().stream(anthropicReq({ meta: { profileId: 'p', runId: 'r', step: 1, streamText: false, reasoningEffort: 'off' }, tools: [{ name: 'kb.search', description: 'd', parameters: {} }] }), {})
+    assert.deepEqual(captured.thinking, { type: 'disabled' })
+    assert.deepEqual(off.toolCalls[0].args, {}, 'unparseable tool JSON degrades to empty args, not a crash')
+    assert.ok(off.usage.input > 0 && off.usage.output >= 0, 'missing usage falls back to an estimate')
+
+    globalThis.fetch = (async (_url: any, init: any) => {
+      captured = JSON.parse(String(init.body))
+      return sseResponse([
+        { type: 'message_start', message: { usage: { input_tokens: 9, output_tokens: 0 } } },
+        { type: 'content_block_delta', delta: { type: 'text_delta', text: 'done' } },
+        { type: 'message_delta', delta: { stop_reason: 'end_turn' }, usage: { output_tokens: 4 } },
+        { type: 'message_stop' },
+      ])
+    }) as any
+    const high = await anthropic().stream(anthropicReq({ meta: { profileId: 'p', runId: 'r', step: 1, streamText: false, reasoningEffort: 'high' } }), {})
+    assert.deepEqual(captured.reasoning, { effort: 'high' })
+    assert.equal(high.finishReason, 'stop')
+
+    globalThis.fetch = (async () =>
+      sseResponse([
+        { type: 'message_start', message: { usage: {} } },
+        { type: 'error', error: { type: 'overloaded_error', message: 'busy' } },
+      ])) as any
+    await assert.rejects(() => anthropic().stream(anthropicReq(), {}), /anthropic stream error/)
+  } finally {
+    globalThis.fetch = origFetch
   }
 })

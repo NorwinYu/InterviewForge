@@ -495,6 +495,126 @@ test('api: lineage endpoints return shaped payloads, not raw rows', async () => 
   assert.equal(missing.body.code, 'not_found')
 })
 
+test('api: lineage graph, search, export and node detail are shaped and sanitized', async () => {
+  const { runtime } = await import('../runtime')
+  const p = runtime().get('lin')
+  const callId = p.ledger.recordCall({
+    sessionId: 's_lineage_graph',
+    runId: 'run_lineage_graph',
+    agent: 'interviewer',
+    engine: 'mock',
+    model: 'mock-fast',
+    protocol: 'mock',
+    promptVersion: 'x',
+    startedAt: new Date().toISOString(),
+    durationMs: 3,
+    usage: { input: 4, output: 2 },
+    cost: 0,
+    manifest: [{ id: 'K_GRAPH', kind: 'kb', label: 'graph doc', layer: 'L2', tokens: 2 }],
+    request: { prompt: 'ZEBRA_MARKER_42' },
+    response: 'plain answer',
+  } as any)
+  p.ledger.recordClaim({
+    sessionId: 's_lineage_graph',
+    artifactId: 'question:qg',
+    text: 'a distinctive claim about ZEBRA_MARKER_42',
+    status: 'verified',
+    sources: [{ id: 'K_GRAPH', kind: 'kb', label: 'graph doc' }],
+  })
+  p.ledger.flush()
+
+  const graph = await req('/api/v1/lineage/graph')
+  assert.equal(graph.status, 200)
+  assert.ok(graph.body.nodes.length > 0)
+  assert.ok(Array.isArray(graph.body.edges))
+  assert.equal(typeof graph.body.truncated, 'boolean')
+  assert.ok(graph.body.total.nodes >= graph.body.nodes.length)
+  const nodeId = graph.body.nodes[0].id
+  const neighborhood = await req(`/api/v1/lineage/graph?from=${encodeURIComponent(nodeId)}&depth=1&limit=100`)
+  assert.equal(neighborhood.status, 200)
+  assert.ok(neighborhood.body.nodes.some((n: any) => n.id === nodeId), 'the anchor node must be in its own neighborhood')
+  assert.ok(neighborhood.body.nodes.length <= graph.body.nodes.length)
+
+  const empty = await req('/api/v1/lineage/search?q=')
+  assert.equal(empty.status, 200)
+  assert.deepEqual(empty.body.hits, [])
+  const search = await req('/api/v1/lineage/search?q=ZEBRA_MARKER_42')
+  assert.equal(search.status, 200)
+  const types = search.body.hits.map((h: any) => h.type)
+  assert.ok(types.includes('提示词 / 上下文'), 'compressed request payloads must be searchable')
+  assert.ok(types.includes('结论'), 'claim text must be searchable')
+  assert.ok(search.body.hits.every((h: any) => h.id && h.text))
+
+  const exported = await req('/api/v1/lineage/export')
+  assert.equal(exported.status, 200)
+  assert.match(exported.headers.get('content-disposition') ?? '', /attachment/)
+  const raw = JSON.stringify(exported.body)
+  assert.ok(!raw.includes('ZEBRA_MARKER_42'), 'the sanitized export must not carry prompt or response bodies')
+  assert.ok(!raw.includes('plain answer'))
+  const exportedCall = exported.body.calls.find((c: any) => c.id === callId)
+  assert.ok(exportedCall, 'the call itself is still listed')
+  assert.ok(Array.isArray(exportedCall.contextIds))
+  assert.ok(exported.body.claims.every((c: any) => Array.isArray(c.sourceIds)))
+
+  const node = await req(`/api/v1/lineage/nodes/${encodeURIComponent(nodeId)}`)
+  assert.equal(node.status, 200)
+  assert.equal(node.body.node.id, nodeId)
+  assert.ok(Array.isArray(node.body.edges))
+  assert.equal((await req('/api/v1/lineage/nodes/no_such_node')).status, 404)
+
+  const call = await req(`/api/v1/llm-calls/${callId}`)
+  assert.equal(call.status, 200)
+  assert.ok(Array.isArray(call.body.call.context))
+  assert.equal((await req('/api/v1/llm-calls/no_such_call')).status, 404)
+})
+
+test('http: citation resolution, body validation and idle tracking', async () => {
+  const { runtime } = await import('../runtime')
+  const { resolveCitations, readJson, trackRequest, waitForIdle } = await import('../http')
+  const { z } = await import('zod')
+  const p = runtime().get('lin')
+  p.store.lineage
+    .prepare("INSERT OR REPLACE INTO nodes(id,type,label,meta,created_at) VALUES ('K9','Source','Redis 持久化笔记',?,?)")
+    .run(JSON.stringify({ kind: 'kb' }), new Date().toISOString())
+
+  const report = {
+    summary: '依据 K9 与 L01 作答。',
+    questions: [
+      {
+        keyPoints: [{ basis: ['K9', { id: 'L01' }, 'K_UNKNOWN'] }],
+        sources: ['K9'],
+        referenceAnswer: { sources: [{ id: 'K9' }] },
+      },
+    ],
+    sources: ['K9'],
+  }
+  const out = resolveCitations(p.store, report)
+  assert.equal(out.citations.K9.label, 'Redis 持久化笔记')
+  assert.equal(out.citations.K9.kind, 'kb')
+  assert.equal(out.citations.L01.kind, 'llm')
+  assert.equal(out.citations.K_UNKNOWN.label, 'K_UNKNOWN', 'an unknown id keeps a printable fallback')
+  assert.equal(out.questions[0].keyPoints[0].basis[0].label, 'Redis 持久化笔记')
+  assert.equal(out.questions[0].referenceAnswer.sources[0].id, 'K9')
+  assert.deepEqual(resolveCitations(p.store, { summary: 'no ids here' }), { summary: 'no ids here' })
+
+  const schema = z.object({ n: z.number() })
+  await assert.rejects(
+    () => readJson({ req: { json: async () => { throw new Error('bad') } } } as any, schema),
+    (err: any) => err.status === 400 && /invalid JSON/.test(err.message),
+  )
+  await assert.rejects(
+    () => readJson({ req: { json: async () => ({ n: 'not a number' }) } } as any, schema),
+    (err: any) => err.status === 400 && /n:/.test(err.message),
+  )
+  assert.deepEqual(await readJson({ req: { json: async () => ({ n: 3 }) } } as any, schema), { n: 3 })
+
+  assert.equal(await waitForIdle(0), 0)
+  const done = trackRequest()
+  assert.equal(await waitForIdle(80), 1, 'a held request is reported after the deadline')
+  done()
+  assert.equal(await waitForIdle(0), 0)
+})
+
 test('api: resume lifecycle (import text, versions, activate)', async () => {
   // Pasted Markdown goes through POST /resumes; /resumes/import is the multipart file path.
   const created = await req('/api/v1/resumes', {
@@ -1390,19 +1510,20 @@ test('api: boot reconciliation un-sticks sessions whose background run died', as
   const p = rt.get('lin')
   const store = p.store
 
-  const mk = (phase: string) =>
+  const mk = (phase: string, extra: Record<string, unknown> = {}) =>
     store.createSession({
       title: `stuck ${phase}`,
       type: 'fundamentals',
       config: { type: 'fundamentals', counts: { fundamentals: 1, project: 0, coding: 0 } } as any,
-      state: { phase, config: { type: 'fundamentals' }, questions: [], answers: [], scores: [], index: 0, counters: {} } as any,
+      state: { phase, config: { type: 'fundamentals' }, questions: [], answers: [], scores: [], index: 0, counters: {}, ...extra } as any,
     })
   const preparing = mk('planning')
   const judging = mk('judging')
+  const reported = mk('coaching', { report: { score: 60, verdict: 'x', summary: 's', questions: [] } })
 
   const out = p.engine.reconcileInterrupted()
-  assert.ok(out.paused >= 1, 'a session stuck in planning must be paused')
-  assert.ok(out.finished >= 1, 'a session stuck in judging must be settled')
+  assert.ok(out.paused >= 2, 'planning and report-less judging sessions must be paused')
+  assert.ok(out.finished >= 1, 'a session whose report already landed must be settled')
 
   const a = store.getSession(preparing)!
   assert.equal(a.status, 'paused')
@@ -1410,19 +1531,26 @@ test('api: boot reconciliation un-sticks sessions whose background run died', as
   const eventsA = store.eventsSince(preparing, 0, ['candidate', 'debug']).map((e: any) => e.type)
   assert.ok(eventsA.includes('PrepareInterrupted'), 'the user must see why it stopped')
 
+  // A crash mid-judge leaves no report: settling it as ended would deadlock the report UI.
   const b = store.getSession(judging)!
-  assert.equal(b.status, 'completed')
-  assert.equal(JSON.parse(b.state).phase, 'ended')
+  assert.equal(b.status, 'paused')
+  assert.equal(JSON.parse(b.state).phase, 'paused')
+  const eventsB = store.eventsSince(judging, 0, ['candidate', 'debug']).map((e: any) => e.type)
+  assert.ok(eventsB.includes('SessionRecovered'), 'the candidate must see the recovery')
+
+  const c = store.getSession(reported)!
+  assert.equal(c.status, 'completed')
+  assert.equal(JSON.parse(c.state).phase, 'ended')
 
   // Running it again is a no-op: nothing is left in a transient phase.
   const again = p.engine.reconcileInterrupted()
   assert.equal(again.paused, 0)
   assert.equal(again.finished, 0)
 
-  await req(`/api/v1/sessions/${preparing}/archive`, { method: 'POST', body: JSON.stringify({ archived: true }) })
-  await req(`/api/v1/sessions/${preparing}/purge`, { method: 'DELETE' })
-  await req(`/api/v1/sessions/${judging}/archive`, { method: 'POST', body: JSON.stringify({ archived: true }) })
-  await req(`/api/v1/sessions/${judging}/purge`, { method: 'DELETE' })
+  for (const id of [preparing, judging, reported]) {
+    await req(`/api/v1/sessions/${id}/archive`, { method: 'POST', body: JSON.stringify({ archived: true }) })
+    await req(`/api/v1/sessions/${id}/purge`, { method: 'DELETE' })
+  }
 })
 
 
