@@ -10,6 +10,8 @@ import { navigate, useApp } from '../../state'
 
 const fmtBytes = (n: number) => (n > 1024 * 1024 ? `${(n / 1024 / 1024).toFixed(1)} MB` : n > 1024 ? `${Math.round(n / 1024)} KB` : `${n} B`)
 
+const TOKEN_PAGE = 8
+
 export default function GeneralTab() {
   const toast = useToast()
   const { theme, setTheme } = useApp()
@@ -19,6 +21,8 @@ export default function GeneralTab() {
   const [budgetInput, setBudgetInput] = useState('')
   const [auth, setAuth] = useState<any>(null)
   const [authTokens, setAuthTokens] = useState<any[]>([])
+  const [tokenPage, setTokenPage] = useState(0)
+  const [tokenTotal, setTokenTotal] = useState(0)
   const [authBusy, setAuthBusy] = useState(false)
   const [storage, setStorage] = useState<any>(null)
   const [me, setMe] = useState<any>(null)
@@ -29,6 +33,20 @@ export default function GeneralTab() {
 
   const apiUsage = () => api.usage().then(setUsage).catch(() => {})
 
+  // Device tokens can number in the hundreds; the list is paged server-side instead of
+  // shipping every row and rendering one long scroll.
+  const loadTokens = (page: number): Promise<void> =>
+    api
+      .tokens(TOKEN_PAGE, page * TOKEN_PAGE)
+      .then((t: any) => {
+        const rows = t.tokens ?? []
+        setTokenTotal(Number(t.total ?? rows.length))
+        if (!rows.length && page > 0) return loadTokens(page - 1)
+        setAuthTokens(rows)
+        setTokenPage(page)
+      })
+      .catch(() => setAuthTokens([]))
+
   useEffect(() => {
     api.storage().then(setStorage).catch(() => setStorage(null))
     api.budget().then((b: any) => { setBudget(b); setBudgetInput(b.usd == null ? '' : String(b.usd)) }).catch(() => {})
@@ -38,7 +56,7 @@ export default function GeneralTab() {
       .then((info: any) => {
         setAuth(info)
         setMe(info)
-        if (info.authenticated) api.tokens().then((t: any) => setAuthTokens(t.tokens ?? [])).catch(() => setAuthTokens([]))
+        if (info.authenticated) void loadTokens(0)
       })
       .catch(() => setAuth({ authenticated: false }))
   }, [])
@@ -48,7 +66,7 @@ export default function GeneralTab() {
     try {
       const out = await api.rotateToken()
       setAuth((a: any) => ({ ...a, authenticated: true, expiresAt: out.expiresAt, tokenVersion: out.tokenVersion }))
-      api.tokens().then((t) => setAuthTokens(t.tokens ?? [])).catch(() => {})
+      void loadTokens(0)
       toast({ title: 'Profile Token 已轮换', desc: '旧 Token 已立即失效；API 与 SSE 会使用新 Token。', tone: 'ok' })
     } catch (err: any) {
       toast({ title: '轮换失败', desc: String(err?.message ?? err).slice(0, 160) })
@@ -59,7 +77,7 @@ export default function GeneralTab() {
 
   const revokeDevice = async (jti: string, current: boolean) => {
     try {
-      const out = await api.revokeDevice(jti)
+      await api.revokeDevice(jti)
       if (current) {
         try {
           window.localStorage.removeItem('ifg-profile-token')
@@ -70,7 +88,7 @@ export default function GeneralTab() {
         setAuthTokens([])
         toast({ title: '当前设备已吊销', desc: '需要重新解锁 Profile。' })
       } else {
-        setAuthTokens(out.tokens ?? [])
+        void loadTokens(tokenPage)
         toast({ title: '设备已吊销', desc: '该 Token 已立即失效。', tone: 'ok' })
       }
     } catch (err: any) {
@@ -311,7 +329,7 @@ export default function GeneralTab() {
                     </div>
                     <div className="panel-head" style={{ marginTop: 18 }}>
                       <h3 style={{ fontSize: 11 }}>设备与会话</h3>
-                      <Chip style={{ marginLeft: 'auto' }}>{authTokens.length}</Chip>
+                      <Chip style={{ marginLeft: 'auto' }}>{tokenTotal}</Chip>
                     </div>
                     {authTokens.map((t) => (
                       <div className="row gap-2" key={t.jti} style={{ padding: '8px 0', borderBottom: '1px dashed var(--line)' }}>
@@ -331,6 +349,28 @@ export default function GeneralTab() {
                         )}
                       </div>
                     ))}
+                    {tokenTotal > TOKEN_PAGE && (
+                      <div className="row gap-2" style={{ justifyContent: 'flex-end', paddingTop: 10 }}>
+                        <Button size="sm" variant="ghost" disabled={tokenPage === 0} onClick={() => void loadTokens(tokenPage - 1)}>
+                          {__t('上一页')}
+                        </Button>
+                        <span className="tiny">
+                          {__tf('第 {p} / {n} 页 · 共 {t} 条', {
+                            p: tokenPage + 1,
+                            n: Math.max(1, Math.ceil(tokenTotal / TOKEN_PAGE)),
+                            t: tokenTotal,
+                          })}
+                        </span>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          disabled={(tokenPage + 1) * TOKEN_PAGE >= tokenTotal}
+                          onClick={() => void loadTokens(tokenPage + 1)}
+                        >
+                          {__t('下一页')}
+                        </Button>
+                      </div>
+                    )}
                     {authTokens.length === 0 && <div className="tiny" style={{ paddingTop: 8 }}>暂无已登记的设备 Token。</div>}
                   </>
                 ) : (

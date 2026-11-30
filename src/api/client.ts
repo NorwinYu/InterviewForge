@@ -261,7 +261,10 @@ export const api = {
   me: () => request<MeResponse>('/auth/me'),
   usage: (since?: string) => request<UsageResponse>(`/usage${since ? `?since=${encodeURIComponent(since)}` : ''}`),
   egress: () => request<{ egress: EgressRow[] }>('/egress'),
-  tokens: () => request<{ tokens: ProfileTokenRow[] }>('/auth/tokens'),
+  tokens: (limit?: number, offset?: number) =>
+    request<{ tokens: ProfileTokenRow[]; total: number }>(
+      `/auth/tokens${limit ? `?limit=${limit}&offset=${offset ?? 0}` : ''}`,
+    ),
   revokeDevice: (jti: string) =>
     request<{ ok: boolean; currentRevoked: boolean; tokens: ProfileTokenRow[] }>(`/auth/tokens/${jti}/revoke`, {
       method: 'POST',

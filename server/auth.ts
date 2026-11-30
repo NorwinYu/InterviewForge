@@ -65,10 +65,17 @@ export class ProfileAuth {
     return this.system.profileVersion(profileId)
   }
 
-  listTokens(profileId: string) {
-    return this.system.db
-      .prepare('SELECT jti, profile_id, issued_at, expires_at, revoked_at, user_agent, ip, last_seen_at FROM profile_tokens WHERE profile_id = ? ORDER BY issued_at DESC')
-      .all(profileId) as any[]
+  listTokens(profileId: string, opts: { limit?: number; offset?: number } = {}) {
+    const sql = 'SELECT jti, profile_id, issued_at, expires_at, revoked_at, user_agent, ip, last_seen_at FROM profile_tokens WHERE profile_id = ? ORDER BY issued_at DESC'
+    const limit = Math.min(200, Math.max(0, Math.floor(Number(opts.limit ?? 0))))
+    const offset = Math.max(0, Math.floor(Number(opts.offset ?? 0)))
+    // The settings page paginates; a profile with hundreds of device tokens must not ship them all.
+    if (limit > 0) return this.system.db.prepare(`${sql} LIMIT ? OFFSET ?`).all(profileId, limit, offset) as any[]
+    return this.system.db.prepare(sql).all(profileId) as any[]
+  }
+
+  countTokens(profileId: string) {
+    return (this.system.db.prepare('SELECT COUNT(*) AS n FROM profile_tokens WHERE profile_id = ?').get(profileId) as any).n as number
   }
 
   revokeDevice(profileId: string, jti: string) {

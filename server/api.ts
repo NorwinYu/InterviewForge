@@ -750,12 +750,14 @@ app.get('/api/v1/auth/tokens', (c) => {
   const bound = (c as any).get('ifgProfile') as string | undefined
   const payload = (c as any).get('ifgProfilePayload') as { jti?: string } | undefined
   if (!bound) return c.json({ code: 'profile_token_required', message: 'A valid Profile token is required', retryable: false }, 401)
-  const tokens = auth.listTokens(bound).map((t: any) => ({
+  const limit = Number(c.req.query('limit') ?? 0)
+  const offset = Number(c.req.query('offset') ?? 0)
+  const tokens = auth.listTokens(bound, { limit, offset }).map((t: any) => ({
     ...t,
     current: t.jti === payload?.jti,
     active: !t.revoked_at && Date.parse(t.expires_at) > Date.now(),
   }))
-  return c.json({ tokens, current: payload?.jti ?? null })
+  return c.json({ tokens, total: auth.countTokens(bound), current: payload?.jti ?? null })
 })
 
 app.post('/api/v1/auth/tokens/:jti/revoke', (c) => {

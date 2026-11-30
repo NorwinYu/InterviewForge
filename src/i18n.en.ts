@@ -2725,7 +2725,9 @@ export const enExtra: Record<string, string> = {
 
   '这个页面不存在': 'This page does not exist',
   '地址里的 #{route} 没有对应的页面。可能是链接过期，或者这一版还没有这个功能。': 'There is no page for #{route}. The link may be stale, or this build does not have that screen yet.',
-  '上一页': 'Go back',
+  '上一页': 'Previous page',
+  '下一页': 'Next page',
+  '第 {p} / {n} 页 · 共 {t} 条': 'Page {p} of {n} · {t} total',
 
   '图谱较大：显示 {shown} / {total} 个节点。输入节点 ID 定位可以看更完整的子图。': 'Large graph: showing {shown} of {total} nodes. Focus a node id to see a complete subgraph.',
 
