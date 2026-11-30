@@ -166,6 +166,10 @@ A question that fails to score is marked `unavailable` rather than given a fabri
 
 ## Step 4 · Read the report
 
+![Report](/screenshots/live-report-light-en.png)
+
+<p class="fig-cap">Figure 5 · The report: score, per-question evidence, citation chips, version diff</p>
+
 - **Score**: the mean of per-question scores; unscored questions are listed, not silently counted.
 - **Per question**: evidence must come from your answer text; coding questions add test results and a code review.
 - **Provenance**: every conclusion maps to a call chain; citation chips jump to the provenance console.

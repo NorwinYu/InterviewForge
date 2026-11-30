@@ -773,3 +773,15 @@ body {
   border-color: color-mix(in srgb, var(--vp-c-brand-2) 40%, var(--vp-c-border)) !important;
   box-shadow: 0 20px 40px -30px rgba(79, 70, 229, 0.55);
 }
+
+/* ---------- Caption localization ---------- */
+/* VitePress sets <html lang> per locale; the caption badge and hint follow it. */
+html[lang^='en'] .vp-doc p.fig-cap::before {
+  content: 'Fig';
+  width: auto;
+  min-width: 20px;
+  padding: 0 5px;
+}
+html[lang^='en'] .vp-doc p.fig-cap::after {
+  content: 'Click to enlarge';
+}
