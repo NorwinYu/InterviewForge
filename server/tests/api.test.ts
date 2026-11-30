@@ -2233,6 +2233,23 @@ test('api: the assistant refuses to answer about companies it has no data for', 
   await req(`/api/v1/sessions/${knownId}/purge`, { method: 'DELETE' })
 })
 
+test('api: a reply cut mid-line never reaches the UI as broken markdown', async () => {
+  const { trimIncompleteReply } = await import('../capabilities/assistant')
+
+  // The exact shape from the field: a two-week plan truncated inside a table row.
+  const cut = ['好的，这是两周冲刺计划：', '', '| 时间 | 安排 | 产出 | 检查 |', '| --- | --- | --- | --- |', '| **Day 1（'].join('\n')
+  const trimmed = trimIncompleteReply(cut, 'length')
+  assert.ok(!trimmed.endsWith('| **Day 1（'), 'the dangling table fragment is dropped')
+  assert.ok(trimmed.includes('| 时间 | 安排 | 产出 | 检查 |'), 'complete lines survive')
+
+  // A truncation mid-sentence (finishReason length) loses only the incomplete last line.
+  assert.equal(trimIncompleteReply('第一行\n第二行没写完', 'length'), '第一行')
+  // A finished reply is untouched, even if it happens to mention a pipe.
+  assert.equal(trimIncompleteReply('完整的一行\n| a | b |', 'stop'), '完整的一行\n| a | b |')
+  // Everything cut away leaves nothing, so the route falls back to the grounded reply.
+  assert.equal(trimIncompleteReply('| **Day 1（', 'length'), '')
+})
+
 test('api: profiles cannot read, write or delete each other\'s data', async () => {
   const { runtime } = await import('../runtime')
   const rt = runtime()

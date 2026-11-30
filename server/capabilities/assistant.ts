@@ -8,6 +8,19 @@ export interface AssistantReply {
   cites: string[]
 }
 
+/**
+ * A provider token cap cuts the stream mid-line, and the dangling fragment (e.g. `| **Day 1（`)
+ * reaches the UI as broken markdown. When the model did not finish, or the last line is an
+ * unclosed table row, drop the incomplete tail so only whole lines are returned.
+ */
+export function trimIncompleteReply(text: string, finishReason?: string): string {
+  let lines = text.trimEnd().split('\n')
+  const last = (lines[lines.length - 1] ?? '').trim()
+  const unclosedRow = last.startsWith('|') && !last.endsWith('|')
+  if (unclosedRow || (finishReason && finishReason !== 'stop')) lines = lines.slice(0, -1)
+  return lines.join('\n').trim()
+}
+
 /** Data-grounded assistant: deterministic, no external model required. */
 export function assistantReply(store: ProfileStore, message: string): AssistantReply {
   const sessions = store.listSessions(100) as any[]
