@@ -500,7 +500,12 @@ async function main() {
     const json = hasFlag('--json')
     const file = args[1]
     if (!file) throw new Error('usage: ifg import <file.tar.gz> [--force]')
-    const r = importProfile(rt.system, file, { force: hasFlag('--force') })
+    // Overwriting while a Host holds open connections would let its WAL checkpoint corrupt the
+    // freshly restored files; the UI restore closes the profile first, the CLI cannot.
+    if (hasFlag('--force') && attachedHost()) {
+      throw new Error('Host 正在运行：请先停止 Host（或改用界面「设置 → 恢复」）再 --force 覆盖，否则运行中的连接会损坏恢复后的数据')
+    }
+    const r = importProfile(rt.system, file, { force: hasFlag('--force'), keepCredentials: true })
     if (json) return printJson({ ok: true, id: r.id, overwritten: r.overwritten, name: r.meta.name })
     console.log(`${r.overwritten ? 'restored (overwritten)' : 'imported'} profile ${r.id} · ${r.meta.name}`)
     if (attachedHost()) console.log('⚠️  已连接运行中的 Host：重启 Agent Host 后新数据才会被加载。')
@@ -515,7 +520,7 @@ async function main() {
   verify <sessionId> [v]    校验报告哈希与签名
   verify-file <report.json> 校验离线报告文件
   export                    打包导出当前 Profile（含 PIN，可 import 恢复）
-  import <file.tar.gz>      恢复 Profile（--force 覆盖同名）
+  import <file.tar.gz>      恢复 Profile（--force 覆盖同名数据，保留身份与 PIN）
   profile ls                列出 Profile
 
   kb ls | kb search <q> [--explain] | kb add <path|dir|url> -c <coll>

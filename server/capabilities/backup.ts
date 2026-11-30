@@ -2,7 +2,9 @@ import fs from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
 import { spawnSync } from 'node:child_process'
+import Database from 'better-sqlite3'
 import { profileDir, nowIso } from '../config'
+import { APP_MIGRATIONS } from '../db'
 import type { SystemStore } from '../store/system-store'
 
 /** Metadata embedded in a profile export bundle so `ifg import` can fully restore identity + PIN. */
@@ -42,7 +44,8 @@ function assertNoSymlinks(root: string) {
 
 /**
  * Export a profile's data files (app.db, lineage.db, inbox/) plus its system.db
- * registration row into a self-contained .tar.gz. Caller must checkpoint WAL first.
+ * registration row into a self-contained .tar.gz. The databases are snapshotted with
+ * VACUUM INTO: consistent without a WAL checkpoint, and compacted on the way out.
  */
 export function exportProfile(system: SystemStore, profileId: string, destTgz: string): { file: string; bytes: number; meta: ProfileBundleMeta } {
   const prof = system.getProfile(profileId)
@@ -68,20 +71,63 @@ export function exportProfile(system: SystemStore, profileId: string, destTgz: s
     const dataDir = path.join(stage, 'data')
     fs.mkdirSync(dataDir, { recursive: true })
     for (const entry of fs.readdirSync(dir)) {
-      // Skip WAL/SHM: after a TRUNCATE checkpoint the main db is self-consistent.
+      // Skip WAL/SHM: VACUUM INTO already folds their contents into the snapshot.
       if (entry.endsWith('-wal') || entry.endsWith('-shm')) continue
       const src = path.join(dir, entry)
       const dst = path.join(dataDir, entry)
       // Never follow or preserve symlinks out of the Profile (e.g. an inbox link to ~/.ssh).
       if (fs.lstatSync(src).isSymbolicLink()) continue
-      if (fs.lstatSync(src).isDirectory()) fs.cpSync(src, dst, { recursive: true, filter: (s) => !fs.lstatSync(s).isSymbolicLink() })
-      else fs.copyFileSync(src, dst)
+      if (fs.lstatSync(src).isDirectory()) {
+        fs.cpSync(src, dst, { recursive: true, filter: (s) => !fs.lstatSync(s).isSymbolicLink() })
+      } else if (entry === 'app.db' || entry === 'lineage.db') {
+        const db = new Database(src, { readonly: true, fileMustExist: true })
+        try {
+          db.exec(`VACUUM INTO '${dst.replace(/'/g, "''")}'`)
+        } finally {
+          db.close()
+        }
+      } else {
+        fs.copyFileSync(src, dst)
+      }
     }
     const res = spawnSync('tar', ['-czf', destTgz, '-C', stage, '.'])
     if (res.status !== 0) throw new Error(`tar failed: ${String(res.stderr ?? '').slice(0, 200)}`)
     return { file: destTgz, bytes: fs.statSync(destTgz).size, meta }
   } finally {
     fs.rmSync(stage, { recursive: true, force: true })
+  }
+}
+
+/**
+ * Validate staged databases before they may replace live data: a bundle from a newer build
+ * would silently lose columns this build cannot recreate, and a corrupt file would brick the
+ * profile on next open. Older bundles are fine — migrations run when the profile is opened.
+ */
+function assertBundleDbs(dataDir: string) {
+  const latest = APP_MIGRATIONS[APP_MIGRATIONS.length - 1].version
+  for (const name of ['app.db', 'lineage.db']) {
+    const file = path.join(dataDir, name)
+    if (!fs.existsSync(file)) continue
+    let db: Database.Database | null = null
+    try {
+      db = new Database(file, { readonly: true })
+      const version = Number(db.pragma('user_version', { simple: true }) ?? 0)
+      if (name === 'app.db' && version > latest) {
+        throw Object.assign(
+          new Error(`备份包的 Schema 版本 v${version} 高于当前程序 v${latest}，请先升级 InterviewForge 再恢复`),
+          { status: 400, code: 'bundle_newer' },
+        )
+      }
+      if (db.pragma('quick_check', { simple: true }) !== 'ok') {
+        throw Object.assign(new Error(`备份包里的 ${name} 未通过完整性检查`), { status: 400, code: 'bundle_corrupt' })
+      }
+    } catch (err: any) {
+      if (err?.code === 'bundle_newer' || err?.code === 'bundle_corrupt') throw err
+      // better-sqlite3 opens lazily: "file is not a database" surfaces at the first pragma.
+      throw Object.assign(new Error(`备份包里的 ${name} 不是可读的 SQLite 数据库`), { status: 400, code: 'bundle_corrupt' })
+    } finally {
+      try { db?.close() } catch { /* handle was never usable */ }
+    }
   }
 }
 
@@ -125,15 +171,32 @@ export function importProfile(
       throw new Error(`profile "${id}" already exists — pass --force to overwrite its data and refresh its registration`)
     }
 
-    const target = profileDir(id)
-    fs.mkdirSync(target, { recursive: true })
+    assertBundleDbs(dataDir)
+    // Opening the databases may have left WAL sidecars in the stage; only bundle files may move.
     for (const entry of fs.readdirSync(dataDir)) {
-      const src = path.join(dataDir, entry)
-      const dst = path.join(target, entry)
-      fs.rmSync(dst, { recursive: true, force: true })
-      if (fs.lstatSync(src).isDirectory()) fs.cpSync(src, dst, { recursive: true })
-      else fs.copyFileSync(src, dst)
+      if (entry.endsWith('-wal') || entry.endsWith('-shm')) fs.rmSync(path.join(dataDir, entry), { force: true })
     }
+
+    const target = profileDir(id)
+    const parent = path.dirname(target)
+    fs.mkdirSync(parent, { recursive: true })
+    // Whole-directory swap instead of per-entry rm+copy: a mid-copy failure used to leave the
+    // profile half-old/half-new (and stale -wal files next to a replaced db corrupt it). The
+    // copy lands NEXT TO the target so both renames are same-filesystem and atomic; the old
+    // directory is kept until the swap succeeds, then removed.
+    const incoming = path.join(parent, `.ifg-restore-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`)
+    fs.cpSync(dataDir, incoming, { recursive: true })
+    const hadTarget = fs.existsSync(target)
+    const backup = `${target}.old-${Date.now()}`
+    if (hadTarget) fs.renameSync(target, backup)
+    try {
+      fs.renameSync(incoming, target)
+    } catch (err) {
+      if (hadTarget) fs.renameSync(backup, target)
+      fs.rmSync(incoming, { recursive: true, force: true })
+      throw err
+    }
+    if (hadTarget) fs.rmSync(backup, { recursive: true, force: true })
 
     if (existing) {
       if (opts.keepCredentials) {
