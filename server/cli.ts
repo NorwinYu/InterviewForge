@@ -294,7 +294,15 @@ async function kbCommand() {
   if (sub === 'reindex') {
     const host = attachedHost()
     if (host) {
-      const out = await hostRequest(host, 'POST', '/api/v1/kb/reindex', {})
+      const started = await hostRequest(host, 'POST', '/api/v1/kb/reindex', {})
+      let job = started.job
+      while (job?.status === 'running') {
+        await new Promise((r) => setTimeout(r, 1000))
+        job = (await hostRequest(host, 'GET', '/api/v1/kb/reindex/status')).job
+        if (!job) throw new Error('reindex job lost (server restarted?)')
+      }
+      if (job?.status === 'failed') throw new Error(`reindex failed: ${job.error ?? 'unknown'}`)
+      const out = { chunks: job?.chunks ?? 0, collections: job?.collections ?? 0 }
       if (json) return printJson(out)
       console.log(`(attached) reindexed ${out.chunks} chunks`)
       return

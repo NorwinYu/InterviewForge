@@ -347,6 +347,7 @@ export const enExtra: Record<string, string> = {
   '检索调试': 'Retrieval debug',
   '导入资料': 'Import sources',
   '同步全部': 'Sync all',
+  '重建中 {done}/{total}': 'Rebuilding {done}/{total}',
   '添加来源': 'Add source',
   '来源文件': 'Source files',
   '知识片段': 'Chunks',

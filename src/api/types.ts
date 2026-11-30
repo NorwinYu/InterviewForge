@@ -1142,8 +1142,12 @@ export interface SharedSyncResponse {
 
 export interface SharedReindexResponse {
   ok: boolean
-  chunks: number
-  collections: string[]
+  job: ReindexJob
+}
+
+export interface SharedReindexStatusResponse {
+  ok: boolean
+  job: ReindexJob | null
 }
 
 /** ---------------- ASR, code quota/pool, auth tokens, egress ---------------- */
@@ -1467,10 +1471,25 @@ export interface KbSyncResponse {
   changed: string[]
 }
 
+export interface ReindexJob {
+  status: 'running' | 'success' | 'failed'
+  done: number
+  total: number
+  chunks?: number
+  collections?: number
+  error?: string
+  startedAt: string
+  finishedAt?: string
+}
+
 export interface KbReindexResponse {
   ok: boolean
-  chunks: number
-  collections: number
+  job: ReindexJob
+}
+
+export interface KbReindexStatusResponse {
+  ok: boolean
+  job: ReindexJob | null
 }
 
 export interface KbSharedAuditRow {

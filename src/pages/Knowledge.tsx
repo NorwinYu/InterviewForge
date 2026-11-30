@@ -24,7 +24,7 @@ import { __t, __tf } from '../i18n'
 import { Button, Callout, Chip, Drawer, Field, Modal, Select, Toggle, useToast } from '../components/ui'
 import { useConfirm } from '../components/confirm'
 import { api } from '../api/client'
-import type { KbTopicsResponse, TopicCuratePreview, TopicHierarchyPreview, TopicMergeSuggestion, TopicProposal } from '../api/types'
+import type { KbTopicsResponse, ReindexJob, TopicCuratePreview, TopicHierarchyPreview, TopicMergeSuggestion, TopicProposal } from '../api/types'
 import type { KbSearchHit, KbSource } from '../data/types'
 
 const typeLabels: Record<KbSource['type'], string> = {
@@ -71,6 +71,7 @@ export default function Knowledge() {
   const [webSnaps, setWebSnaps] = useState<any[]>([])
   const [evalResult, setEvalResult] = useState<any>(null)
   const [evalBusy, setEvalBusy] = useState(false)
+  const [reindexJob, setReindexJob] = useState<{ scope: 'private' | 'shared'; id?: string; done: number; total: number } | null>(null)
   const [embed, setEmbed] = useState<any>(null)
   useEffect(() => {
     api.embedInfo().then(setEmbed).catch(() => setEmbed(null))
@@ -319,15 +320,38 @@ export default function Knowledge() {
       toast({ title: '共享目录同步失败', desc: String(err?.message ?? err).slice(0, 140) })
     }
   }
-  const reindexShared = async (c: any) => {
+  const runReindex = async (
+    scope: 'private' | 'shared',
+    id: string | undefined,
+    start: () => Promise<{ job: ReindexJob }>,
+    status: () => Promise<{ job: ReindexJob | null }>,
+    okTitle: string,
+  ) => {
+    if (reindexJob) return
+    setReindexJob({ scope, id, done: 0, total: 0 })
     try {
-      const out = await api.reindexShared(c.id)
+      let job = (await start()).job
+      setReindexJob({ scope, id, done: job.done, total: job.total })
+      while (job.status === 'running') {
+        await new Promise((r) => setTimeout(r, 1000))
+        const next = (await status()).job
+        if (!next) throw new Error('reindex job lost (server restarted?)')
+        job = next
+        setReindexJob({ scope, id, done: job.done, total: job.total })
+      }
+      if (job.status === 'failed') throw new Error(job.error ?? 'unknown error')
       await loadLive()
-      toast({ title: '共享索引已重建', desc: `${out.chunks} 个片段 · FTS5 + 本地向量`, tone: 'ok' })
+      toast({ title: okTitle, desc: `${job.chunks ?? job.total} 个片段 · FTS5 + 本地向量`, tone: 'ok' })
     } catch (err: any) {
       toast({ title: '同步失败', desc: String(err?.message ?? err).slice(0, 140) })
+    } finally {
+      setReindexJob(null)
     }
   }
+  const reindexShared = (c: any) =>
+    runReindex('shared', c.id, () => api.reindexShared(c.id), () => api.reindexSharedStatus(), '共享索引已重建')
+  const reindexAll = () =>
+    runReindex('private', undefined, () => api.reindexKb(), () => api.reindexKbStatus(), '本地索引已重建')
   const openAudit = async (c: any) => {
     setAuditCollection(c)
     setAuditOpen(true)
@@ -685,7 +709,9 @@ export default function Knowledge() {
                         reindexShared(c)
                       }}
                     >
-                      {__t('同步索引')}
+                      {reindexJob?.scope === 'shared' && reindexJob.id === c.id
+                        ? __tf('重建中 {done}/{total}', { done: reindexJob.done, total: reindexJob.total })
+                        : __t('同步索引')}
                     </span>
                     <span
                       className="section-link"
@@ -735,15 +761,10 @@ export default function Knowledge() {
               <Button size="sm" variant="ghost" icon={<Upload size={12} />} onClick={syncInbox}>
                 {__t('同步目录')}
               </Button>
-              <Button size="sm" variant="ghost" icon={<RefreshCw size={12} />} onClick={async () => {
-                  try {
-                    const out = await api.reindexKb()
-                    toast({ title: '本地索引已重建', desc: `${out.chunks} 个片段 · FTS5 + 本地向量`, tone: 'ok' })
-                  } catch (err: any) {
-                    toast({ title: '同步失败', desc: String(err?.message ?? err).slice(0, 140) })
-                  }
-                }}>
-                同步全部
+              <Button size="sm" variant="ghost" icon={<RefreshCw size={12} />} loading={reindexJob?.scope === 'private'} onClick={reindexAll}>
+                {reindexJob?.scope === 'private'
+                  ? __tf('重建中 {done}/{total}', { done: reindexJob.done, total: reindexJob.total })
+                  : __t('同步全部')}
               </Button>
               <Button
                 size="sm"

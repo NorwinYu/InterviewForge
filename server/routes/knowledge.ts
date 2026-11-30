@@ -9,7 +9,7 @@ import { embedTopicNames, hierarchyPreview, proposeHierarchy } from '../capabili
 import { glossaryTerms } from '../capabilities/asr-glossary'
 import { assertBudget } from '../capabilities/budget'
 import { coachQuestionReply } from '../capabilities/coach-chat'
-import { deleteDocument, embedBatch, embeddingIdentity, getChunk, importDocument, inboxDirFor, inboxExcludes, indexEmbeddingDims, indexIsStale, listCollections, listDocumentChunks, listDocuments, reindexKb, searchKb, syncKbInbox } from '../capabilities/kb'
+import { deleteDocument, embedBatch, embeddingIdentity, getChunk, importDocument, inboxDirFor, inboxExcludes, indexEmbeddingDims, indexIsStale, listCollections, listDocumentChunks, listDocuments, reindexJobStatus, searchKb, startReindexJob, syncKbInbox } from '../capabilities/kb'
 import { deleteEvalSet, evaluateRetrieval, getEvalSet, listEvalRuns, listEvalSets, runEvalSet, saveEvalSet } from '../capabilities/kb-eval'
 import { buildHeadingGoldenSet } from '../capabilities/kb-eval-golden'
 import { extractResumeText } from '../capabilities/resume-file'
@@ -574,17 +574,25 @@ app.post('/api/v1/kb/shared/sync', (c) => {
 
 app.post('/api/v1/kb/reindex', (c) => {
   const p = profileOf(c)
-  const out = reindexKb(p.store)
-  p.ledger.flush()
-  return c.json({ ok: true, ...out })
+  return c.json({ ok: true, job: startReindexJob(p.store) })
+})
+
+app.get('/api/v1/kb/reindex/status', (c) => {
+  const p = profileOf(c)
+  return c.json({ ok: true, job: reindexJobStatus(p.store.profileId) })
 })
 
 app.post('/api/v1/kb/shared/reindex', (c) => {
   const p = profileOf(c)
   const collectionId = c.req.query('collection')
-  const out = rt.sharedKb.reindex(p.store.profileId, collectionId || undefined)
-  rt.system.audit(p.store.profileId, 'kb.shared.reindex', collectionId ?? 'all', `${out.chunks} chunks`)
-  return c.json({ ok: true, ...out })
+  const job = rt.sharedKb.startReindex(p.store.profileId, collectionId || undefined)
+  rt.system.audit(p.store.profileId, 'kb.shared.reindex', collectionId ?? 'all', 'started')
+  return c.json({ ok: true, job })
+})
+
+app.get('/api/v1/kb/shared/reindex/status', (c) => {
+  profileOf(c)
+  return c.json({ ok: true, job: rt.sharedKb.reindexStatus() })
 })
 
 app.get('/api/v1/kb/collections/:id/acl', (c) => {

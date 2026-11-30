@@ -6,6 +6,7 @@ import type { ProfileStore } from '../store/profile-store'
 import type { SourceRef } from '../kernel/types'
 import { nowIso, profileDir, shortId } from '../config'
 import { LocalOnnxEmbedder } from './local-embed'
+import { AsyncOnnxEmbedder } from './async-embed'
 import { rerank } from './rerank'
 import { SyncOnnxEmbedder } from './sync-embed'
 
@@ -57,6 +58,7 @@ export function searchText(text: string): string {
 
 let localEmbedder: LocalOnnxEmbedder | null = null
 let syncEmbedder: SyncOnnxEmbedder | null = null
+let asyncEmbedder: AsyncOnnxEmbedder | null = null
 
 /** Synchronous batch embed, when the ONNX embedder is active (the topic hierarchy uses it). */
 export function embedBatch(texts: string[]): Float32Array[] {
@@ -67,6 +69,25 @@ export function embedBatch(texts: string[]): Float32Array[] {
     return texts.map((t) => embed(t))
   }
 }
+
+/**
+ * Non-blocking batch embed for background work (reindex). Runs ONNX in a worker thread and
+ * awaits its reply, so the event loop stays free. LocalOnnxEmbedder's `await session.run()`
+ * still executes the graph on the main thread, and the Atomics bridge blocks it outright.
+ */
+export async function embedBatchAsync(texts: string[]): Promise<Float32Array[]> {
+  if (!texts.length) return []
+  if (asyncEmbedder) {
+    try {
+      const out = await asyncEmbedder.embed(texts)
+      if (out[0]) localDims = out[0].length
+      return out
+    } catch {
+      localFallbacks += 1
+    }
+  }
+  return texts.map((t) => embed(t))
+}
 let localDims = 0
 let localFallbacks = 0
 
@@ -75,6 +96,8 @@ export function activateLocalEmbedding(dir: string) {
   localEmbedder = dir ? new LocalOnnxEmbedder(dir) : null
   syncEmbedder?.close()
   syncEmbedder = dir ? new SyncOnnxEmbedder(dir) : null
+  asyncEmbedder?.close()
+  asyncEmbedder = dir ? new AsyncOnnxEmbedder(dir) : null
   return localEmbedder?.info() ?? null
 }
 
@@ -700,6 +723,97 @@ export function reindexKb(store: ProfileStore) {
   tx()
   recordEmbeddingIndex(store)
   return { chunks: chunks.length, collections: new Set(chunks.map((c) => c.collection_id)).size }
+}
+
+/**
+ * Background rebuild: embeds every chunk through the non-blocking ONNX runtime, then swaps
+ * FTS + vectors in one short transaction. The long embedding phase leaves the event loop free
+ * (SSE, live interviews and other requests keep working) and the old index stays searchable
+ * until the final atomic swap. The synchronous reindexKb above is kept for the CLI and tests.
+ */
+export async function reindexKbAsync(
+  store: ProfileStore,
+  onProgress?: (done: number) => void,
+): Promise<{ chunks: number; collections: number }> {
+  const chunks = store.db.prepare('SELECT * FROM kb_chunks').all() as any[]
+  const update = store.db.prepare('UPDATE kb_chunks SET embedding = ? WHERE id = ?')
+  const insertFts = store.db.prepare('INSERT INTO kb_fts(chunk_id,heading,text) VALUES (?,?,?)')
+  const vectors = new Map<string, Float32Array>()
+  let done = 0
+  if (asyncEmbedder) {
+    try {
+      const ordered = [...chunks].sort((a, b) => String(a.text).length - String(b.text).length)
+      const batchSize = 32
+      for (let i = 0; i < ordered.length; i += batchSize) {
+        const slice = ordered.slice(i, i + batchSize)
+        const out = await embedBatchAsync(slice.map((c) => `${c.heading ?? ''} ${c.text}`))
+        slice.forEach((c, j) => out[j] && vectors.set(c.id, out[j]))
+        done += slice.length
+        onProgress?.(done)
+      }
+    } catch {
+      localFallbacks += 1
+      vectors.clear()
+    }
+  } else {
+    for (const c of chunks) vectors.set(c.id, embed(`${c.heading ?? ''} ${c.text}`))
+    done = chunks.length
+    onProgress?.(done)
+  }
+  const tx = store.db.transaction(() => {
+    store.db.prepare('DELETE FROM kb_fts').run()
+    for (const c of chunks) {
+      const vec = vectors.get(c.id) ?? embed(`${c.heading ?? ''} ${c.text}`)
+      update.run(Buffer.from(vec.buffer), c.id)
+      insertFts.run(c.id, searchText(c.heading ?? ''), searchText(c.text))
+    }
+  })
+  tx()
+  recordEmbeddingIndex(store)
+  return { chunks: chunks.length, collections: new Set(chunks.map((c) => c.collection_id)).size }
+}
+
+/** Progress of an on-demand reindex, polled by the UI the same way model downloads are. */
+export interface ReindexJob {
+  status: 'running' | 'success' | 'failed'
+  done: number
+  total: number
+  chunks?: number
+  collections?: number
+  error?: string
+  startedAt: string
+  finishedAt?: string
+}
+
+const reindexJobs = new Map<string, ReindexJob>()
+
+/** Start (or join) the private-KB rebuild for this Profile; returns immediately. */
+export function startReindexJob(store: ProfileStore): ReindexJob {
+  const existing = reindexJobs.get(store.profileId)
+  if (existing?.status === 'running') return existing
+  const row = store.db.prepare('SELECT COUNT(*) AS n FROM kb_chunks').get() as any
+  const job: ReindexJob = { status: 'running', done: 0, total: Number(row?.n ?? 0), startedAt: nowIso() }
+  reindexJobs.set(store.profileId, job)
+  reindexKbAsync(store, (done) => {
+    job.done = done
+  })
+    .then((out) => {
+      job.status = 'success'
+      job.done = job.total
+      job.chunks = out.chunks
+      job.collections = out.collections
+      job.finishedAt = nowIso()
+    })
+    .catch((err) => {
+      job.status = 'failed'
+      job.error = String((err as Error)?.message ?? err).slice(0, 300)
+      job.finishedAt = nowIso()
+    })
+  return job
+}
+
+export function reindexJobStatus(profileId: string): ReindexJob | null {
+  return reindexJobs.get(profileId) ?? null
 }
 
 

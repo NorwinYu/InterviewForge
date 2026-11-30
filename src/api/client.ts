@@ -90,6 +90,7 @@ import type {
   SharedImportResponse,
   SharedSyncResponse,
   SharedReindexResponse,
+  SharedReindexStatusResponse,
 
   EgressRow,
   ProfileTokenRow,
@@ -129,6 +130,7 @@ import type {
   AssistantChatResponse,
   KbSyncResponse,
   KbReindexResponse,
+  KbReindexStatusResponse,
 } from './types'
 
 const BASE = '/api/v1'
@@ -540,7 +542,9 @@ export const api = {
     request<{ audit: KbSharedAuditRow[] }>(`/kb/audit${collectionId ? `?collection=${collectionId}` : ''}`),
   reindexShared: (collectionId?: string) =>
     request<SharedReindexResponse>(`/kb/shared/reindex${collectionId ? `?collection=${collectionId}` : ''}`, { method: 'POST', body: '{}' }),
+  reindexSharedStatus: () => request<SharedReindexStatusResponse>('/kb/shared/reindex/status'),
   reindexKb: () => request<KbReindexResponse>('/kb/reindex', { method: 'POST', body: '{}' }),
+  reindexKbStatus: () => request<KbReindexStatusResponse>('/kb/reindex/status'),
   analyzeJd: (jd: string, resumeId?: string) =>
     request<{ analysis: JdAnalysis }>('/jd/analyze', { method: 'POST', body: JSON.stringify({ jd, resumeId }) }),
   settingsInbox: () => request<InboxResponse>('/settings/inbox'),

@@ -4,7 +4,7 @@ import path from 'node:path'
 import type { DB } from '../db'
 import { config, nowIso, shortId } from '../config'
 import { lineDiff } from './diff'
-import { cosine, embed, expandQuery, fuseHybrid, matchesGlob, searchText, splitMarkdown, type KbHit } from './kb'
+import { cosine, embed, embedBatchAsync, expandQuery, fuseHybrid, matchesGlob, searchText, splitMarkdown, type KbHit, type ReindexJob } from './kb'
 
 export type SharedPermission = 'use' | 'edit' | 'admin'
 
@@ -71,12 +71,16 @@ export class SharedKbService {
 
 
 
-  reindex(actor: string, collectionId?: string) {
-    if (collectionId) {
-      if (this.permission(actor, collectionId) !== 'admin') throw Object.assign(new Error('admin permission required'), { status: 403 })
-    }
+  private reindexScope(actor: string, collectionId?: string): string[] {
+    if (collectionId && this.permission(actor, collectionId) !== 'admin')
+      throw Object.assign(new Error('admin permission required'), { status: 403 })
     const allowed = collectionId ? [collectionId] : this.listFor(actor).filter((c) => c.permission === 'admin').map((c) => c.id)
     if (!allowed.length) throw Object.assign(new Error('no shared collections to reindex'), { status: 403 })
+    return allowed
+  }
+
+  reindex(actor: string, collectionId?: string) {
+    const allowed = this.reindexScope(actor, collectionId)
     const placeholders = allowed.map(() => '?').join(',')
     const chunks = this.db.prepare(`SELECT * FROM shared_chunks WHERE collection_id IN (${placeholders})`).all(...allowed) as any[]
     const update = this.db.prepare('UPDATE shared_chunks SET embedding = ? WHERE id = ?')
@@ -91,6 +95,69 @@ export class SharedKbService {
     tx()
     this.audit(actor, 'reindex', collectionId ?? 'all', `${chunks.length} chunks`, 'FTS + embeddings rebuilt')
     return { chunks: chunks.length, collections: allowed }
+  }
+
+  /** Background rebuild via the non-blocking ONNX runtime; old index stays searchable until the swap. */
+  async reindexAsync(actor: string, collectionId?: string, onProgress?: (done: number) => void) {
+    const allowed = this.reindexScope(actor, collectionId)
+    const placeholders = allowed.map(() => '?').join(',')
+    const chunks = this.db.prepare(`SELECT * FROM shared_chunks WHERE collection_id IN (${placeholders})`).all(...allowed) as any[]
+    const update = this.db.prepare('UPDATE shared_chunks SET embedding = ? WHERE id = ?')
+    const insertFts = this.db.prepare('INSERT INTO shared_fts(chunk_id,heading,text) VALUES (?,?,?)')
+    const vectors = new Map<string, Float32Array>()
+    const ordered = [...chunks].sort((a, b) => String(a.text).length - String(b.text).length)
+    const batchSize = 32
+    let done = 0
+    for (let i = 0; i < ordered.length; i += batchSize) {
+      const slice = ordered.slice(i, i + batchSize)
+      const out = await embedBatchAsync(slice.map((c) => `${c.heading ?? ''} ${c.text}`))
+      slice.forEach((c, j) => out[j] && vectors.set(c.id, out[j]))
+      done += slice.length
+      onProgress?.(done)
+    }
+    const tx = this.db.transaction(() => {
+      for (const c of chunks) {
+        this.db.prepare('DELETE FROM shared_fts WHERE chunk_id = ?').run(c.id)
+        const vec = vectors.get(c.id) ?? embed(`${c.heading ?? ''} ${c.text}`)
+        update.run(Buffer.from(vec.buffer), c.id)
+        insertFts.run(c.id, searchText(c.heading ?? ''), searchText(c.text))
+      }
+    })
+    tx()
+    this.audit(actor, 'reindex', collectionId ?? 'all', `${chunks.length} chunks`, 'FTS + embeddings rebuilt (background)')
+    return { chunks: chunks.length, collections: allowed }
+  }
+
+  private reindexJob: ReindexJob | null = null
+
+  /** Start (or join) the shared-KB rebuild; permission is checked synchronously, work runs in background. */
+  startReindex(actor: string, collectionId?: string): ReindexJob {
+    const allowed = this.reindexScope(actor, collectionId)
+    if (this.reindexJob?.status === 'running') return this.reindexJob
+    const placeholders = allowed.map(() => '?').join(',')
+    const row = this.db.prepare(`SELECT COUNT(*) AS n FROM shared_chunks WHERE collection_id IN (${placeholders})`).get(...allowed) as any
+    const job: ReindexJob = { status: 'running', done: 0, total: Number(row?.n ?? 0), startedAt: nowIso() }
+    this.reindexJob = job
+    this.reindexAsync(actor, collectionId, (done) => {
+      job.done = done
+    })
+      .then((out) => {
+        job.status = 'success'
+        job.done = job.total
+        job.chunks = out.chunks
+        job.collections = out.collections.length
+        job.finishedAt = nowIso()
+      })
+      .catch((err) => {
+        job.status = 'failed'
+        job.error = String((err as Error)?.message ?? err).slice(0, 300)
+        job.finishedAt = nowIso()
+      })
+    return job
+  }
+
+  reindexStatus(): ReindexJob | null {
+    return this.reindexJob
   }
 
 

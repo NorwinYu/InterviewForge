@@ -135,6 +135,8 @@ parentPort.on('message', async (msg) => {
     flag[2] = texts.length
     flag[0] = 1
     Atomics.notify(flag, 0)
+    // Async callers await this message instead of Atomics.wait, so the main thread stays free.
+    parentPort.postMessage({ dims, count: texts.length })
   } catch (err) {
     out[0] = -1
     flag[3] = 1
