@@ -232,7 +232,7 @@ bge   ：top1 4/8 · top5 5/8
 哈希  ：top1 5/8 · top5 5/8
 ```
 
-在这批查询上 bge **没有明显优势**。原因：语料仍是中文技术文档，查询里的「缓存/上下文/幂等」等词与正文高度重合，哈希的字符特征已足够；且 bge-small 是 8 层小模型。要看到差距，需要更长的文档、更抽象的改写，以及更大的模型（bge-base / bge-m3）。
+在这批查询上 bge **没有明显优势**。原因：语料仍是中文技术文档，查询里的「缓存/上下文/幂等」等词与正文高度重合，哈希的字符特征已足够；且 bge-small 是 8 层小模型。更大的模型（bge-base）已实测：产品路径无 recall 收益、重建约 6 倍耗时，见 `RESEARCH.md` §1.4。
 
 **现在的状态（本机已实测装好）**：`bge-small-zh-v1.5` 已通过「推荐模型」下载、启用并重建索引：
 
@@ -262,7 +262,7 @@ ifg kb reindex  → 15 个片段，1.2 秒
 - 池化：bge 用 **CLS**（首 token），其它模型用 mean pooling；随后 L2 归一化
 - 同步桥：`onnxruntime-node` 只有异步 API，而 KB 的导入/检索是同步函数，因此用一个 Worker + `SharedArrayBuffer` + `Atomics.wait` 做同步调用；模型只加载一次
 - 成本：每片段 512×4B=2 KB；单条编码在 M 系列芯片约 5–20 ms
-- 限制：当前按片段逐条编码，几千片段的重建会慢一些（可后续加批处理）
+- 重建索引按长度排序后 32 条一批编码（比逐条快约 10 倍）；更大的模型重建与检索耗时相应增加
 
 **如果网络一直不好**：可以手动把 `model_quantized.onnx` 与 `tokenizer.json` 放进任意目录，在管理后台设 `embeddingModelDir` 指向它，再 `ifg kb reindex`。
 
@@ -273,6 +273,7 @@ ifg kb reindex  → 15 个片段，1.2 秒
 | 条目 | 大小 | 安装后 |
 | --- | --- | --- |
 | bge-small-zh-v1.5 · ONNX | ≈25 MB | 自动设为 `embeddingModelDir`（需重建索引） |
+| bge-base-zh-v1.5 · ONNX | ≈98 MB | 同上；768 维，本机基准产品路径无 recall 收益、重建约 6 倍耗时（见 RESEARCH.md §1.4） |
 
 - 目前清单只保留向量模型；ASR 已统一走 DeepSeek
 - HuggingFace 不可达时会自动改用 `hf-mirror.com` 重试一次
@@ -289,7 +290,7 @@ ifg kb reindex  → 15 个片段，1.2 秒
 
 ### 4.5b 备份 / 恢复、权限与导出
 
-- **备份闭环**：`ifg export` 打包当前 Profile（`app.db`、`lineage.db`、`inbox/` 与 `profile.json` 里的身份和 PIN 校验值）；`ifg import <file.tar.gz>` 恢复，`--force` 覆盖同名。导入后需重启 Host。
+- **备份闭环**：`ifg export` 打包当前 Profile（`app.db`、`lineage.db`、`inbox/` 与 `profile.json` 里的身份和 PIN 校验值）；`ifg import <file.tar.gz>` 恢复，`--force` 覆盖同名数据但**保留既有身份与 PIN**（Host 运行时禁止 CLI --force，改用界面恢复）。导入前先校验备份包的 Schema 版本与完整性（高于当前程序或损坏直接拒绝），然后整目录原子替换——中途失败不会留下半新半旧的 Profile。导入后需重启 Host。
 - **备份包里没有的东西（有意为之）**：
   - `keys/master.key` —— 本机密钥文件。换机器后 Host 会**自动生成新的令牌签名密钥**并让旧设备令牌失效（数据不受影响，重新用 PIN 解锁即可）。
   - 供应商 API Key —— 保存在本机密钥环 / `keys/` 下，跟着数据走会变成「备份即泄露凭据」。换机器后需要重新填写。
@@ -343,7 +344,7 @@ ifg kb reindex  → 15 个片段，1.2 秒
 
 | 语言 | 支持模式 | 运行方式 |
 | --- | --- | --- |
-| Python | function / class / stdin | Pyodide worker（沙箱、可超时终止） |
+| Python | function / class / stdin | Pyodide 沙箱子进程（可超时终止） |
 | JavaScript | function / class / stdin | `node` 子进程（函数/类模式生成 JS harness） |
 | C++ | stdin | `g++ -O2 -std=c++17` 编译后运行 |
 | Java | stdin | `javac` + `java Main` |
@@ -364,7 +365,7 @@ C++/Java 只支持 ACM 标准输入输出模式（函数/类题型需要语言�
 - 题目由 `CodingSpec` 承载（`mode` / `signature` / `starter` / `tests[{input,args,expected,hidden}]`）。
 - Mock 模式确定性出题：内置「两数之和」（function，4 用例，含 1 隐藏）与「区间求和」（stdin/ACM，3 用例，含 1 隐藏）。
 - 真实模型出题：question-smith 的 prompt 要求输出 `coding` 字段；**若模型只给题干不给可运行 spec，引擎自动回退到内置题库**，保证每道 coding 题都能跑。
-- 执行沙箱：Pyodide worker（512MB 堆、预热池）→ 进程内 Pyodide → `python3 -I` 子进程；配额 30 次/5 分钟、并发 2。
+- 执行沙箱：Pyodide 沙箱子进程（512MB 堆、预热池）→ `python3 -I` 子进程（进程内 Pyodide 仅在 spawn 失败且 `IFG_PYODIDE_INPROCESS=1` 时）；配额 30 次/5 分钟、并发 2。
 - 判分：`state.codeRuns` 记录每次运行；judge 拿到最后一次 `codeRun`、`codeAttempts`（运行次数）与 `codeHistory`（最近 5 次结果），并写入 `objective{testsPassed,testsTotal}`；prompt 要求把「多次失败后修好」作为排错能力的正面证据。
 - 编辑器就是纯文本 textarea（**不做语法高亮/自动缩进**，保持手撕现场感）；代码**按「题目 × 语言」分别保存**，切题/切语言/切 tab 都不丢、不串；面板下方显示最近几次运行的结果（`3/4 · 4/4`）。
 - Judge 任务还带 `question.coding{language,mode,timeLimitMs,testCount,hiddenCount,hasStress}`，`hasStress` 为真时要求重点判断复杂度是否达标。
@@ -385,7 +386,7 @@ C++/Java 的 ACM 解在 10 万级压力用例上同样通过（C++ 2.9s / Java 1
 **判分是 LLM 的，不是只看用例**：judge 同时拿到代码与运行结果，prompt 要求额外输出 `codeReview{verdict,style,approach,edgeCases,issues}` 与一句话 `review`，评估命名、结构、复杂度、边界与可维护性；用例通过数只是客观证据之一。实测一场 4/4 通过的解答，judge 给出 86 分并指出「缺少类型注解、`return []` 语义不自明、口述过简」等风格问题。
 
 **超时保护**：所有代码执行路径都有硬超时，防止死循环拖垮宿主——
-- 默认走 Pyodide **worker**：超时后 `worker.terminate()` 直接杀线程（实测 1.5s 限制在 ~1.5s 内返回 `timeout`）
+- 默认走 Pyodide **沙箱子进程**：超时后连进程组一起 SIGKILL（实测 1.5s 限制在 ~1.5s 内返回 `timeout`）。子进程同时套 seatbelt + 环境清洗——此前它是宿主内的 worker 线程，Pyodide 的 `js` bridge 能读宿主全部环境变量与文件（`js.process.getBuiltinModule('fs')`），现已封死并有回归测试
 - 子进程兜底：`spawnSync` 的 `timeout` 生效
 - **进程内 Pyodide 不再作为默认兜底**：`while True: pass` 无法被 `setInterruptBuffer` 中断（实测会阻塞事件循环），因此改为仅在 `IFG_PYODIDE_INPROCESS=1` 时显式开启
 
@@ -437,7 +438,7 @@ ifg lineage gc --days 30
 
 ## 5. 已验证
 
-- `pnpm verify`：14 道门禁全绿（后端测试 255 项、前端单测 14 项、eval 30/30、构建通过）
+- `pnpm verify`：14 道门禁全绿（后端测试 271 项、前端单测 14 项、eval 30/30、构建通过）
 - `pnpm e2e`：10 项浏览器检查
 - 真实 DeepSeek 会话：题干、评分（88 分）、维度与改进建议均来自模型；调用链 17 次，单次 0.6–3.6s
 - 报告哈希与 HMAC 校验：`VALID`

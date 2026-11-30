@@ -31,7 +31,7 @@ Agent Host (Hono :8787)
 | **OCR** | `egress` | `/ocr`；简历/知识库导入自动调用 | DeepSeek `/v1/tools/ocr`（分页）；无 Key 回退 `IFG_OCR_CMD` |
 | **图像理解** | `egress`、`events(vision.analyzed)` | `/vision/analyze` | DeepSeek vision；识图结果可插入作答 |
 | **语音** | `settings.tts.*` `settings.asr.*` `recordings` | `/tts` `/asr/transcribe` `/asr/bench` | TTS/ASR 都只走 DeepSeek；无 Key 明确报错，不回退假文本 |
-| **代码** | `tool_calls`（结果）+ 事件 | `/code/run` `/code/quota` `/code/pool` | 沙箱：只继承 PATH/LANG/TMPDIR，HOME 指向临时目录，超时与输出上限硬编码；Pyodide Worker 512MB |
+| **代码** | `tool_calls`（结果）+ 事件 | `/code/run` `/code/quota` `/code/pool` | 沙箱：只继承 PATH/LANG/TMPDIR，HOME 指向临时目录，超时与输出上限硬编码；Pyodide 跑在沙箱子进程里（512MB，js bridge 碰不到宿主） |
 | **记忆 / 复习** | `memory_blocks` `facts` `episodes` `reflections` `learner_kp` `review_queue/log` `kp_snapshots` | `/memory*` `/review/wrong-book` `/heatmap` | 会后沉淀；间隔重复；错题本；问教练 |
 | **联网** | `web_snapshots` `egress` | `/kb/web/snapshots`、工具 `web.search` / `web.fetch` | DeepSeek Search/Fetch；Kernel 按 `webTiming` 强制放行/拒绝 |
 | **溯源** | `lineage.db`: `calls` `claims` `nodes` `edges` `payloads` | `/lineage/*` | outbox → 投影；SAW/PRODUCED/CITES；引用校验；每条结论可回到原文 |
@@ -45,7 +45,7 @@ Agent Host (Hono :8787)
 
 ```text
 server/
-  api.ts           962 行 · 中间件、错误映射、健康检查、Profile 与 MCP 入口、挂载各路由
+  api.ts           970 行 · 中间件、错误映射、健康检查、Profile 与 MCP 入口、挂载各路由
   http.ts         192 行 · 共享依赖：runtime、token 签发、profileOf、sessionDto、readJson
   routes/
     sessions.ts     783 行 · 开始/作答/提示/暂停/代码/评分/报告/导出
@@ -55,7 +55,7 @@ server/
     provenance.ts  195 行 · 调用链、引用、谱系图、导出的脱敏 JSON
     memory.ts      201 行 · 记忆块、事实、反思、复习、简历
   interview/
-    engine.ts       1458 行 · 会话状态机、逐题评分、结束与重评、暂停/继续、代码运行
+    engine.ts       1518 行 · 会话状态机、逐题评分、结束与重评、暂停/继续、代码运行
     scoring.ts             · 逐题评分的唯一入口（面板、修复、失败标 unavailable）
     report-builder.ts 92 行 · 报告的唯一组装点（首评与重评共用，签名前先装满派生字段）
   capabilities/
@@ -64,7 +64,7 @@ server/
     resume-structure.ts    · PDF 简历的模型结构化（失败不影响导入）
 ```
 
-拆分前 `api.ts` 是 2962 行。每个路由模块只依赖 `http.ts`，没有互相引用；`register*(app)` 在 `api.ts` 里按顺序挂载，路由行为与拆分前逐条一致（255 项测试覆盖）。
+拆分前 `api.ts` 是 2962 行。每个路由模块只依赖 `http.ts`，没有互相引用；`register*(app)` 在 `api.ts` 里按顺序挂载，路由行为与拆分前逐条一致（271 项测试覆盖）。
 
 ## 4. 会话生命周期（当前实现）
 

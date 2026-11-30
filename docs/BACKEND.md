@@ -303,7 +303,7 @@ curl -s "http://127.0.0.1:8787/api/v1/sessions/$SID/report" | jq '.report | {sco
 | Report history | `report_versions` stores every report; judge + coach can re-score without touching the event log, and `versions/compare` returns score/type/dimension/question/key-point diffs plus a deterministic change summary, model and citation coverage |
 | §6.1 ACL | shared collections with `use`/`edit`/`admin`, immediate revocation, ownership transfer, audit + CSV export |
 | §6.1 Retrieval eval | `POST /kb/eval`, `/kb/eval/sets`, `ifg kb eval` (recall@k / MRR / hit-rate) with persisted golden sets |
-| §6.5 Code runtime | Pyodide worker (512 MB cap, hard timeout), warm worker pool, per-Profile quota (`/code/quota`) |
+| §6.5 Code runtime | Pyodide sandboxed child process (512 MB cap, hard timeout), warm pool, per-Profile quota (`/code/quota`) |
 | §6.6–6.8 Voice | local/OpenAI ASR adapters, deterministic term correction + glossary, CER/term/latency bench, macOS `say` / command TTS |
 | §6.14 Locale | session `locale` flows to skills (`i18n/<locale>.md`), rubric labels, prompt task and the mock question/report banks |
 | §6.15 Models | resumable downloads, checksum install, `POST /models/:id/activate` wiring ONNX embeddings or an ASR `run.sh` |
@@ -322,7 +322,7 @@ curl -s "http://127.0.0.1:8787/api/v1/sessions/$SID/report" | jq '.report | {sco
 | Area | Status | Notes |
 | --- | --- | --- |
 | Local ASR | removed | Voice is DeepSeek `/v1/tools/asr` only (same key as chat); `asrCommand`/whisper gone |
-| Embeddings | real but small | `bge-small-zh-v1.5` ONNX (512d) installed; reindex 1147 chunks ≈ 53s; no bge-base/m3 |
+| Embeddings | real but small | `bge-small-zh-v1.5` ONNX (512d) installed; reindex 1147 chunks ≈ 53s; catalog also offers `bge-base-zh-v1.5` (768d, ≈98 MB) |
 | Rerank | fallback only | lexical overlap unless `IFG_RERANK_CMD` is set |
 | OCR | real, opt-in | DeepSeek `/v1/tools/ocr` (default off; per-import toggle) + `IFG_OCR_CMD` fallback |
 | TTS | real | DeepSeek `/v1/tools/tts` on click, first-use cost prompt; macOS `say` only as no-key fallback |
@@ -332,11 +332,11 @@ curl -s "http://127.0.0.1:8787/api/v1/sessions/$SID/report" | jq '.report | {sco
 | Judge panel | full | `services.judgePanel` 1–3 with median scoring and a UI toggle in new-interview |
 | PDF export | server-side | `/report.html` + `/report.pdf` (headless Chromium), plus browser print |
 | Rate limiting | basic | `fetchWithRetry` backoff + per-provider token bucket (`IFG_PROVIDER_QPS`, default 20/s); PIN unlock locks after 5 misses |
-| Import/restore | full | `ifg export` (tar.gz, embeds PIN) + `ifg import` (--force) round-trip |
+| Import/restore | full | `ifg export` (tar.gz, embeds PIN) + `ifg import` (--force, keeps existing role/PIN) round-trip; bundles are schema-version + integrity checked before any file moves, and the profile directory is swapped atomically (old dir kept until the swap succeeds) |
 | Coding runtime | python/js/cpp/java | all four: function / class / stdin; stress cases for complexity; non-unique answers validated semantically (`two_sum`) |
 | Multi-Profile identity | reconciled | shell re-reads the live Profile row on mount (rename/onboarding reflected after reload) |
 | Cost/concurrency at scale | untested | single-user local deployment so far |
-| Sandbox | worker + caps | Pyodide worker, 512 MB, timeout, quota, warm pool — not a hardened multi-tenant sandbox |
+| Sandbox | child process + caps | Pyodide sandboxed child process, 512 MB, timeout, quota, warm pool — not a hardened multi-tenant sandbox |
 | MCP | HTTP + stdio | long-lived stdio sessions, no stdio multiplexing across servers |
 
 ## 6. Next steps
