@@ -506,7 +506,9 @@ export function searchKb(
   // A real embedder (onnx/command) earns the hybrid fusion; the hashed fallback does not.
   // `vectorOnly` is the eval harness asking for the raw vector leg, so it always runs.
   const identity = embeddingIdentity()
-  const vectorOn = opts.vectorOnly || identity.kind !== 'hashed'
+  // A stale index holds vectors from a different model: comparing them against fresh query
+  // vectors is noise, so the vector leg stands down until the KB is reindexed.
+  const vectorOn = opts.vectorOnly || (identity.kind !== 'hashed' && !indexIsStale(store))
 
   const pool = allChunks(store, opts.collectionIds)
   const byId = new Map(pool.map((c) => [c.id, c]))

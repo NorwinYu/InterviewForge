@@ -12,7 +12,7 @@ import type {
   SessionState,
   SourceRef,
 } from '../kernel/types'
-import { nowIso, shortId } from '../config'
+import { nowIso, shortId, envNum } from '../config'
 
 /** Run async tasks with a bounded number in flight, preserving result order. */
 async function runPool<T>(tasks: (() => Promise<T>)[], concurrency: number): Promise<T[]> {
@@ -153,7 +153,7 @@ export class InterviewEngine {
     // A cap across sessions, not just within one: each running session can spend money and
     // hold a provider request open, so fan-out needs a ceiling that per-session locking
     // cannot express.
-    const cap = Number(process.env.IFG_MAX_CONCURRENT_SESSIONS ?? 4)
+    const cap = envNum('IFG_MAX_CONCURRENT_SESSIONS', 4)
     if (Number.isFinite(cap) && cap > 0 && this.busy.size >= cap) {
       throw Object.assign(
         new Error(`同时进行的面试已达上限（${cap} 场）。等其中一场完成后再开始，或调高 IFG_MAX_CONCURRENT_SESSIONS。`),
@@ -275,6 +275,25 @@ export class InterviewEngine {
       }
       // Judging / coaching / consolidating: the scores are already stored, so the report can
       // be rebuilt from them. Ending again would re-run the judge, so just settle the phase.
+      // But if the report never landed (crash mid-judge), marking the session ended leaves
+      // the UI waiting on a report that does not exist — pause it so the candidate can
+      // resume and end again, which rebuilds the report from the stored scores.
+      if (!state.report) {
+        state.phase = 'paused'
+        state.pauseReason = 'recovered'
+        state.pausedAt = nowIso()
+        state.notes = [...(state.notes ?? []), `host restarted during ${phase}; resume and end to rebuild the report`]
+        this.store.setSessionState(row.id, state)
+        this.store.updateSession(row.id, { status: 'paused', phase: 'paused' })
+        this.store.appendEvent({
+          sessionId: row.id,
+          audience: 'candidate',
+          type: 'SessionRecovered',
+          data: { from: phase, message: 'Host 在评分阶段重启，本场已暂停；继续后重新结束即可生成报告。' },
+        })
+        paused += 1
+        continue
+      }
       state.phase = 'ended'
       this.store.setSessionState(row.id, state)
       this.store.updateSession(row.id, { status: 'completed' })
@@ -422,7 +441,7 @@ export class InterviewEngine {
     // topics were chosen by hand, so that case skips it entirely; otherwise it gets a deadline
     // and the deterministic plan below takes over.
     const curated = Boolean(config.focusKps?.length)
-    const planDeadlineMs = Math.max(4_000, Number(process.env.IFG_PLAN_DEADLINE_MS ?? 12_000))
+    const planDeadlineMs = Math.max(4_000, envNum('IFG_PLAN_DEADLINE_MS', 12_000))
     let planResult: { json?: unknown } = { json: null }
     if (curated) {
       this.kernel.cancel(planRun.runId)
@@ -530,12 +549,53 @@ export class InterviewEngine {
     // sitting on 0 for the whole run.
     state.prepare = { done: 0, total: plan.items.length, startedAt: nowIso() }
     this.store.setSessionState(sessionId, state)
+    const countersBefore = { ...state.counters }
     const first = await this.generateQuestions(sessionId, state, config, plan, [{ item: plan.items[0], i: 0 }])
     state.questions = first
     state.prepare.done = 1
     state.updatedAt = nowIso()
-    this.store.setSessionState(sessionId, state)
-    this.store.updateSession(sessionId, { state, status: 'active', phase: 'round' })
+    // The persisted phase is already `round` while the first question generates, so the
+    // candidate can pause or end mid-generation. Commit under the session lock and adopt the
+    // live phase instead of resurrecting a paused/ended session with a whole-state write.
+    const spent = {
+      steps: state.counters.steps - countersBefore.steps,
+      toolCalls: state.counters.toolCalls - countersBefore.toolCalls,
+      tokens: state.counters.tokens - countersBefore.tokens,
+      costUsd: state.counters.costUsd - countersBefore.costUsd,
+    }
+    let interrupted = false
+    await this.withSessionLock(sessionId, '首题就绪', () => {
+      const row = this.store.getSession(sessionId)
+      if (!row) return
+      const live = JSON.parse(row.state) as SessionState
+      if (live.phase === 'paused' || live.phase === 'ended') {
+        interrupted = true
+        live.plan = plan
+        live.questions = first
+        live.counters = {
+          steps: Math.max(state.counters.steps, live.counters.steps + spent.steps),
+          toolCalls: Math.max(state.counters.toolCalls, live.counters.toolCalls + spent.toolCalls),
+          tokens: Math.max(state.counters.tokens, live.counters.tokens + spent.tokens),
+          costUsd: Math.max(state.counters.costUsd, live.counters.costUsd + spent.costUsd),
+        }
+        if (live.phase === 'paused') live.prepare = state.prepare
+        else delete live.prepare
+        live.updatedAt = nowIso()
+        this.store.updateSession(sessionId, { state: live })
+        state.phase = live.phase
+        state.counters = live.counters
+        if (live.phase === 'ended') state.report = live.report
+        return
+      }
+      this.store.setSessionState(sessionId, state)
+      this.store.updateSession(sessionId, { state, status: 'active', phase: 'round' })
+    })
+    if (interrupted) {
+      if (state.phase === 'paused' && plan.items.length > 1) {
+        void this.prepareRemaining(sessionId, config, plan).catch((err) => softError('engine.prepareRemaining', err))
+      }
+      return { sessionId, state, firstQuestion: first[0], plan }
+    }
     const asked = await this.askCurrent(sessionId, state, { first: true })
     if (plan.items.length > 1) {
       void this.prepareRemaining(sessionId, config, plan).catch((err) => softError('engine.prepareRemaining', err))
@@ -552,7 +612,7 @@ export class InterviewEngine {
    */
   private async prepareRemaining(sessionId: string, config: SessionConfig, plan: InterviewPlan) {
     const pending = plan.items.slice(1).map((item, offset) => ({ item, i: offset + 1 }))
-    const batchSize = Math.max(1, Number(process.env.IFG_PREPARE_CONCURRENCY ?? 3))
+    const batchSize = Math.max(1, envNum('IFG_PREPARE_CONCURRENCY', 3))
     for (let cursor = 0; cursor < pending.length; cursor += batchSize) {
       if (this.disposed) return
       const batch = pending.slice(cursor, cursor + batchSize)
@@ -631,8 +691,8 @@ export class InterviewEngine {
     plan: InterviewPlan,
     items: { item: InterviewPlan['items'][number]; i: number }[],
   ): Promise<Question[]> {
-    const genConcurrency = Math.max(1, Number(process.env.IFG_PREPARE_CONCURRENCY ?? 3))
-    const perQuestionMs = Math.max(30_000, Number(process.env.IFG_PREPARE_QUESTION_TIMEOUT_MS ?? 240_000))
+    const genConcurrency = Math.max(1, envNum('IFG_PREPARE_CONCURRENCY', 3))
+    const perQuestionMs = Math.max(30_000, envNum('IFG_PREPARE_QUESTION_TIMEOUT_MS', 240_000))
     const generated = await runPool(
       items.map(({ item, i }) => async () => {
       const run = await this.kernel.start({
@@ -908,7 +968,7 @@ export class InterviewEngine {
   async answer(sessionId: string, input: { text: string; inputMode?: 'text' | 'voice'; rawTranscript?: string; durationSec?: number; questionId?: string }) {
     // Each step is bounded, but an answer runs several of them (analyst, judge, coach, follow-up).
     // When the provider stalled, a single answer sat for 30+ minutes with the client waiting.
-    const deadlineMs = Math.max(20_000, Number(process.env.IFG_ANSWER_TIMEOUT_MS ?? 180_000))
+    const deadlineMs = Math.max(20_000, envNum('IFG_ANSWER_TIMEOUT_MS', 180_000))
     let timer: NodeJS.Timeout | undefined
     const deadline = new Promise<never>((_resolve, reject) => {
       timer = setTimeout(

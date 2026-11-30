@@ -115,6 +115,14 @@ export class Runtime {
   closeProfile(id: string) {
     const rt = this.profiles.get(id)
     if (rt) {
+      // Stop background work before the connections die: an in-flight judge landing after a
+      // restore/delete would write into the swapped database or throw into a dead store.
+      try {
+        rt.engine.dispose()
+        rt.kernel.cancelAll('profile closed')
+      } catch (err) {
+        softError('runtime.closeProfile.stop', err)
+      }
       try {
         rt.ledger.flush()
         closeDbs(rt.store.db, rt.store.lineage)

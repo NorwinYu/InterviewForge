@@ -15,7 +15,7 @@ import { ProvenanceLedger } from './provenance'
 import { HookBus } from './hooks'
 import { ProviderGateway } from '../providers/gateway'
 import { costOf } from './cost'
-import { nowIso } from '../config'
+import { nowIso, envNum } from '../config'
 import type { SessionState } from './types'
 
 export interface RunResult {
@@ -154,7 +154,7 @@ export class AgentKernel {
         const started = Date.now()
         // A legitimate step with a large context can take well over a minute; 60 s aborted real
         // question generation and killed the whole preparation.
-        const stepTimeoutMs = Number(process.env.IFG_STEP_TIMEOUT_MS ?? 180_000)
+        const stepTimeoutMs = envNum('IFG_STEP_TIMEOUT_MS', 180_000)
         const stepSignal = typeof AbortSignal.any === 'function' ? AbortSignal.any([signal, AbortSignal.timeout(stepTimeoutMs)]) : signal
         // One event per token produces thousands of rows per run (measured: ~6k for a
         // single session). Coalesce into ~120 ms batches: same information, ~50x fewer rows.
@@ -214,8 +214,6 @@ export class AgentKernel {
         state.counters.tokens += gatewayResult.usage.input + gatewayResult.usage.output
         state.counters.costUsd += cost
         state.counters.steps += 1
-        // Enforce the Profile budget at the moment money is spent, not at the next request.
-        this.deps.guardBudget?.(cost)
         store.batch(() => {
         store.recordUsage({
           sessionId,
@@ -265,6 +263,10 @@ export class AgentKernel {
 
         store.saveCheckpoint(runId, store.lastEventSeq(sessionId), { state, messages: assembled.messages, toolMessages, step, text })
         })  // one commit per step
+
+        // Enforce the budget AFTER the cost is booked: throwing before recordUsage dropped the
+        // exceeding call from the usage table, so the guard only ever saw spend one call late.
+        this.deps.guardBudget?.(cost)
 
         if (gatewayResult.toolCalls.length === 0) {
           if (def.streamText) {
@@ -388,7 +390,6 @@ export class AgentKernel {
             state.counters.tokens += final.usage.input + final.usage.output
             state.counters.costUsd += cost
             state.counters.steps += 1
-            this.deps.guardBudget?.(cost)
             ledger.recordCall({
               sessionId,
               runId,
@@ -417,6 +418,7 @@ export class AgentKernel {
               cacheMiss: final.usage.cacheMiss,
               cost,
             })
+            this.deps.guardBudget?.(cost)
             store.appendEvent({ sessionId, runId, audience: 'debug', type: 'step.finished', data: { step: step + 1, agent: def.id, forcedFinal: true } })
           }
         } catch (err: any) {
@@ -443,14 +445,20 @@ export class AgentKernel {
       store.finishRun(runId, { status: 'finished', steps: step, output: { text } })
     } catch (err: any) {
       const aborted = signal.aborted
-      store.appendEvent({
-        sessionId,
-        runId,
-        audience: 'debug',
-        type: 'error',
-        data: { code: aborted ? 'aborted' : 'agent_error', message: String(err?.message ?? err).slice(0, 500), retryable: false },
-      })
-      store.finishRun(runId, { status: aborted ? 'interrupted' : 'failed', error: String(err?.message ?? err), steps: step })
+      // The Profile may have been closed under us (delete/restore cancels every run): a
+      // write into the dead store must not mask the original error or leak the active entry.
+      try {
+        store.appendEvent({
+          sessionId,
+          runId,
+          audience: 'debug',
+          type: 'error',
+          data: { code: aborted ? 'aborted' : 'agent_error', message: String(err?.message ?? err).slice(0, 500), retryable: false },
+        })
+        store.finishRun(runId, { status: aborted ? 'interrupted' : 'failed', error: String(err?.message ?? err), steps: step })
+      } catch {
+        /* store closed */
+      }
       this.active.delete(runId)
       throw err
     }
