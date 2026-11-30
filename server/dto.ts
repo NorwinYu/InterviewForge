@@ -89,5 +89,6 @@ export function sessionSummary(store: any, row: any) {
     verdict: typeof report?.verdict === 'string' ? report.verdict : null,
     prepareDone: Number((state as any)?.prepare?.done ?? 0),
     prepareTotal: Number((state as any)?.prepare?.total ?? 0),
+    locked: Number((row as any).locked ?? 0) === 1,
   }
 }

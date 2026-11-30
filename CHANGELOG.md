@@ -4,6 +4,17 @@
 
 ## [Unreleased]
 
+### Added
+- **面试场次保留 + 锁定保护**：保留页一直写着「锁定的场次不受自动清理影响」，但既没有会话级保留策略，也没有锁定字段——文案在描述一个不存在的功能。现在两者都真实存在：
+  - 保留策略新增 `session`（默认**关闭**，删除面试不该是策略默认行为）；开启后每日作业清理「完成后超过 N 天」的场次，每轮最多 200 场；
+  - **手动清理必须先预览**：`GET /sessions/cleanup?days=N` 返回候选（标题、日期、分数、估算体积）与「锁定豁免 / 进行中」计数，`POST` 时提供的确认数必须与预览一致，否则 409 `plan_changed`（防止对话框停留时计划变化导致删错东西）；
+  - 回顾列表每行加锁定开关（`PATCH /sessions/:id/lock`），锁定的场次对所有清理路径免疫；
+  - 删除复用已有的 `purgeSession`，一次带走事件、run、用量、溯源节点、录音——不另造一套「删除会话」的逻辑。
+
+### Fixed
+- **`/sessions/cleanup` 被 `/sessions/:id` 抢先匹配**：Hono 按注册顺序匹配，清理路由注册在 `:id` 之后，直接 404。已前置，并加了断言该路由可达的 API 测试（这类顺序 bug 只在真实 HTTP 层暴露，单测能力函数是抓不到的）。
+
+
 ### Performance
 - **会话列表载荷缩小 54 倍**：`GET /sessions` 过去对每条会话返回**完整 state 与整份 report**，实测 9 条会话 = 452 KB（每条约 50 KB），50 条会到 2.5 MB；而且 `sessionDto` 把同一个 state JSON **解析了两遍**（一次给 payload，一次在 durationSec 里）。现在列表走新的 `sessionSummary`：只给列表真正渲染的字段（`questionCount`/`answeredCount`/`verdict`/`durationSec`…），state 只解析一次。9 条会话实测 **452,488 → 8,364 字节**，并加了契约测试断言「列表行不得携带 state/report 且体积有上限」，防止它慢慢长回去。
 

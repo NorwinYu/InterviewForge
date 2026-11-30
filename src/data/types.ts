@@ -112,6 +112,8 @@ export interface SessionSummary {
   questions: number
   mode: '模拟模式' | '练习模式'
   tags: string[]
+  /** Locked sessions are exempt from cleanup; the list shows and toggles it. */
+  locked?: boolean
 }
 
 export interface SessionDetail extends SessionSummary {

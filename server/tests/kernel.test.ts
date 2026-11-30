@@ -2790,3 +2790,54 @@ test('a retried expensive POST is applied once and replays its first response', 
   await withIdempotency(p.store, null, work)
   assert.equal(JSON.stringify(readIdempotent(p.store, ckey)), JSON.stringify({ v: 1 }))
 })
+
+test('session cleanup previews first, skips running and locked sessions', async () => {
+  const { planSessionCleanup, applySessionCleanup, setSessionLock } = await import('../capabilities/session-retention')
+  const p = rt.get('lin')
+  const now = Date.now()
+  const mk = (id: string, status: string, endedDaysAgo: number, locked = false) => {
+    p.store.createSession({
+      id,
+      title: `清理测试 ${id}`,
+      role: 'backend',
+      type: 'mixed',
+      config: { rounds: [], services: {} } as any,
+      state: { phase: 'ended', index: 0, questions: [], answers: [], scores: [], counters: { steps: 0, toolCalls: 0, tokens: 0, costUsd: 0 }, hints: [], config: {}, updatedAt: new Date().toISOString() } as any,
+    })
+    p.store.db
+      .prepare('UPDATE sessions SET status = ?, ended_at = ?, locked = ? WHERE id = ?')
+      .run(status, new Date(now - endedDaysAgo * 86400_000).toISOString(), locked ? 1 : 0, id)
+  }
+  mk('s_clean_old', 'completed', 120)
+  mk('s_clean_fresh', 'completed', 3)
+  mk('s_clean_locked', 'completed', 200, true)
+  mk('s_clean_running', 'active', 300)
+
+  const plan = planSessionCleanup(p.store, { days: 90 })
+  const ids = plan.candidates.map((c) => c.id)
+  assert.ok(ids.includes('s_clean_old'), 'an old completed session is a candidate')
+  assert.ok(!ids.includes('s_clean_fresh'), 'a recent session is not')
+  assert.ok(!ids.includes('s_clean_locked'), 'a locked session is never a candidate')
+  assert.ok(!ids.includes('s_clean_running'), 'a running session is never a candidate')
+  assert.ok(plan.locked >= 1, 'locked sessions are counted so the exemption is visible')
+  assert.ok(plan.totalBytes > 0)
+
+  // Setting the lock afterwards must remove it from the next plan.
+  setSessionLock(p.store, 's_clean_old', true)
+  assert.ok(!planSessionCleanup(p.store, { days: 90 }).candidates.some((c) => c.id === 's_clean_old'))
+  setSessionLock(p.store, 's_clean_old', false)
+
+  // Applying reuses purgeSession: the session and its events are gone.
+  const out = applySessionCleanup(p.store, ['s_clean_old'])
+  assert.equal(out.purged, 1)
+  assert.equal(p.store.getSession('s_clean_old'), undefined)
+  const evts = (p.store.db.prepare('SELECT COUNT(*) AS n FROM events WHERE session_id = ?').get('s_clean_old') as any).n
+  assert.equal(evts, 0, 'the purge takes its events with it')
+
+  // A stale id (already gone) is skipped rather than throwing.
+  assert.equal(applySessionCleanup(p.store, ['s_clean_old']).skipped, 1)
+
+  for (const id of ['s_clean_fresh', 's_clean_locked', 's_clean_running']) {
+    p.store.db.prepare('DELETE FROM sessions WHERE id = ?').run(id)
+  }
+})

@@ -3,8 +3,9 @@ import { softError } from './log'
 import path from 'node:path'
 import type { ProfileStore } from './store/profile-store'
 import { config, nowIso, profileDir } from './config'
+import { applySessionCleanup, planSessionCleanup } from './capabilities/session-retention'
 
-export type RetentionCategory = 'payload' | 'debug' | 'snapshot' | 'web' | 'recording' | 'export'
+export type RetentionCategory = 'payload' | 'debug' | 'snapshot' | 'web' | 'recording' | 'export' | 'session'
 export type RetentionPolicy = Record<RetentionCategory, number | null>
 
 export const RETENTION_DEFAULTS: RetentionPolicy = {
@@ -14,6 +15,9 @@ export const RETENTION_DEFAULTS: RetentionPolicy = {
   web: null,
   recording: 30,
   export: 30,
+  // Off by default: deleting an interview is not something a policy should start doing on its
+  // own. Locked sessions are exempt even when this is set.
+  session: null,
 }
 
 export function getRetention(store: ProfileStore): RetentionPolicy {
@@ -58,7 +62,12 @@ export function retentionStats(store: ProfileStore) {
       }
     }
   }
+  const sessionRows = store.db
+    .prepare("SELECT COUNT(*) AS n, COALESCE(SUM(LENGTH(state) + LENGTH(config) + COALESCE(LENGTH(report),0)),0) AS bytes FROM sessions")
+    .get() as any
+  const sessionLocked = Number((store.db.prepare('SELECT COUNT(*) AS n FROM sessions WHERE COALESCE(locked,0) = 1').get() as any)?.n ?? 0)
   return {
+    session: { rows: sessionRows.n, bytes: sessionRows.bytes, locked: sessionLocked },
     payload: { rows: payload.n, bytes: payload.bytes },
     debug: { rows: debug.n, bytes: debug.n * 420 },
     snapshot: { rows: snapshots.n, bytes: snapshots.n * 2_400 },
@@ -70,7 +79,7 @@ export function retentionStats(store: ProfileStore) {
 
 export function cleanupRetention(store: ProfileStore) {
   const policy = getRetention(store)
-  const result: Record<string, number> = { payload: 0, debug: 0, snapshot: 0, web: 0, recording: 0, export: 0, orphan: 0 }
+  const result: Record<string, number> = { payload: 0, debug: 0, snapshot: 0, web: 0, recording: 0, export: 0, orphan: 0, session: 0 }
   // Events whose session no longer exists: left behind by a purge that raced a running job
   // (or by an older build). They can never be read again, so sweep them unconditionally.
   result.orphan = store.db
@@ -80,6 +89,14 @@ export function cleanupRetention(store: ProfileStore) {
     .prepare("DELETE FROM runs WHERE session_id IS NOT NULL AND session_id != '' AND session_id NOT IN (SELECT id FROM sessions)")
     .run()
   result.orphan += store.pruneLineageOutbox()
+  if (policy.session !== null) {
+    // Only completed, unlocked sessions past the cutoff. A running interview is never a
+    // candidate, and bulk cleanup reuses purgeSession so every table stays consistent.
+    const plan = planSessionCleanup(store, { days: policy.session, limit: 200 })
+    const applied = applySessionCleanup(store, plan.candidates.map((c) => c.id))
+    result.session = applied.purged
+    result.recording += applied.recordings
+  }
   if (policy.payload !== null) {
     result.payload = store.lineage.prepare('DELETE FROM payloads WHERE created_at < ?').run(cutoff(policy.payload)).changes
   }

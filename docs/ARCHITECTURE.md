@@ -10,7 +10,7 @@
 Web UI (Vite :5178，或由 Host 直接托管 dist)
    │  fetch + SSE（Bearer Profile Token）
 Agent Host (Hono :8787)
-   ├── API 层       202 条 /api/v1 路由（routes/* 按领域拆分，api.ts 只做装配）
+   ├── API 层       205 条 /api/v1 路由（routes/* 按领域拆分，api.ts 只做装配）
    ├── Agent Kernel  8 Agent · 15 工具 · 事件日志 · 检查点 · 中断 · 溯源
    ├── Capability   知识库/考点/简历/语音/代码/网页/记忆/重排/OCR/沙箱
    └── Store 层     system.db · shared.db · profiles/<id>/{app,lineage}.db
@@ -48,7 +48,7 @@ server/
   api.ts           962 行 · 中间件、错误映射、健康检查、Profile 与 MCP 入口、挂载各路由
   http.ts         192 行 · 共享依赖：runtime、token 签发、profileOf、sessionDto、readJson
   routes/
-    sessions.ts     729 行 · 开始/作答/提示/暂停/代码/评分/报告/导出
+    sessions.ts     783 行 · 开始/作答/提示/暂停/代码/评分/报告/导出
     knowledge.ts    717 行 · 私有库、考点、共享库、评测集、导入、审计
     runs.ts         486 行 · run 检查点、重放、SSE
     providers.ts   334 行 · 供应商、能力路由、TTS/ASR 设置、端口
@@ -64,7 +64,7 @@ server/
     resume-structure.ts    · PDF 简历的模型结构化（失败不影响导入）
 ```
 
-拆分前 `api.ts` 是 2962 行。每个路由模块只依赖 `http.ts`，没有互相引用；`register*(app)` 在 `api.ts` 里按顺序挂载，路由行为与拆分前逐条一致（251 项测试覆盖）。
+拆分前 `api.ts` 是 2962 行。每个路由模块只依赖 `http.ts`，没有互相引用；`register*(app)` 在 `api.ts` 里按顺序挂载，路由行为与拆分前逐条一致（253 项测试覆盖）。
 
 ## 4. 会话生命周期（当前实现）
 

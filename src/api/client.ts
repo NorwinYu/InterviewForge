@@ -13,6 +13,8 @@ import type {
   SessionRow,
   EndResponse,
   ReportResponse,
+  SessionCleanupPlan,
+  SessionSummaryRow,
   SessionsResponse,
   UnlockResponse,
   SessionConfig,
@@ -297,6 +299,14 @@ export const api = {
   searchSessions: (q: string) => request<{ sessions: SessionRow[] }>(`/sessions/search?q=${encodeURIComponent(q)}`),
   sessions: (archived = false) => request<SessionsResponse>(`/sessions${archived ? '?archived=1' : ''}`),
   purgeSession: (id: string) => request<{ ok: boolean; recordings: number }>(`/sessions/${id}/purge`, { method: 'DELETE' }),
+  sessionCleanupPlan: (days: number) => request<{ plan: SessionCleanupPlan }>(`/sessions/cleanup?days=${days}`),
+  applySessionCleanup: (days: number, confirm: number) =>
+    request<{ ok: boolean; purged: number; skipped: number; recordings: number; code?: string; message?: string; plan?: SessionCleanupPlan }>(
+      '/sessions/cleanup',
+      { method: 'POST', body: JSON.stringify({ days, confirm }) },
+    ),
+  lockSession: (id: string, locked: boolean) =>
+    request<{ ok: boolean; session: SessionSummaryRow }>(`/sessions/${id}/lock`, { method: 'PATCH', body: JSON.stringify({ locked }) }),
   archiveSession: (id: string, archived = true) => request<{ ok: boolean; archived: boolean }>(`/sessions/${id}/archive?archived=${archived ? '1' : '0'}`, { method: 'POST', body: '{}' }),
   retrySession: (id: string, sameQuestions = true) => request<RetryResponse>(`/sessions/${id}/retry`, { method: 'POST', body: JSON.stringify({ sameQuestions }) }),
   session: (id: string) => request<SessionResponse>(`/sessions/${id}`),

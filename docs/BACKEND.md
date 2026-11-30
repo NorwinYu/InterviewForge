@@ -229,6 +229,7 @@ Base: `/api/v1`. Local-only host check; optional `IFG_REQUIRE_TOKEN=1` with `x-i
 | Code pool | `GET /code/pool`; `IFG_WARM_WORKERS` (default 1) keeps a pre-loaded worker ready |
 | Code quota | `GET /code/quota`, `POST /code/quota/reset`; `IFG_CODE_MAX_RUNS`, `IFG_CODE_WINDOW_MS`, `IFG_CODE_MAX_CONCURRENT` |
 | Code sandbox | 候选代码在**独立进程组**里跑（超时连同子进程一起杀），环境变量只保留 `PATH/LANG/TZ/TMPDIR`，`HOME` 指向临时目录；macOS 上再套一层 seatbelt：**禁网** + **禁止读写 Profile 数据目录**（含 realpath 变体），解释器/编译工具链照常工作。`GET /code/languages` 返回 `sandbox{enabled,kind}`，`IFG_SANDBOX=off` 可关（调试），`IFG_SANDBOX=require` 让缺失机制变成硬错误 |
+| Session retention | 保留策略里的 `session` 默认关闭；开启后每日作业清理「完成后超过 N 天」的场次。**锁定的场次与进行中的场次永不清理**；手动清理走「先预览 → 确认数必须与预览一致」（`GET/POST /sessions/cleanup`，CLI `ifg sessions prune --days N [--apply]`） |
 | Session concurrency | `IFG_MAX_CONCURRENT_SESSIONS`（默认 4）；超出返回 429 `too_many_sessions`。每场面试各自可能花预算并占用一个 provider 请求，per-session 锁表达不了这个上限 |
 | ASR glossary | `GET/PUT /settings/asr-glossary`; `POST /asr/transcribe` returns `corrections[]` |
 | ASR bench | `GET /asr/bench?dir=`, `POST /asr/cer` (Levenshtein CER) |

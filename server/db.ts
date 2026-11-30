@@ -693,6 +693,16 @@ CREATE INDEX IF NOT EXISTS idx_idempotency_created ON idempotency_keys(created_a
 `)
     },
   },
+  {
+    version: 12,
+    note: 'sessions can be locked so retention never removes them',
+    up: (db) => {
+      // The retention tab has been telling users "locked sessions are exempt" since it shipped,
+      // with no column behind it. This makes the promise real.
+      addColumnIfMissing(db, 'sessions', 'locked', 'locked INTEGER DEFAULT 0')
+      db.exec('CREATE INDEX IF NOT EXISTS idx_sessions_ended ON sessions(ended_at)')
+    },
+  },
 ]
 
 export function schemaVersion(db: DB): number {

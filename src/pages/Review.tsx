@@ -7,7 +7,7 @@ import {
 import { navigate } from '../state'
 import { api } from '../api/client'
 import { __date, __t, __tf } from '../i18n'
-import { Button, Callout, Chip, Segmented } from '../components/ui'
+import { Button, Callout, Chip, Segmented, useToast } from '../components/ui'
 import type { SessionSummary } from '../data/types'
 
 /* ============================================================
@@ -15,6 +15,7 @@ import type { SessionSummary } from '../data/types'
    ============================================================ */
 
 export function ReviewCenter() {
+  const toast = useToast()
   const [filter, setFilter] = useState<'all' | 'fundamentals' | 'project' | 'coding' | 'mixed'>('all')
   const [sort, setSort] = useState<'recent' | 'score'>('recent')
   const [query, setQuery] = useState('')
@@ -58,6 +59,7 @@ export function ReviewCenter() {
           tokens: String(s.tokens ?? 0),
           questions: s.questionCount ?? 0,
           mode,
+          locked: Boolean(s.locked),
           tags: [s.config?.type === 'coding' ? 'Coding' : s.config?.type === 'project' ? '项目' : s.config?.type === 'fundamentals' ? '八股' : '综合'],
         } as SessionSummary
       }),
@@ -212,6 +214,22 @@ export function ReviewCenter() {
               <br />
               <span style={{ color: 'var(--ink-4)' }}>{s.tokens} tok · {s.cost}</span>
             </div>
+            <button
+              className="section-link"
+              style={{ fontSize: 9, marginRight: 8, opacity: s.locked ? 1 : 0.55 }}
+              title={s.locked ? __t('已锁定：不会被清理，点击解锁') : __t('锁定后不会被清理')}
+              onClick={async (e) => {
+                e.stopPropagation()
+                try {
+                  await api.lockSession(s.id, !s.locked)
+                  setLive((prev: any[]) => prev.map((x) => (x.id === s.id ? { ...x, locked: !s.locked } : x)))
+                } catch (err: any) {
+                  toast({ title: __t('锁定失败'), desc: String(err?.message ?? err).slice(0, 120) })
+                }
+              }}
+            >
+              {s.locked ? __t('🔒 已锁定') : __t('🔓 未锁定')}
+            </button>
             <div className="review-score">
               <div className="s">
                 {s.score}

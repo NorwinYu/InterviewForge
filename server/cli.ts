@@ -15,6 +15,7 @@ import {
   syncKbInbox,
 } from './capabilities/kb'
 import { cleanupRetention } from './retention'
+import { applySessionCleanup, planSessionCleanup } from './capabilities/session-retention'
 import { embeddingIdentity } from './capabilities/kb'
 import { languageAvailability } from './capabilities/code-multi'
 import { webFetch } from './capabilities/web'
@@ -454,6 +455,28 @@ async function main() {
     for (const r of rows) console.log(`${r.id.padEnd(10)} ${String(r.role).padEnd(7)} ${r.name}`)
     return
   }
+  if (cmd === 'sessions' && args[1] === 'prune') {
+    // Preview first, always: `--apply` is the only way anything is deleted.
+    const p = currentProfile()
+    const days = Number(flagValue('--days', '90'))
+    const plan = planSessionCleanup(p.store, { days })
+    if (hasFlag('--json')) {
+      if (!hasFlag('--apply')) return printJson(plan)
+      return printJson({ plan, result: applySessionCleanup(p.store, plan.candidates.map((c) => c.id)) })
+    }
+    console.log(`${plan.days} 天前完成的场次：${plan.candidates.length} 场 · 约 ${(plan.totalBytes / 1024 / 1024).toFixed(1)} MB · 锁定豁免 ${plan.locked} 场 · 进行中 ${plan.running} 场`)
+    for (const c of plan.candidates.slice(0, 20)) {
+      console.log(`  ${c.id}  ${(c.endedAt ?? c.startedAt ?? '').slice(0, 10)}  ${String(c.score ?? '—').padStart(3)} 分  ${c.title}`)
+    }
+    if (plan.candidates.length > 20) console.log(`  … 还有 ${plan.candidates.length - 20} 场`)
+    if (!hasFlag('--apply')) {
+      console.log('\n这是预览。确认无误后加 --apply 才会真正删除（不可恢复）。')
+      return
+    }
+    const out = applySessionCleanup(p.store, plan.candidates.map((c) => c.id))
+    console.log(`\n已删除 ${out.purged} 场（跳过 ${out.skipped}，录音 ${out.recordings} 个）`)
+    return
+  }
   if (cmd === 'lineage' && args[1] === 'gc') {
     const p = currentProfile()
     const out = cleanupRetention(p.store)
@@ -502,6 +525,7 @@ async function main() {
   asr bench <audio-dir>     用 DeepSeek ASR 跑真实 CER（需 Key）
   judge calibrate <file>    用人工评分校准 Judge
   lineage gc [--days N]     清理过期溯源
+  sessions prune [--days N] [--apply]  预览/删除 N 天前完成的面试（锁定与进行中的豁免）
   usage recalc              按当前价目表重算历史成本
 
   通用：--profile <id>  --standalone  --json`)

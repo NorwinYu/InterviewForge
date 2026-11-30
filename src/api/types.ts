@@ -132,6 +132,18 @@ export interface SessionSummaryRow {
   verdict: string | null
   prepareDone: number
   prepareTotal: number
+  /** Locked sessions are exempt from cleanup; the list shows the toggle. */
+  locked: boolean
+}
+
+/** What an age-based cleanup would remove. Preview only — nothing is deleted by this shape. */
+export interface SessionCleanupPlan {
+  days: number
+  cutoff: string
+  candidates: { id: string; title: string; startedAt: string | null; endedAt: string | null; score: number | null; bytes: number }[]
+  locked: number
+  totalBytes: number
+  running: number
 }
 
 export interface SessionsResponse {

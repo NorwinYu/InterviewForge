@@ -11,6 +11,7 @@ import { rt, profileOf, sessionDto, readJson } from '../http'
 import { analyzeJd } from '../capabilities/jd'
 import { assertBudget } from '../capabilities/budget'
 import { sessionSummary } from '../dto'
+import { applySessionCleanup, planSessionCleanup, setSessionLock } from '../capabilities/session-retention'
 import { idempotencyKeyFrom, withIdempotency } from '../capabilities/idempotency'
 import { encodeEventBatch } from '../capabilities/sse'
 import { assistantReply } from '../capabilities/assistant'
@@ -228,6 +229,56 @@ app.post('/api/v1/sessions/:id/retry', async (c) => {
   p.ledger.flush()
   const row = p.store.getSession(out.sessionId)!
   return c.json({ sessionId: out.sessionId, retryOf: source.id, session: sessionDto(p.store, row), state: out.state, firstQuestion: out.firstQuestion })
+})
+
+// Registered before the `:id` routes: Hono matches in order, so `cleanup` would otherwise be
+// treated as a session id and 404.
+/**
+ * Preview what an age-based cleanup would remove. Nothing is deleted here.
+ * `days` is required: there is no "sensible default" for deleting someone's interviews.
+ */
+app.get('/api/v1/sessions/cleanup', (c) => {
+  const p = profileOf(c)
+  const days = Number(c.req.query('days') ?? 0)
+  if (!Number.isFinite(days) || days <= 0) {
+    return c.json({ code: 'bad_request', message: 'days is required', retryable: false }, 400)
+  }
+  return c.json({ plan: planSessionCleanup(p.store, { days }) })
+})
+
+/** Apply the cleanup the user confirmed. `confirm` must echo the count they saw. */
+app.post('/api/v1/sessions/cleanup', async (c) => {
+  const p = profileOf(c)
+  assertBudget(p.store, rt.system)
+  const input = await readJson(c, z.object({ days: z.number().int().min(1).max(3650), confirm: z.number().int().min(0) }))
+  const plan = planSessionCleanup(p.store, { days: input.days })
+  // The confirmation must match what the preview showed; otherwise the plan changed under the
+  // user (a completion landed, someone unlocked a session) and they are confirming something else.
+  if (plan.candidates.length !== input.confirm) {
+    return c.json(
+      {
+        code: 'plan_changed',
+        message: `可清理的场次从 ${input.confirm} 变成 ${plan.candidates.length}，请重新预览后再确认。`,
+        retryable: true,
+        plan,
+      },
+      409,
+    )
+  }
+  const out = applySessionCleanup(p.store, plan.candidates.map((x) => x.id))
+  p.store.db.pragma('wal_checkpoint(TRUNCATE)')
+  p.store.lineage.pragma('wal_checkpoint(TRUNCATE)')
+  return c.json({ ok: true, ...out, plan })
+})
+
+/** Lock or unlock a session. Locked sessions are exempt from every cleanup path. */
+app.patch('/api/v1/sessions/:id/lock', async (c) => {
+  const p = profileOf(c)
+  const input = await readJson(c, z.object({ locked: z.boolean() }))
+  if (!setSessionLock(p.store, c.req.param('id'), input.locked)) {
+    return c.json({ code: 'not_found', message: 'session not found', retryable: false }, 404)
+  }
+  return c.json({ ok: true, session: sessionSummary(p.store, p.store.getSession(c.req.param('id'))) })
 })
 
 app.get('/api/v1/sessions/:id', (c) => {

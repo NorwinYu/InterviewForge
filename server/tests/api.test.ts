@@ -2573,3 +2573,24 @@ test.after(() => {
   // The runtime keeps module-level state; exit explicitly so stray handles cannot hang CI.
   setTimeout(() => process.exit(0), 50).unref()
 })
+
+test('cleanup routes are reachable and never shadowed by /sessions/:id', async () => {
+  // Hono matches in registration order: `/sessions/cleanup` registered after `/sessions/:id`
+  // was swallowed by the id matcher and returned 404 "session not found".
+  const preview = await req('/api/v1/sessions/cleanup?days=90')
+  assert.equal(preview.status, 200, 'the preview route resolves as itself')
+  assert.ok(preview.body.plan, 'it returns a plan')
+  assert.equal(typeof preview.body.plan.candidates.length, 'number')
+
+  const missing = await req('/api/v1/sessions/cleanup')
+  assert.equal(missing.status, 400, 'days is required rather than defaulted')
+
+  // Confirmation must match the previewed count, so a stale dialog cannot delete something else.
+  const mismatch = await req('/api/v1/sessions/cleanup', { method: 'POST', body: JSON.stringify({ days: 90, confirm: 9999 }) })
+  assert.equal(mismatch.status, 409)
+  assert.equal(mismatch.body.code, 'plan_changed')
+
+  // Lock is a PATCH on a real session and is refused for an unknown one.
+  const unknown = await req('/api/v1/sessions/s_missing/lock', { method: 'PATCH', body: JSON.stringify({ locked: true }) })
+  assert.equal(unknown.status, 404)
+})
