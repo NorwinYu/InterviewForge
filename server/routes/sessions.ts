@@ -47,6 +47,7 @@ const configSchema = z.object({
 
 app.post('/api/v1/assistant/chat', async (c) => {
   const p = profileOf(c)
+  assertBudget(p.store, rt.system)
   const input = await readJson(c, z.object({ message: z.string().min(1).max(2000) }))
   const grounded = assistantReply(p.store, input.message)
   const route = rt.system.routes()['chat.fast']

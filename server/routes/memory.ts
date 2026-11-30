@@ -6,6 +6,7 @@ import { completeReview, coreBlocks, heatmap, memorySearch } from '../capabiliti
 import { activateResume, createResumeVersion, forkResumeVersion, getResume, listResumes, updateResume } from '../capabilities/resume'
 import { extractResumeText } from '../capabilities/resume-file'
 import { structureResume } from '../capabilities/resume-structure'
+import { assertBudget } from '../capabilities/budget'
 import { nowIso, shortId } from '../config'
 import { z } from 'zod'
 import type { Hono } from 'hono'
@@ -31,6 +32,8 @@ app.post('/api/v1/resumes', async (c) => {
 
 app.post('/api/v1/resumes/import', async (c) => {
   const p = profileOf(c)
+  // Cloud OCR and model structuring both spend money; the deterministic parse alone is free.
+  assertBudget(p.store, rt.system)
   const body = await c.req.parseBody()
   const file = body.file instanceof File ? body.file : null
   if (!file) return c.json({ code: 'bad_request', message: 'file is required', retryable: false }, 400)

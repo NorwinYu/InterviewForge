@@ -166,6 +166,7 @@ app.get('/api/v1/kb/topics/hierarchy/preview', (c) => {
 /** Cluster topic names deterministically, ask the model to name the clusters, store a proposal. */
 app.post('/api/v1/kb/topics/hierarchy', async (c) => {
   const p = profileOf(c)
+  assertBudget(p.store, rt.system)
   const topics = listStoredTopics(p.store).filter((t) => t.kind !== 'group')
   const embeddings = embedTopicNames(topics, (texts) => embedBatch(texts))
   const out = await proposeHierarchy({ gateway: rt.gateway }, p.store, { profileId: p.store.profileId, embeddings })
@@ -181,6 +182,7 @@ app.post('/api/v1/kb/topics/hierarchy', async (c) => {
 /** Ask the model to merge / rename / drop topics. It only stores a proposal. */
 app.post('/api/v1/kb/topics/curate', async (c) => {
   const p = profileOf(c)
+  assertBudget(p.store, rt.system)
   const body = await readJson(
     c,
     z.object({ collections: z.array(z.string()).optional(), theme: z.string().optional(), limit: z.number().int().min(2).max(90).optional() }),
