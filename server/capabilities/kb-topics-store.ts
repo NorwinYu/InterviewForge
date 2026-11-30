@@ -347,7 +347,12 @@ export function mergeTopics(store: ProfileStore, intoId: string, fromId: string)
     store.db
       .prepare('UPDATE kb_topics SET merged_from = ?, chunks = chunks + ?, updated_at = ? WHERE id = ?')
       .run(JSON.stringify([...new Set([...splitMerged(into.merged_from), from.name, ...splitMerged(from.merged_from)])]), from.chunks, nowIso(), intoId)
-    store.db.prepare('UPDATE kb_topic_sources SET topic_id = ? WHERE topic_id = ?').run(intoId, fromId)
+    // Sources are keyed by (topic_id, heading), so a plain UPDATE collides when the survivor
+    // already holds the same heading — which is the usual case for two spellings of one topic.
+    store.db
+      .prepare('INSERT OR REPLACE INTO kb_topic_sources(topic_id, heading, path, document_id, chunks) SELECT ?, heading, path, document_id, chunks FROM kb_topic_sources WHERE topic_id = ?')
+      .run(intoId, fromId)
+    store.db.prepare('DELETE FROM kb_topic_sources WHERE topic_id = ?').run(fromId)
     store.db.prepare("UPDATE kb_topics SET status = 'ignored', note = ? WHERE id = ?").run(`已合并到 ${into.name}`, fromId)
     store.db
       .prepare('INSERT INTO kb_topic_merges(id, into_topic, from_name, score, reason, decision, decided_at, created_at) VALUES (?,?,?,?,?,?,?,?)')

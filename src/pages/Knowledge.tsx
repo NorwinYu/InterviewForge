@@ -236,8 +236,17 @@ export default function Knowledge() {
   const mergeAllHigh = async () => {
     setTopicBusy(true)
     try {
-      const out = await api.acceptKbTopicMerges(0.9)
+      // 0.8 is the top band the suggestor can emit (same topic, different spelling); asking for
+      // more would silently match nothing.
+      const out = await api.acceptKbTopicMerges(0.8)
       await loadTopics()
+      if (!out.applied) {
+        toast({
+          title: __t('没有达到高置信阈值的建议'),
+          desc: __tf('待确认还剩 {n} 条，都低于 80%，请逐条确认', { n: out.pending }),
+        })
+        return
+      }
       toast({ title: __tf('已合并 {n} 条高置信建议', { n: out.applied }), desc: __tf('待确认还剩 {n} 条', { n: out.pending }), tone: 'ok' })
     } catch (err: any) {
       toast({ title: '批量合并失败', desc: String(err?.message ?? err).slice(0, 140) })
@@ -1078,6 +1087,7 @@ export default function Knowledge() {
                       <div className="grow">
                         <div className="tiny" style={{ color: 'var(--ink-1)' }}>
                           {__tf('{from} → {into}', { from: m.fromName.slice(0, 16), into: m.intoName.slice(0, 16) })}
+                          <span className="tiny" style={{ marginLeft: 6, color: 'var(--ink-4)' }}>{Math.round(m.score * 100)}%</span>
                         </div>
                         <div className="tiny" style={{ color: 'var(--ink-4)' }}>{__t(m.reason)}</div>
                       </div>
@@ -1086,7 +1096,7 @@ export default function Knowledge() {
                     </div>
                   ))}
                   <button className="section-link" onClick={mergeAllHigh} disabled={topicBusy}>
-                    {__tf('一键合并全部高置信（{n}%+）', { n: 90 })}
+                    {__tf('一键合并全部高置信（{n}%+）', { n: 80 })}
                   </button>
                 </div>
               ) : (

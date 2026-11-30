@@ -2806,6 +2806,8 @@ export const enExtra: Record<string, string> = {
   '撤销': 'Undo',
   '已合并 {n} 条高置信建议': 'Merged {n} high-confidence suggestions',
   '待确认还剩 {n} 条': '{n} still to confirm',
+  '没有达到高置信阈值的建议': 'Nothing above the high-confidence threshold',
+  '待确认还剩 {n} 条，都低于 80%，请逐条确认': '{n} still to confirm — all below 80%, please review them one by one',
   '批量合并失败': 'Batch merge failed',
   '已撤销合并': 'Merge undone',
   '撤销失败': 'Undo failed',
