@@ -179,10 +179,10 @@ All screenshots are captured from the real UI by `node scripts/shots-readme.mjs`
 
 ## Quick start
 
-Node.js ≥ 20 (LTS recommended). The first `pnpm install` compiles `better-sqlite3` with FTS5; on macOS install Xcode Command Line Tools first.
+Node.js ≥ 22.13 (the pinned pnpm needs it). The first `pnpm install` compiles `better-sqlite3` with FTS5; on macOS install Xcode Command Line Tools first.
 ### Platform support
 
-The app itself is cross-platform (Node 20 + SQLite + ONNX). **Only two** capabilities are tied to the
+The app itself is cross-platform (Node 22.13+ + SQLite + ONNX). **Only two** capabilities are tied to the
 operating system, and the codebase has exactly one `process.platform` branch — in the sandbox:
 
 | Capability | macOS | Linux | Windows |

@@ -3,7 +3,7 @@
 Goal: get running locally and complete the loop — **import material → create a Profile → add a key → finish one interview → read the report**.
 
 <div class="stat-strip">
-  <div class="stat"><b>Node 20+</b><span>with pnpm 9</span></div>
+  <div class="stat"><b>Node 22.13+</b><span>with pnpm 11</span></div>
   <div class="stat"><b>8787</b><span>Agent Host</span></div>
   <div class="stat"><b>Auto</b><span>UI port = what Vite prints</span></div>
   <div class="stat"><b>0</b><span>cloud accounts</span></div>
@@ -13,7 +13,7 @@ Goal: get running locally and complete the loop — **import material → create
 
 | Item | Requirement | Notes |
 | --- | --- | --- |
-| Node.js | ≥ 20 | native ESM and `--import tsx` |
+| Node.js | ≥ 22.13 | the pinned pnpm 11 requires it |
 | pnpm | ≥ 9 | the repo is a two-package workspace |
 | Python 3 | optional | without it, code questions use Pyodide |
 | C++ / Java | optional | needed to compile and run those languages |

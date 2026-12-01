@@ -176,10 +176,10 @@ flowchart TB
 
 ## 快速开始
 
-要求 Node.js ≥ 20（推荐 LTS）。首次 `pnpm install` 会编译带 FTS5 的 `better-sqlite3`；macOS 需要先安装 Xcode Command Line Tools。
+要求 Node.js ≥ 22.13（`packageManager` 固定的 pnpm 11 要求这个版本）。首次 `pnpm install` 会编译带 FTS5 的 `better-sqlite3`；macOS 需要先安装 Xcode Command Line Tools。
 ### 平台支持
 
-应用本身跨平台（Node 20 + SQLite + ONNX），**只有两处**能力与操作系统绑定。代码里也只有一处 `process.platform` 分支，就在沙箱：
+应用本身跨平台（Node 22.13+ + SQLite + ONNX），**只有两处**能力与操作系统绑定。代码里也只有一处 `process.platform` 分支，就在沙箱：
 
 | 能力 | macOS | Linux | Windows |
 | --- | --- | --- | --- |

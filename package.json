@@ -13,7 +13,7 @@
     "retrieval-augmented"
   ],
   "engines": {
-    "node": ">=20"
+    "node": ">=22.13"
   },
   "type": "module",
   "scripts": {

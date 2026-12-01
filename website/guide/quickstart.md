@@ -3,7 +3,7 @@
 目标：**15 分钟内**在本机跑起来，走完「导入资料 → 建 Profile → 配 Key → 做完一场面试 → 读到报告」。
 
 <div class="stat-strip">
-  <div class="stat"><b>Node 20+</b><span>与 pnpm 9</span></div>
+  <div class="stat"><b>Node 22.13+</b><span>与 pnpm 11</span></div>
   <div class="stat"><b>8787</b><span>Agent Host 端口</span></div>
   <div class="stat"><b>自动</b><span>前端端口以终端打印为准</span></div>
   <div class="stat"><b>0</b><span>云端账号要求</span></div>
@@ -13,7 +13,7 @@
 
 | 项 | 要求 | 说明 |
 | --- | --- | --- |
-| Node.js | ≥ 20 | 需要 `--import tsx` 与原生 ESM |
+| Node.js | ≥ 22.13 | `packageManager` 固定 pnpm 11，它要求这个版本 |
 | pnpm | ≥ 9 | 仓库用 workspace 管两个包 |
 | Python 3 | 可选 | 无 Python 时代码题走 Pyodide |
 | C++ / Java | 可选 | 编译运行代码题需要本机工具链 |

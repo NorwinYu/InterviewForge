@@ -65,6 +65,8 @@
 
 ### Changed
 
+- **Node 最低版本提到 22.13**：仓库固定的 `packageManager` 是 pnpm 11，而 pnpm 11 需要 Node ≥ 22.13（它用了 `node:sqlite`）。此前 CI 固定 Node 20，第一次真跑就失败在 pnpm 自身——不是产品代码的问题，而是配置自相矛盾。CI、Pages、README、快速开始与 `engines` 已统一。
+
 - **文档站**：`website/` 是 VitePress 双语文档站（指南 / 架构 / 设计依据 / 参考），配有 GitHub Pages 工作流；guide 页补充图示与实测参数，架构页补齐结构图。
 - **README 叙事**：中英两版统一为产品口吻（不再自称「高保真原型 + 真实后端两层」），并补上平台支持矩阵。
 - **SSE 批量化**：会话事件流过去是「每个事件一次 `writeSSE` + 一次 await」，一次作答会产生几十个独立 flush。现在每批事件打包成一次写入（帧格式不变：`id` / `event` / `data` + 空行分隔），客户端解析器本来就按帧切分，因此语义完全不变，只是把 N 次 flush 变成 1 次。打包规则抽成纯函数 `encodeEventBatch` 并加了单测（含「data 里有换行」这种会破坏分帧的边界）。
