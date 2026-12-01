@@ -873,11 +873,28 @@ test('session chat services map to provider overrides', () => {
 })
 
 test('local TTS command returns audio bytes', () => {
+  // `cat` reads stdin, so this also asserts that the text is actually piped to the command.
+  // The previous `printf` never read stdin: on macOS the write happened to land before the
+  // process exited, on Linux it raised EPIPE and failed every run.
+  process.env.IFG_TTS_CMD = 'cat'
+  try {
+    const out = synthesizeSpeech('你好', { rate: 200 })
+    assert.equal(out.engine, 'local-command')
+    assert.equal(out.buffer.toString(), '你好')
+  } finally {
+    delete process.env.IFG_TTS_CMD
+  }
+})
+
+test('a TTS command that never reads stdin still returns its output', () => {
+  // EPIPE from the unused stdin pipe must not mask a successful command.
   process.env.IFG_TTS_CMD = "printf 'fake-tts-audio'"
-  const out = synthesizeSpeech('你好', { rate: 200 })
-  assert.equal(out.engine, 'local-command')
-  assert.equal(out.buffer.toString(), 'fake-tts-audio')
-  delete process.env.IFG_TTS_CMD
+  try {
+    const out = synthesizeSpeech('你好')
+    assert.equal(out.buffer.toString(), 'fake-tts-audio')
+  } finally {
+    delete process.env.IFG_TTS_CMD
+  }
 })
 
 test('sessions can be archived out of the default list', () => {

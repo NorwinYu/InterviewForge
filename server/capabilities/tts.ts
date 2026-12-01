@@ -55,7 +55,13 @@ export function synthesizeSpeech(text: string, options: { voice?: string; rate?:
         .replaceAll('{voice}', quote(options.voice ?? ''))
         .replaceAll('{rate}', String(options.rate ?? 180))
       const out = spawnSync('sh', ['-c', rendered], { input: text, timeout: 60_000, maxBuffer: 32 * 1024 * 1024 })
-      if (out.error) throw new Error(`TTS command failed: ${String(out.error.message)}`)
+      // A command that never reads stdin (it synthesises from an argument, say) makes the write
+      // fail with EPIPE once it exits. That is not a failure if the command succeeded and
+      // produced output — on Linux the race is reliable enough to fail every run.
+      const epipe = (out.error as NodeJS.ErrnoException | undefined)?.code === 'EPIPE'
+      if (out.error && !(epipe && out.status === 0 && (out.stdout as Buffer)?.length)) {
+        throw new Error(`TTS command failed: ${String(out.error.message)}`)
+      }
       if (out.status !== 0) throw new Error(`TTS exited ${out.status}: ${String(out.stderr ?? '').slice(0, 200)}`)
       if (command.includes('{out}') && fs.existsSync(outFile)) {
         const buffer = fs.readFileSync(outFile)
