@@ -173,6 +173,16 @@ function open(card: HTMLElement) {
 
 function attach(card: HTMLElement) {
   if (card.querySelector('.dg-tools') || card.closest('.dg-lightbox')) return
+  // Move horizontal scrolling onto an inner wrapper. The toolbar is absolutely positioned in
+  // the card, so while the card itself was the scroll container the button travelled with the
+  // diagram and could scroll out of reach on a wide graph.
+  const svg = card.querySelector(':scope > svg')
+  if (svg && !card.querySelector(':scope > .dg-scroll')) {
+    const scroll = document.createElement('div')
+    scroll.className = 'dg-scroll'
+    card.insertBefore(scroll, svg)
+    scroll.appendChild(svg)
+  }
   const en = isEn()
   const tools = document.createElement('div')
   tools.className = 'dg-tools'

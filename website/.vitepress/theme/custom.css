@@ -312,7 +312,10 @@
   display: block;
   margin: 1.4rem 0;
   padding: 1.1rem 1rem;
-  overflow-x: auto;
+  /* The scroll container is the inner .dg-scroll: an absolutely positioned toolbar inside a
+     scrolling element drifts with the content, which made the expand button unreachable on
+     wide diagrams. */
+  overflow: hidden;
   border: 1px solid var(--vp-c-border);
   border-radius: 16px;
   background:
@@ -797,4 +800,17 @@ html[lang^='en'] .vp-doc p.fig-cap::after {
 .vp-doc p.fig-cap:hover::after {
   border-color: var(--vp-c-brand-2);
   color: var(--vp-c-brand-1);
+}
+
+/* Diagram scroll area (created by the lightbox script) */
+.mermaid-diagram > .dg-scroll {
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  margin: -0.2rem -0.2rem 0;
+  padding: 0.2rem 0.2rem 0;
+}
+/* A soft backdrop keeps the button legible over dense diagrams. */
+.dg-expand {
+  background: color-mix(in srgb, var(--vp-c-bg-elv) 88%, transparent);
+  backdrop-filter: blur(4px);
 }
