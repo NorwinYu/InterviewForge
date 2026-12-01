@@ -785,3 +785,16 @@ html[lang^='en'] .vp-doc p.fig-cap::before {
 html[lang^='en'] .vp-doc p.fig-cap::after {
   content: 'Click to enlarge';
 }
+
+/* Captions and screenshots are interactive (they open the lightbox). */
+.vp-doc p.fig-cap {
+  cursor: zoom-in;
+}
+.vp-doc p.fig-cap:focus-visible {
+  outline: 2px solid var(--vp-c-brand-2);
+  outline-offset: 2px;
+}
+.vp-doc p.fig-cap:hover::after {
+  border-color: var(--vp-c-brand-2);
+  color: var(--vp-c-brand-1);
+}

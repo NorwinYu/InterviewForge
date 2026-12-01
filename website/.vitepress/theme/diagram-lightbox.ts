@@ -114,6 +114,32 @@ function buildOverlay() {
   })
 }
 
+/**
+ * Open an <img> (screenshot) full-screen. The overlay, panning and zooming are shared with the
+ * SVG viewer; only the content and the natural size differ.
+ */
+function openImage(img: HTMLImageElement, caption?: string) {
+  buildOverlay()
+  const en = isEn()
+  overlay!.querySelector('.dg-lb-title')!.textContent = caption?.trim() || (en ? 'Image viewer' : '图片查看器')
+  const clone = document.createElement('img')
+  clone.src = img.currentSrc || img.src
+  clone.alt = img.alt || ''
+  clone.style.display = 'block'
+  clone.style.maxWidth = 'none'
+  stage!.innerHTML = ''
+  stage!.appendChild(clone)
+  stage!.style.transform = 'none'
+  overlay!.classList.add('open')
+  document.body.style.overflow = 'hidden'
+  const done = () => {
+    natural = { w: clone.naturalWidth || clone.width || 1, h: clone.naturalHeight || clone.height || 1 }
+    fit()
+  }
+  if (clone.complete) done()
+  else clone.addEventListener('load', done, { once: true })
+}
+
 function open(card: HTMLElement) {
   buildOverlay()
   const en = isEn()
@@ -161,8 +187,50 @@ function attach(card: HTMLElement) {
   card.appendChild(tools)
 }
 
+/**
+ * Captions and screenshots are clickable too.
+ *
+ * The caption carries the hint "click to enlarge", and it previously did nothing: only the
+ * diagram card itself had the handler. Both now open the lightbox, and the caption is a real
+ * button for keyboard users.
+ */
+function attachFigures() {
+  document.querySelectorAll<HTMLElement>('p.fig-cap').forEach((cap) => {
+    if (cap.dataset.wired === '1') return
+    const prev = cap.previousElementSibling as HTMLElement | null
+    const card = prev?.matches(SEL) ? prev : null
+    const shot = prev?.matches('p') ? prev.querySelector<HTMLImageElement>('img') : null
+    if (!card && !shot) return
+    cap.dataset.wired = '1'
+    cap.setAttribute('role', 'button')
+    cap.setAttribute('tabindex', '0')
+    const label = cap.textContent?.trim() || (isEn() ? 'View fullscreen' : '全屏查看')
+    cap.setAttribute('aria-label', label)
+    const fire = () => {
+      if (card) open(card)
+      else if (shot) openImage(shot, cap.textContent ?? '')
+    }
+    cap.addEventListener('click', fire)
+    cap.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault()
+        fire()
+      }
+    })
+  })
+  // The screenshot itself is the obvious thing to click; wire it as well.
+  document.querySelectorAll<HTMLImageElement>('.vp-doc p > img:only-child').forEach((img) => {
+    if (img.dataset.wired === '1') return
+    img.dataset.wired = '1'
+    const cap = img.parentElement?.nextElementSibling as HTMLElement | null
+    img.style.cursor = 'zoom-in'
+    img.addEventListener('click', () => openImage(img, cap?.textContent ?? img.alt))
+  })
+}
+
 function scan() {
   document.querySelectorAll<HTMLElement>(SEL).forEach(attach)
+  attachFigures()
 }
 
 export function setupDiagramLightbox(router: Router) {
