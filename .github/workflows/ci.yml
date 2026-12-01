@@ -22,7 +22,12 @@ jobs:
       - name: Install native build deps
         run: sudo apt-get update && sudo apt-get install -y build-essential python3
 
+      # onnxruntime-node's postinstall tries to fetch the CUDA build, and the 1.20.1 GPU tarball
+      # is a 404 — the install dies on a runner that has no GPU anyway. This project runs ONNX on
+      # the CPU, so skip that download. Local Linux users hit the same thing; it is in the README.
       - run: pnpm install --frozen-lockfile
+        env:
+          ONNXRUNTIME_NODE_INSTALL_CUDA: skip
 
       - name: Lint
         run: pnpm run lint

@@ -180,6 +180,7 @@ All screenshots are captured from the real UI by `node scripts/shots-readme.mjs`
 ## Quick start
 
 Node.js ≥ 22.13 (the pinned pnpm needs it). The first `pnpm install` compiles `better-sqlite3` with FTS5; on macOS install Xcode Command Line Tools first.
+On Linux, `onnxruntime-node`'s postinstall also tries to download the CUDA build (a 404 on 1.20.1 and useless without a GPU); install with `ONNXRUNTIME_NODE_INSTALL_CUDA=skip pnpm install`.
 ### Platform support
 
 The app itself is cross-platform (Node 22.13+ + SQLite + ONNX). **Only two** capabilities are tied to the
