@@ -23,6 +23,10 @@ concurrency:
 
 jobs:
   build:
+    # GitHub Pages is not offered for private repositories on a free plan, so while the repo is
+    # private this job is skipped instead of failing on every push. It starts running by itself
+    # the moment the repository is public (or set the FORCE_PAGES repository variable to force it).
+    if: github.event.repository.visibility == 'public' || vars.FORCE_PAGES == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
