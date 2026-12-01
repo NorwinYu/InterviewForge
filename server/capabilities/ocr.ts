@@ -3,6 +3,8 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 
+import { toArrayBuffer } from './bytes'
+
 export interface OcrResult {
   text: string
   engine: string
@@ -37,7 +39,7 @@ export async function ocrDeepSeek(
   const ext = String(filename).toLowerCase().slice(String(filename).lastIndexOf('.'))
   if (!SUPPORTED_OCR.has(ext)) throw new Error(`DeepSeek OCR 不支持该格式：${ext || '（无扩展名）'}`)
   const form = new FormData()
-  form.append('file', new Blob([buffer]), filename)
+  form.append('file', new Blob([toArrayBuffer(buffer)]), filename)
   form.append('purpose', opts.purpose ?? 'text_recognition')
   const base = (opts.baseUrl ?? 'https://api.deepseek.com/v1').replace(/\/$/, '')
   const res = await fetch(`${base}/tools/ocr`, {
