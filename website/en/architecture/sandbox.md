@@ -39,7 +39,25 @@ A few key details:
 
 - **Real paths**: macOS temp dirs live under a symlink (`/var → /private/var`). Seatbelt matches the real path, so denying only the written form protects nothing — `protectedPaths()` expands via `realpathSync`.
 - **Inline `-p`, not a shared profile file**: a world-readable file in tmp could be swapped between write and exec (TOCTOU), silently downgrading the sandbox. So the profile text is inlined into the arguments.
-- **Switches**: `IFG_SANDBOX=off` disables it (debugging); `IFG_SANDBOX=require` makes a missing mechanism a hard error instead of a silent downgrade. Non-macOS platforms have no seatbelt (Linux: run under bwrap).
+- **Switches**: `IFG_SANDBOX=off` disables it (debugging); `IFG_SANDBOX=require` makes a missing mechanism a hard error instead of a silent downgrade.
+
+### Platform matrix
+
+**This is the only platform-dependent layer** — the codebase's single `process.platform` branch.
+Everything else (process group, cleaned environment, scratch `HOME`, hidden tests kept out of the
+candidate directory) holds on every platform:
+
+| Layer | macOS | Linux | Windows |
+| --- | --- | --- | --- |
+| Separate process group + timeout/output caps | ✅ | ✅ | ✅ |
+| Environment cleared · `HOME` pointed at a scratch dir | ✅ | ✅ | ✅ |
+| Hidden tests never in the candidate cwd | ✅ | ✅ | ✅ |
+| **Kernel: no network + no profile-dir reads** | ✅ seatbelt | ❌ | ❌ |
+
+Where there is no seatbelt, `sandboxIsolation()` returns
+`{enabled:false, reason:'no seatbelt on this platform (Linux: run under bwrap)'}` and both the UI and
+`doctor` surface it — **the downgrade is visible**, it never pretends isolation succeeded. Set
+`IFG_SANDBOX=require` if a missing mechanism should be fatal instead.
 
 ## Child environment
 

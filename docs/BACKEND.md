@@ -9,7 +9,7 @@ The UI in `src/` talks to the local host for every piece of business data — th
 ## 1. Run it
 
 ```bash
-# terminal 1 — UI (Vite, http://127.0.0.1:5178)
+# terminal 1 — UI (Vite; prints its own port, 5178 preferred)
 pnpm dev
 
 # terminal 2 — Agent Host + API (http://127.0.0.1:8787)

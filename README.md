@@ -180,10 +180,32 @@ All screenshots are captured from the real UI by `node scripts/shots-readme.mjs`
 ## Quick start
 
 Node.js ≥ 20 (LTS recommended). The first `pnpm install` compiles `better-sqlite3` with FTS5; on macOS install Xcode Command Line Tools first.
+### Platform support
+
+The app itself is cross-platform (Node 20 + SQLite + ONNX). **Only two** capabilities are tied to the
+operating system, and the codebase has exactly one `process.platform` branch — in the sandbox:
+
+| Capability | macOS | Linux | Windows |
+| --- | --- | --- | --- |
+| Web UI · Agent Host · SQLite FTS5 · local ONNX embeddings | ✅ | ✅ | ✅ |
+| Code execution: separate process group · cleaned env · scratch HOME | ✅ | ✅ | ✅ |
+| Code execution: **kernel isolation** (no network / no profile-dir reads) | ✅ seatbelt | ❌ | ❌ |
+| Local speech synthesis without a key | ✅ `say` | set `IFG_TTS_CMD` | same |
+| Languages available for code questions | whatever `python3` / `node` / `g++` / `javac` you have | same | same |
+
+Three things worth knowing:
+
+- **This is not a macOS-only app.** Everything except the sandbox runs the same on Linux and Windows;
+  CI runs the full test suite, e2e and eval on `ubuntu-latest`.
+- **The strongest sandbox layer is macOS-only today.** Elsewhere a child still gets its own process
+  group, a cleaned environment and a scratch `HOME`, but **nothing stops it from reaching the network
+  or reading the profile data directory** — so running untrusted code locally is a qualified claim there.
+- To refuse to run without kernel isolation, set `IFG_SANDBOX=require`; `IFG_SANDBOX=off` disables it for debugging.
+
 
 ```bash
 pnpm install
-pnpm dev       # UI      → http://127.0.0.1:5178
+pnpm dev       # UI      → whatever Vite prints (5178 preferred)
 pnpm server    # Agent Host → http://127.0.0.1:8787
 ```
 

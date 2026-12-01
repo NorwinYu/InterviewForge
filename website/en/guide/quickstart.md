@@ -5,7 +5,7 @@ Goal: get running locally and complete the loop — **import material → create
 <div class="stat-strip">
   <div class="stat"><b>Node 20+</b><span>with pnpm 9</span></div>
   <div class="stat"><b>8787</b><span>Agent Host</span></div>
-  <div class="stat"><b>5173</b><span>Vite dev server</span></div>
+  <div class="stat"><b>Auto</b><span>UI port = what Vite prints</span></div>
   <div class="stat"><b>0</b><span>cloud accounts</span></div>
 </div>
 
@@ -18,11 +18,31 @@ Goal: get running locally and complete the loop — **import material → create
 | Python 3 | optional | without it, code questions use Pyodide |
 | C++ / Java | optional | needed to compile and run those languages |
 
+## Platform differences
+
+The app is cross-platform; **only the sandbox and local speech synthesis** are tied to the OS. This is
+written down because "it runs here" and "it is safe here" are two different claims:
+
+| Capability | macOS | Linux | Windows |
+| --- | --- | --- | --- |
+| UI · Host · SQLite FTS5 · local embeddings | ✅ | ✅ | ✅ |
+| Code execution: process group · cleaned env · scratch HOME | ✅ | ✅ | ✅ |
+| Code execution: kernel isolation (no network / no profile reads) | ✅ seatbelt | ❌ | ❌ |
+| Local speech synthesis without a key | ✅ `say` | set `IFG_TTS_CMD` | set `IFG_TTS_CMD` |
+
+- To refuse to run without kernel isolation: `IFG_SANDBOX=require`.
+- To disable isolation for debugging: `IFG_SANDBOX=off`.
+- On non-macOS, running untrusted code is a **qualified** use: the child is still confined to its own
+  process group and a scratch HOME, but it can reach the network and read the data directory.
+- What has been verified: CI runs the full suite and e2e on `ubuntu-latest`; screenshots and manual
+  acceptance happened on macOS; Windows is untested.
+
+
 ## 1 · Install and start
 
 ```bash
 pnpm install          # also verifies that SQLite FTS5 is available
-pnpm dev:all          # Host on :8787 and the UI on :5173
+pnpm dev:all          # Host on :8787 and the UI on whatever Vite picks
 ```
 
 Backend only:
@@ -40,7 +60,7 @@ cross-profile reads fail at the storage layer, not merely at the API.
 
 ## 2 · Create a Profile and a PIN
 
-Open <http://127.0.0.1:5173> and follow the onboarding:
+Open the address Vite printed in the terminal (5178 by default; it shifts when the port is taken) and follow the onboarding:
 
 - The PIN is **4–8 digits** and unlocks a profile token (12 h by default, `IFG_PROFILE_TOKEN_TTL_HOURS`).
 - PINs are compared through HMAC; they are not stored in clear. A forgotten PIN is reset by an admin.

@@ -175,10 +175,28 @@ flowchart TB
 ## 快速开始
 
 要求 Node.js ≥ 20（推荐 LTS）。首次 `pnpm install` 会编译带 FTS5 的 `better-sqlite3`；macOS 需要先安装 Xcode Command Line Tools。
+### 平台支持
+
+应用本身跨平台（Node 20 + SQLite + ONNX），**只有两处**能力与操作系统绑定。代码里也只有一处 `process.platform` 分支，就在沙箱：
+
+| 能力 | macOS | Linux | Windows |
+| --- | --- | --- | --- |
+| Web UI · Agent Host · SQLite FTS5 · 本地 ONNX 嵌入 | ✅ | ✅ | ✅ |
+| 代码执行：独立进程组 · 清理环境变量 · 临时 HOME | ✅ | ✅ | ✅ |
+| 代码执行：**内核级隔离**（禁网 / 禁读 Profile 数据目录） | ✅ seatbelt | ❌ | ❌ |
+| 无 Key 时的本地语音合成 | ✅ `say` | 需指定 `IFG_TTS_CMD` | 同左 |
+| 代码题可用语言 | 取决于本机 `python3` / `node` / `g++` / `javac` | 同左 | 同左 |
+
+三条要知道的：
+
+- **不是 macOS 专用**。除沙箱外的全部功能在 Linux / Windows 上一样跑；CI 本身就在 `ubuntu-latest` 上跑完整测试、e2e 与 eval。
+- **最强的那层沙箱目前只有 macOS 有**。其他平台仍会隔离进程组、清空环境变量、把 `HOME` 指向临时目录，但**不阻止子进程联网或读数据目录**——所以「本机跑不可信代码」这件事，在非 macOS 上是有保留的。
+- 想「没有内核隔离就拒绝运行」：`IFG_SANDBOX=require`（机制缺失变成硬错误，而不是静默降级）；调试时 `IFG_SANDBOX=off`。
+
 
 ```bash
 pnpm install
-pnpm dev       # 界面      → http://127.0.0.1:5178
+pnpm dev       # 界面      → 以 Vite 打印的地址为准（偏好 5178）
 pnpm server    # Agent Host → http://127.0.0.1:8787
 ```
 

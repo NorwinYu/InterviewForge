@@ -5,7 +5,7 @@
 <div class="stat-strip">
   <div class="stat"><b>Node 20+</b><span>与 pnpm 9</span></div>
   <div class="stat"><b>8787</b><span>Agent Host 端口</span></div>
-  <div class="stat"><b>5173</b><span>前端开发端口</span></div>
+  <div class="stat"><b>自动</b><span>前端端口以终端打印为准</span></div>
   <div class="stat"><b>0</b><span>云端账号要求</span></div>
 </div>
 
@@ -18,11 +18,28 @@
 | Python 3 | 可选 | 无 Python 时代码题走 Pyodide |
 | C++ / Java | 可选 | 编译运行代码题需要本机工具链 |
 
+## 平台差异
+
+应用跨平台，**只有沙箱与本地语音合成**和操作系统绑定。写下来是因为「本机能跑」和「本机安全」是两件事：
+
+| 能力 | macOS | Linux | Windows |
+| --- | --- | --- | --- |
+| UI · Host · SQLite FTS5 · 本地嵌入 | ✅ | ✅ | ✅ |
+| 代码执行：进程组 · 清洁环境 · 临时 HOME | ✅ | ✅ | ✅ |
+| 代码执行：内核隔离（禁网 / 禁读数据目录） | ✅ seatbelt | ❌ | ❌ |
+| 无 Key 的本地语音合成 | ✅ `say` | 需 `IFG_TTS_CMD` | 需 `IFG_TTS_CMD` |
+
+- 想要「没有内核隔离就不跑」：`IFG_SANDBOX=require`。
+- 想关掉隔离调试：`IFG_SANDBOX=off`。
+- 非 macOS 上跑不可信代码属于**有保留的用法**：子进程仍被隔离在进程组与临时 HOME 里，但能联网、也能读数据目录。
+- 验证范围：CI 在 `ubuntu-latest` 上跑全量测试与 e2e；本仓库的界面截图与人工验收在 macOS 上做；Windows 未经测试。
+
+
 ## 1 · 安装与启动
 
 ```bash
 pnpm install          # 安装依赖（会检查 SQLite FTS5 是否可用）
-pnpm dev:all          # 同时起 Host（:8787）与前端（:5173）
+pnpm dev:all          # 同时起 Host（:8787）与前端（Vite 自己选端口）
 ```
 
 只想起后端：
@@ -40,7 +57,7 @@ Host 在 `~/.interviewforge/` 下创建 `system.db`（Profile 列表、模型、
 
 ## 2 · 创建 Profile 与 PIN
 
-打开 <http://127.0.0.1:5173>，按引导创建 Profile：
+打开 Vite 在终端打印的地址（默认 5178；端口被占用时会自动顺延），按引导创建 Profile：
 
 - **PIN** 为 4–8 位数字，用于解锁本 Profile 的会话令牌（默认 12 小时有效，`IFG_PROFILE_TOKEN_TTL_HOURS`）。
 - PIN 走 HMAC 比对，不是明文存放；忘记 PIN 只能由管理员在管理后台重置。

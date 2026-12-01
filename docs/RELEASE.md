@@ -31,7 +31,7 @@ pnpm docs:check             # 文档里提到的每个 /api/v1/* 必须真实存
 
 ```bash
 pnpm server                 # 8787
-pnpm dev                    # 5178
+pnpm dev                    # 端口见 Vite 输出（偏好 5178）
 node scripts/shots-readme.mjs
 ```
 

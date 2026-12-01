@@ -39,7 +39,21 @@ macOS 上内核沙箱（`sandbox-exec`）可用且廉价。**定向** profile �
 
 - **真实路径**：macOS 临时目录在符号链接下（`/var → /private/var`）。seatbelt 匹配真实路径，只禁写入形式等于什么都没保护——所以 `protectedPaths()` 会 `realpathSync` 展开。
 - **内联 `-p` 而非共享 profile 文件**：tmp 里全局可读的文件可能在写入与执行之间被调换（TOCTOU），静默降级沙箱。所以 profile 文本直接内联进参数。
-- **开关**：`IFG_SANDBOX=off` 关闭（调试用）；`IFG_SANDBOX=require` 让机制缺失变成硬错误，而不是静默降级。非 macOS 平台无 seatbelt（Linux 建议在 bwrap 下运行）。
+- **开关**：`IFG_SANDBOX=off` 关闭（调试用）；`IFG_SANDBOX=require` 让机制缺失变成硬错误，而不是静默降级。
+
+### 平台矩阵
+
+**只有这一层是平台相关的**——代码里唯一的 `process.platform` 分支。其余隔离（进程组、清洁环境、临时 HOME、隐藏测试不出现在候选目录）在所有平台上都成立：
+
+| 层 | macOS | Linux | Windows |
+| --- | --- | --- | --- |
+| 独立进程组 + 超时/输出上限 | ✅ | ✅ | ✅ |
+| 环境变量清空 · `HOME` 指向临时目录 | ✅ | ✅ | ✅ |
+| 隐藏测试不进候选工作目录 | ✅ | ✅ | ✅ |
+| **内核级：禁网 + 禁读数据目录** | ✅ seatbelt | ❌ | ❌ |
+
+在没有 seatbelt 的平台上，`sandboxIsolation()` 会明确返回 `{enabled:false, reason:'no seatbelt on this platform (Linux: run under bwrap)'}`，
+界面与 `doctor` 都能看到这个状态——**降级是可见的**，不会假装隔离成功。要让缺失变成硬错误，设 `IFG_SANDBOX=require`。
 
 ## 子进程环境
 
