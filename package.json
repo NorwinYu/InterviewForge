@@ -55,7 +55,7 @@
   "dependencies": {
     "@hono/node-server": "^2.1.8",
     "better-sqlite3": "^12.11.1",
-    "hono": "^4.13.19",
+    "hono": "^4.13.23",
     "lucide-react": "^0.468.0",
     "onnxruntime-node": "1.20.1",
     "pyodide": "0.29.5",
