@@ -60,8 +60,10 @@ jobs:
         run: pnpm run build
 
       # Needs a browser: install Chromium first, then walk every screen (scripts/e2e.mjs).
-      - name: Install Playwright Chromium
-        run: pnpm exec playwright install --with-deps chromium
+      # The repo depends on playwright-core (no `playwright` package, no CLI alias), so the
+      # install goes through playwright-core's own CLI.
+      - name: Install Chromium for the browser walk
+        run: pnpm exec playwright-core install --with-deps chromium
 
       - name: Browser end-to-end walk
         run: pnpm run e2e
