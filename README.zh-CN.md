@@ -1,5 +1,9 @@
 # InterviewForge
 
+[![CI](https://github.com/NorwinYu/InterviewForge/actions/workflows/ci.yml/badge.svg)](https://github.com/NorwinYu/InterviewForge/actions/workflows/ci.yml)
+[![文档站](https://github.com/NorwinYu/InterviewForge/actions/workflows/pages.yml/badge.svg)](https://norwinyu.github.io/InterviewForge/)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+
 **本地优先、全程可追溯的智能面试工作台。**
 
 中文 · [English](README.md)

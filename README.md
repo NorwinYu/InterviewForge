@@ -1,5 +1,9 @@
 # InterviewForge
 
+[![CI](https://github.com/NorwinYu/InterviewForge/actions/workflows/ci.yml/badge.svg)](https://github.com/NorwinYu/InterviewForge/actions/workflows/ci.yml)
+[![Docs](https://github.com/NorwinYu/InterviewForge/actions/workflows/pages.yml/badge.svg)](https://norwinyu.github.io/InterviewForge/)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+
 **A local-first, fully traceable interview studio.**
 
 [中文说明](README.zh-CN.md) · English
