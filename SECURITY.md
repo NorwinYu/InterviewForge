@@ -8,13 +8,17 @@ from that. Please read the scope before reporting.
 
 | Version | Supported |
 | --- | --- |
-| `main` (0.4.x) | ✅ |
+| `0.6.x` (current `main`) | ✅ |
 | anything older | ❌ |
 
 ## Reporting a vulnerability
 
-Open a [private security advisory](../../security/advisories/new) on GitHub, or email the
-maintainer if you prefer. **Do not open a public issue.**
+Report it through GitHub's private vulnerability reporting: open the repository's **Security**
+tab and choose **Report a vulnerability**. That opens a private advisory visible only to the
+maintainers. **Do not open a public issue, and do not paste exploit details into a discussion.**
+
+There is no security email address yet; if the repository is not yet public, send the report to
+whoever handed you a copy and it will be routed to the maintainer.
 
 Please include: what you did, what happened, what you expected, and the version
 (`pnpm ifg doctor --json` prints it). We aim to acknowledge within 72 hours.

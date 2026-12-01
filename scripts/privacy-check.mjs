@@ -106,6 +106,19 @@ for (const rel of tracked()) {
   }
 }
 
+/**
+ * Screenshots are the one artefact this gate cannot read (they are pixels, not text). The rule
+ * that keeps them clean is enforced at the source instead: every screenshot script must boot its
+ * own throwaway Host, never talk to whatever happens to be running on the developer's machine.
+ */
+const shotScripts = tracked().filter((f) => /^scripts\/shots[^/]*\.mjs$/.test(f))
+for (const rel of shotScripts) {
+  const text = fs.readFileSync(path.join(root, rel), 'utf8')
+  if (/127\.0\.0\.1:(5178|8787)/.test(text) || /\b5178\b/.test(text)) {
+    findings.push({ file: rel, line: 1, kind: 'screenshot script talks to a live dev server', value: 'use scripts/shot-host.mjs' })
+  }
+}
+
 if (!findings.length) {
   console.log('privacy: clean')
   console.log(`  ${tracked().length} tracked files · 0 email / phone / home path${denylist.length ? ` · ${denylist.length} denylisted term(s) not found` : ''}`)

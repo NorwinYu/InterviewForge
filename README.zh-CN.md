@@ -18,9 +18,11 @@ React 19 · TypeScript 5.7 · Vite 6 · 中英双语 · 本地优先 · 无需�
 
 ## 这是什么
 
-这个仓库包含**两层**：一是按《InterviewForge 智能面试系统 · 技术设计文档 v0.4》落地的高保真交互原型，覆盖第 10 章全部页面；二是**真正运行在本地 Agent Kernel 后端**，带事件日志、工具运行时、溯源账本、记忆与 SSE。所有页面都读写真实 API——没有离线演示模式，没有 mock 页面，也没有「摆着不生效」的控件。模块/存储/API 清单与隔离实测见 [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)；设计到代码的映射与“尚未生产就绪”的清单见 [`docs/BACKEND.md`](docs/BACKEND.md)；数据来源/API 对照、落盘结构与真实操作步骤见 [`docs/OPERATIONS.md`](docs/OPERATIONS.md)；验证过什么、还缺什么见 [`docs/TESTING.md`](docs/TESTING.md)。
+InterviewForge 是一个**本地优先、全程可溯源**的 AI 面试工作室：简历、知识库与 API Key 都留在你自己的机器上；需要推理时才把必要内容发给供应商，并把每次出网记进 `egress`。它不是一个演示壳——每个页面都读写真实 API，没有离线演示模式，没有 mock 页面，也没有「摆着不生效」的控件。
 
-**当前状态** —— 后端测试 122 项、轨迹评测 30 项、`ifg doctor` 全绿、报告哈希与 HMAC 签名校验通过。**未随仓库分发**：云端 Key 与更大的向量模型——DeepSeek 一套 Key 即可驱动对话/ASR/TTS/搜索/视觉/OCR，语义检索装 `bge-small-zh`（或更大 bge）。
+想看它是怎么搭的：[`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) 有模块/存储/API 清单与隔离实测，[`docs/BACKEND.md`](docs/BACKEND.md) 有设计到代码的映射与「尚未生产就绪」的清单，[`docs/OPERATIONS.md`](docs/OPERATIONS.md) 有数据来源对照、落盘结构与真实操作步骤，[`docs/TESTING.md`](docs/TESTING.md) 记录验证过什么、还缺什么，[`docs/RESEARCH.md`](docs/RESEARCH.md) 记录检索与考点分层参考了哪些工作、实测了什么、否决了什么。想直接读排版好的版本：`website/` 下是双语文档站。
+
+**当前状态** —— 后端测试 278 项、前端单测 29 项、轨迹评测 30 项，`ifg doctor` 全绿，报告哈希与 HMAC 签名校验通过，`pnpm verify` 14 道门禁全绿。**未随仓库分发**：云端 Key 与向量模型——DeepSeek 一套 Key 即可驱动对话 / ASR / TTS / 搜索 / 视觉 / OCR，语义检索装 `bge-small-zh`（或更大的 bge）后重建索引。
 
 界面亮点：
 

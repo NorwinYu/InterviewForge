@@ -2,27 +2,30 @@
 /**
  * Regenerate the README screenshots against the running dev UI.
  *   pnpm server   (Agent Host on :8787)
- *   pnpm dev      (UI on :5178)
+ *   pnpm build    (the Host serves dist/; no dev server needed)
  *   node scripts/shots-readme.mjs
  * A temporary coding session is created for the live-room shot and purged afterwards.
  */
 import { chromium } from 'playwright-core'
 import { launchUi } from './ui-browser.mjs'
+import { startShotHost, seedDemoRuns } from './shot-host.mjs'
 import fs from 'node:fs'
 import path from 'node:path'
 
-const API = 'http://127.0.0.1:8787/api/v1'
-const UI = 'http://127.0.0.1:5178'
 const OUT = path.join(process.cwd(), 'docs', 'screenshots')
 fs.mkdirSync(OUT, { recursive: true })
 
-const unlock = await (await fetch(`${API}/profiles/lin/unlock`, {
-  method: 'POST',
-  headers: { 'content-type': 'application/json' },
-  body: JSON.stringify({ pin: '1234' }),
-})).json()
-if (!unlock.token) throw new Error('unlock failed; is the Agent Host running?')
-const auth = { authorization: `Bearer ${unlock.token}`, 'content-type': 'application/json' }
+// Isolated, seeded Host: the screenshots must never contain the developer's own data.
+const host = await startShotHost()
+const API = host.api
+const UI = host.base
+const token = await host.unlock()
+// A fresh seed has no history; generate two finished mock interviews so the shots show the
+// product working instead of an empty state. Deterministic, offline, and synthetic.
+const demoIds = await seedDemoRuns(host, token, { count: 2 })
+console.log('seeded demo sessions', demoIds.join(', '))
+const unlock = { token }
+const auth = { authorization: `Bearer ${token}`, 'content-type': 'application/json' }
 
 const sessions = (await (await fetch(`${API}/sessions`, { headers: auth })).json()).sessions ?? []
 const reportSession = sessions.find((s) => s.status === 'completed' && s.score > 0) ?? sessions[0]
@@ -95,3 +98,6 @@ console.log('purged temp session', liveId)
 for (const lang of ['zh', 'en']) await shoot('dashboard', `dashboard-light-${lang}.png`, { lang })
 await shoot('dashboard', 'dashboard-dark-zh.png', { lang: 'zh', theme: 'dark' })
 await browser.close()
+host.stop()
+// Chromium teardown can keep the loop alive; the work is done, so stop here.
+process.exit(0)
