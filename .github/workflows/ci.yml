@@ -8,6 +8,8 @@ on:
 jobs:
   test:
     runs-on: ubuntu-latest
+    # A hung browser must not occupy a runner for an hour; the walk itself takes ~3 minutes.
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
 

@@ -263,3 +263,6 @@ clearTimeout(hardTimeout)
 cleanup()
 console.log(results.join('\n'))
 console.log(`\n✔ e2e passed (${results.length} checks)`)
+// Chromium's teardown can keep the event loop alive. The walk is finished, so stop — without
+// this the CI step reported success and then sat there until the job's own timeout.
+process.exit(0)
