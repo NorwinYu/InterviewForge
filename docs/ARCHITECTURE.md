@@ -55,7 +55,7 @@ server/
     provenance.ts  210 行 · 调用链、引用、谱系图、导出的脱敏 JSON
     memory.ts      213 行 · 记忆块、事实、反思、复习、简历
   interview/
-    engine.ts       1539 行 · 会话状态机、逐题评分、结束与重评、暂停/继续、代码运行
+    engine.ts        1549 行 · 会话状态机、逐题评分、结束与重评、暂停/继续、代码运行
     scoring.ts             · 逐题评分的唯一入口（面板、修复、失败标 unavailable）
     report-builder.ts 92 行 · 报告的唯一组装点（首评与重评共用，签名前先装满派生字段）
   capabilities/
@@ -64,7 +64,7 @@ server/
     resume-structure.ts    · PDF 简历的模型结构化（失败不影响导入）
 ```
 
-拆分前 `api.ts` 是 2962 行。每个路由模块只依赖 `http.ts`，没有互相引用；`register*(app)` 在 `api.ts` 里按顺序挂载，路由行为与拆分前逐条一致（286 项测试覆盖）。
+拆分前 `api.ts` 是 2962 行。每个路由模块只依赖 `http.ts`，没有互相引用；`register*(app)` 在 `api.ts` 里按顺序挂载，路由行为与拆分前逐条一致（287 项测试覆盖）。
 
 ## 4. 会话生命周期（当前实现）
 
@@ -142,4 +142,5 @@ answer ─► 分析 ∥ 评分 ─► followup（上限随风格 2–3）│ ne
 | ⑯ | `judgePanel` 默认 1，`spread` 算了不用；judge 的 `confidence` 也没人读 | **已完成**：project/coding 默认 3 席、fundamentals 1 席（显式配置优先）；`spread > 15` 或 judge 自评 `low` 时追加一次采样（上限 3），并在 `meta.panel.needsReview` 与 `judge.disagreement` 事件里透出 |
 | ⑰ | 只有会话级 token 预算，单个 run 可吃掉全部额度 | **已完成**：`IFG_RUN_TOKEN_BUDGET`（默认 200k），按 run 累计并在每步校验，超限抛 `run-tokens` |
 | ⑱ | 只有「重复调用」检测，换词重查即可绕过 | **已完成**：按「新增引用 / 非空结果」判定进展；连续两步无进展先注入提示，再一步强制收尾，事件记 `no_progress` / `stalled` |
+| ⑲ | 作答超时只拒绝 Promise，run 仍在跑：继续烧 token、继续写库 | **已完成**：`AgentKernel.cancelSession()` 中止该会话的全部在飞 run；超时处理器先取消再拒绝，并写 `answer_timeout` 事件记录中止数量 |
 

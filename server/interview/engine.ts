@@ -983,10 +983,20 @@ export class InterviewEngine {
     const deadlineMs = Math.max(20_000, envNum('IFG_ANSWER_TIMEOUT_MS', 180_000))
     let timer: NodeJS.Timeout | undefined
     const deadline = new Promise<never>((_resolve, reject) => {
-      timer = setTimeout(
-        () => reject(Object.assign(new Error(`作答超时：${Math.round(deadlineMs / 1000)} 秒内没有完成评分，请重试。`), { status: 504, code: 'answer_timeout', retryable: true })),
-        deadlineMs,
-      )
+      timer = setTimeout(() => {
+        // Rejecting alone left the run generating: the client was gone, the provider was still
+        // being billed, and the session kept receiving writes for a request nobody awaited.
+        const cancelled = this.kernel.cancelSession(sessionId)
+        if (cancelled) {
+          this.store.appendEvent({
+            sessionId,
+            audience: 'debug',
+            type: 'error',
+            data: { code: 'answer_timeout', message: `作答超时，已中止 ${cancelled} 个运行`, retryable: true },
+          })
+        }
+        reject(Object.assign(new Error(`作答超时：${Math.round(deadlineMs / 1000)} 秒内没有完成评分，请重试。`), { status: 504, code: 'answer_timeout', retryable: true }))
+      }, deadlineMs)
     })
     try {
       return await Promise.race([this.exclusive(sessionId, '处理上一条作答', () => this.answerUnlocked(sessionId, input)), deadline])
