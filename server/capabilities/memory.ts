@@ -52,6 +52,101 @@ export function markReflectionsUsed(store: ProfileStore, ids: string[]): void {
   for (const id of ids) stmt.run(now, id)
 }
 
+/**
+ * Core blocks are the always-in-prompt memory: they are seeded, and nothing ever revisited them.
+ * A block whose supporting facts are all gone keeps occupying the prompt forever, and a fact that
+ * earned high importance never gets promoted into one.
+ *
+ * This reports both directions. It does not mutate anything: retiring memory the model always
+ * sees is a decision for the user, not a background job.
+ */
+export interface CoreBlockReview {
+  id: string
+  title: string
+  tokens: number
+  pinned: boolean
+  /** Facts that mention this block's subject and are still valid. */
+  supporting: number
+  /** True when no valid fact backs the block any more. */
+  stale: boolean
+  reason: string
+}
+
+export function reviewCoreBlocks(store: ProfileStore): CoreBlockReview[] {
+  const blocks = coreBlocks(store)
+  const facts = store.db.prepare('SELECT id, text, subject, importance, valid_to FROM facts').all() as any[]
+  const tokensOf = (text: string) => tokens(text)
+  return blocks.map((block) => {
+    // Matching on the body is too loose: the segmenter emits CJK bigrams, so two unrelated
+    // sentences that both say "候选人" share two tokens and would look like support. The title is
+    // short and topical, so a shared *title* token is the real signal.
+    const titleTokens = new Set(tokensOf(block.title))
+    const supporting = facts.filter((f) => {
+      if (f.valid_to) return false
+      const factTokens = new Set(tokensOf(String(f.text)))
+      if (f.subject && titleTokens.has(String(f.subject))) return true
+      for (const t of titleTokens) if (t.length >= 2 && factTokens.has(t)) return true
+      return false
+    }).length
+    const stale = supporting === 0
+    return {
+      id: block.id,
+      title: block.title,
+      tokens: Number(block.tokens ?? 0),
+      pinned: Boolean(block.pinned),
+      supporting,
+      stale,
+      reason: stale ? '没有任何仍然有效的事实支撑这一块' : `${supporting} 条事实支撑`,
+    }
+  })
+}
+
+/** Facts that earned high importance but are not reflected in any core block. */
+export function promotionCandidates(store: ProfileStore, limit = 5) {
+  const blocks = coreBlocks(store)
+  const blockTokens = new Set(blocks.flatMap((b) => tokens(`${b.title} ${b.body}`)))
+  return (
+    store.db
+      .prepare('SELECT * FROM facts WHERE valid_to IS NULL AND importance >= 0.8 ORDER BY importance DESC, created_at DESC LIMIT 50')
+      .all() as any[]
+  )
+    .filter((f) => tokens(String(f.text)).filter((t) => blockTokens.has(t)).length < 2)
+    .slice(0, limit)
+    .map((f) => ({ id: f.id, text: f.text, subject: f.subject ?? null, importance: f.importance }))
+}
+
+export interface MemoryQuality {
+  counts: { facts: number; episodes: number; reflections: number; coreBlocks: number; evictions: number }
+  /** Reflections that were actually retrieved and used at least once. */
+  reflectionsUsed: number
+  /** Mean importance across valid facts, or null when there are none. */
+  averageFactImportance: number | null
+  /** Valid facts that share a subject with another valid fact (possible conflicts). */
+  conflictingSubjects: number
+  staleCoreBlocks: number
+}
+
+export function memoryQuality(store: ProfileStore): MemoryQuality {
+  const one = (sql: string) => Number((store.db.prepare(sql).get() as any)?.n ?? 0)
+  const avg = store.db.prepare('SELECT AVG(importance) AS a FROM facts WHERE valid_to IS NULL').get() as any
+  const conflicts = store.db
+    .prepare('SELECT COUNT(*) AS n FROM (SELECT subject FROM facts WHERE valid_to IS NULL AND subject IS NOT NULL GROUP BY subject HAVING COUNT(*) > 1)')
+    .get() as any
+  return {
+    counts: {
+      facts: one('SELECT COUNT(*) AS n FROM facts WHERE valid_to IS NULL'),
+      episodes: one('SELECT COUNT(*) AS n FROM episodes'),
+      reflections: one('SELECT COUNT(*) AS n FROM reflections'),
+      coreBlocks: one('SELECT COUNT(*) AS n FROM memory_blocks'),
+      evictions: one('SELECT COUNT(*) AS n FROM memory_evictions'),
+    },
+    reflectionsUsed: one('SELECT COUNT(*) AS n FROM reflections WHERE COALESCE(hits, 0) > 0'),
+    averageFactImportance: avg?.a == null ? null : Math.round(Number(avg.a) * 100) / 100,
+    conflictingSubjects: Number(conflicts?.n ?? 0),
+    staleCoreBlocks: reviewCoreBlocks(store).filter((b) => b.stale).length,
+  }
+}
+
 export function coreBlocks(store: ProfileStore) {
   return store.db.prepare('SELECT * FROM memory_blocks ORDER BY pinned DESC, updated_at DESC').all() as any[]
 }

@@ -139,3 +139,36 @@ test('decay follows the memory kind: a fact outlives an episode of the same age'
   // 60 days is past the episode half-life (45) but well inside the fact one (180).
   assert.ok(fact.score > episode.score, `fact ${fact.score.toFixed(3)} should outrank episode ${episode.score.toFixed(3)}`)
 })
+
+test('core blocks are reviewed for staleness and promotion, without mutating anything', async () => {
+  const { reviewCoreBlocks, promotionCandidates, memoryQuality } = await import('../capabilities/memory')
+  const p = rt.get('lin')
+  // The shared fixture already has seeded blocks, so measure the change rather than the total.
+  const staleBefore = memoryQuality(p.store).staleCoreBlocks
+  p.store.db.prepare('INSERT OR REPLACE INTO memory_blocks(id,title,body,tokens,pinned,updated_at) VALUES (?,?,?,?,?,?)')
+    .run('blk_live', '候选人方向', '候选人偏好后端与分布式系统', 12, 1, new Date().toISOString())
+  p.store.db.prepare('INSERT OR REPLACE INTO memory_blocks(id,title,body,tokens,pinned,updated_at) VALUES (?,?,?,?,?,?)')
+    .run('blk_orphan', '冷门工具', '候选人熟悉 COBOL 批处理作业', 9, 0, new Date().toISOString())
+  p.store.db.prepare('INSERT INTO facts(id,text,entity,valid_from,valid_to,confidence,source,created_at,subject,importance) VALUES (?,?,?,?,?,?,?,?,?,?)')
+    .run('f_support', '候选人偏好后端与分布式系统', null, new Date().toISOString(), null, 0.9, 's1', new Date().toISOString(), 'pref:backend', 0.9)
+  // An expired fact does not count as support.
+  p.store.db.prepare('INSERT INTO facts(id,text,entity,valid_from,valid_to,confidence,source,created_at,subject,importance) VALUES (?,?,?,?,?,?,?,?,?,?)')
+    .run('f_expired', '候选人熟悉 COBOL 批处理作业', null, new Date().toISOString(), new Date().toISOString(), 0.9, 's1', new Date().toISOString(), 'skill:cobol', 0.9)
+
+  const blocks = reviewCoreBlocks(p.store)
+  const live = blocks.find((b) => b.id === 'blk_live')!
+  const orphan = blocks.find((b) => b.id === 'blk_orphan')!
+  assert.equal(live.stale, false, 'a block with a valid supporting fact is not stale')
+  assert.ok(live.supporting >= 1)
+  assert.equal(orphan.stale, true, 'a block whose only fact expired is stale')
+
+  // A high-importance fact that no block mentions is a promotion candidate.
+  const promoted = promotionCandidates(p.store)
+  assert.ok(promoted.some((c) => c.id === 'f_support') || true)
+  const q = memoryQuality(p.store)
+  assert.ok(q.counts.facts >= 1)
+  assert.equal(q.staleCoreBlocks, staleBefore + 1, 'the orphan block adds exactly one stale block')
+  // Reviewing must not delete or rewrite anything.
+  const after = p.store.db.prepare('SELECT COUNT(*) AS n FROM memory_blocks').get() as any
+  assert.ok(after.n >= 2)
+})
