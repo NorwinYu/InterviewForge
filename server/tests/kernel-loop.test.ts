@@ -501,12 +501,13 @@ test('with IFG_DIRECTOR the controller plans by delegating, and falls back when 
 
 test('the director can delegate to another agent through the delegate tool', async () => {
   const p = rt.get('lin')
-  let seen: { agent: string; task: any } | null = null
+  // A holder object: assigning inside the callback does not narrow a plain `let` for TS.
+  const seen: { value: { agent: string; task: any } | null } = { value: null }
   const services: any = {
     store: p.store,
     ledger: p.ledger,
     delegate: async ({ agent, task }: any) => {
-      seen = { agent, task }
+      seen.value = { agent, task }
       return { ok: true, summary: '计划已生成', data: { items: [{ type: 'fundamentals', topic: 'Redis 持久化' }] } }
     },
   }
@@ -516,6 +517,6 @@ test('the director can delegate to another agent through the delegate tool', asy
     { profileId: p.store.profileId, runId: 'r_delegate', agent: 'director', services } as any,
   )
   assert.equal(out.ok, true, out.summary)
-  assert.equal(seen?.agent, 'planner', 'the delegate tool routes to the requested agent')
+  assert.equal(seen.value?.agent, 'planner', 'the delegate tool routes to the requested agent')
   assert.equal((out.data as any).items[0].topic, 'Redis 持久化', 'the sub-agent result comes back intact')
 })
