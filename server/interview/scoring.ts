@@ -12,6 +12,7 @@ import type { Question, QuestionScore, SessionState, SourceRef } from '../kernel
 import { AGENTS } from '../kernel/agents'
 import { judgeScoreIssues, validateJudgeScore } from './validate'
 import { runStep, runSteps } from './run-step'
+import { CONCURRENCY } from './concurrency'
 import { envNum } from '../config'
 
 export function medianScore(values: number[]) {
@@ -38,10 +39,7 @@ export async function judgeQuestion(deps: JudgeDeps, sessionId: string, state: S
     // services.judgePanel always wins.
     const DEFAULT_PANEL: Record<string, number> = { coding: 3, project: 3, fundamentals: 1 }
     const configured = Number(state.config.services?.judgePanel)
-    const panelSize = Math.max(
-      1,
-      Math.min(3, Number.isFinite(configured) && configured > 0 ? configured : DEFAULT_PANEL[q.type] ?? 1),
-    )
+    const panelSize = CONCURRENCY.judgePanel(configured, DEFAULT_PANEL[q.type] ?? 1)
     const judgeTask = {
           question: {
             id: q.id,

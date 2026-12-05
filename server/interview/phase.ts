@@ -20,11 +20,15 @@ export interface PhaseStep<T = unknown> {
   name: string
   run: () => Promise<T> | T
   policy?: StepPolicy
+  /** Skip the step when this returns false. A skipped step is recorded, not silently dropped. */
+  when?: () => boolean
 }
 
 export interface PhaseResult<T = unknown> {
   /** Steps that completed, in order. */
   completed: string[]
+  /** Steps whose `when` said no. */
+  skipped: string[]
   /** Steps that failed, with the message and the policy that was applied. */
   failed: { name: string; message: string; policy: StepPolicy }[]
   /** Values from steps that produced one, keyed by step name. */
@@ -50,8 +54,12 @@ export class PhaseAborted extends Error {
  * happened.
  */
 export async function runPhase<T = unknown>(name: string, steps: PhaseStep<T>[]): Promise<PhaseResult<T>> {
-  const result: PhaseResult<T> = { completed: [], failed: [], values: {} }
+  const result: PhaseResult<T> = { completed: [], skipped: [], failed: [], values: {} }
   for (const step of steps) {
+    if (step.when && !step.when()) {
+      result.skipped.push(step.name)
+      continue
+    }
     const policy = step.policy ?? 'abort'
     try {
       const value = await step.run()

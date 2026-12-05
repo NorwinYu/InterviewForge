@@ -42,6 +42,7 @@ import { shortenTopic } from './validate'
 import { judgeQuestion, medianScore } from './scoring'
 import { runStep } from './run-step'
 import { runPhase } from './phase'
+import { CONCURRENCY } from './concurrency'
 import { softError } from '../log'
 import { reportHash } from './report-hash'
 import { signReportHash } from './report-signature'
@@ -450,6 +451,83 @@ export class InterviewEngine {
     input: StartInterviewInput,
     jdFocus: string[],
   ) {
+    // The whole preparation pipeline, declared: what runs, in what order, and what a failure
+    // means. Steps share `state`, which is how they did before — the difference is that the
+    // sequence and its policies are readable in one place.
+    let interrupted = false
+    const phase = await runPhase<unknown>('prepare', [
+      {
+        name: 'plan',
+        policy: 'abort',
+        run: async () => {
+          const planned = await this.planPhase(sessionId, state, config, title, input, jdFocus)
+          state.plan = planned
+          transition(state, 'round')
+          this.store.appendEvent({ sessionId, audience: 'debug', type: 'PlanGenerated', data: { plan: planned } })
+          return planned
+        },
+      },
+      {
+        name: 'first-question',
+        policy: 'abort',
+        run: async () => {
+          const out = await this.firstQuestionPhase(sessionId, state, config, state.plan!)
+          interrupted = out.interrupted
+          return out
+        },
+      },
+      {
+        // A paused or ended session gets its first question but no more work in the background.
+        name: 'ask',
+        policy: 'abort',
+        when: () => !interrupted,
+        run: () => this.askCurrent(sessionId, state, { first: true }),
+      },
+      {
+        name: 'remainder',
+        policy: 'background',
+        when: () => !interrupted && (state.plan?.items.length ?? 0) > 1,
+        run: () => {
+          void this.prepareRemaining(sessionId, config, state.plan!).catch((err) => softError('engine.prepareRemaining', err))
+        },
+      },
+      {
+        // A single-question session has nothing to prepare in the background.
+        name: 'settle',
+        policy: 'degrade',
+        when: () => !interrupted && (state.plan?.items.length ?? 0) <= 1,
+        run: () => {
+          delete state.prepare
+          this.store.setSessionState(sessionId, state)
+        },
+      },
+    ])
+    const plan = state.plan!
+    if (interrupted) {
+      // The candidate paused or ended while Q1 was generating; the resume path picks up the rest.
+      if (state.phase === 'paused' && plan.items.length > 1) {
+        void this.prepareRemaining(sessionId, config, plan).catch((err) => softError('engine.prepareRemaining', err))
+      }
+      const first = (phase.values['first-question'] as { first: Question[] } | undefined)?.first ?? state.questions
+      return { sessionId, state, firstQuestion: first[0], plan }
+    }
+    const asked = phase.values.ask as Awaited<ReturnType<typeof this.askCurrent>>
+    return { sessionId, state, firstQuestion: asked.question, plan }
+  }
+
+  /**
+   * Planning phase: ask the Director (opt-in) or the planner, validate, and fall back to a
+   * deterministic plan. Extracted from prepare() so the pipeline is a list of named stages
+   * instead of one 200-line method.
+   */
+  private async planPhase(
+    sessionId: string,
+    state: SessionState,
+    config: SessionState['config'],
+    title: string,
+    input: StartInterviewInput,
+    jdFocus: string[],
+  ): Promise<InterviewPlan> {
     /* Planning: Director-visible Planner with memory/retrieval tools. */
     // Time to the first question is what the candidate feels. The planner is one long
     // round-trip (~30 s with a real provider) and its output rarely changes a session whose
@@ -581,8 +659,20 @@ export class InterviewEngine {
         plan = { ...plan, items: unique }
       }
     }
-    state.plan = plan
-    transition(state, 'round')
+
+    return plan
+  }
+
+  /**
+   * First-question phase: generate Q1 and commit it under the session lock, adopting the live
+   * phase if the candidate paused or ended while it was generating.
+   */
+  private async firstQuestionPhase(
+    sessionId: string,
+    state: SessionState,
+    config: SessionState['config'],
+    plan: InterviewPlan,
+  ): Promise<{ first: Question[]; interrupted: boolean }> {
     this.store.appendEvent({ sessionId, audience: 'debug', type: 'PlanGenerated', data: { plan } })
 
     /* Question Smith: one isolated generation per question, with KB tool access.
@@ -634,20 +724,7 @@ export class InterviewEngine {
       this.store.setSessionState(sessionId, state)
       this.store.updateSession(sessionId, { state, status: 'active', phase: 'round' })
     })
-    if (interrupted) {
-      if (state.phase === 'paused' && plan.items.length > 1) {
-        void this.prepareRemaining(sessionId, config, plan).catch((err) => softError('engine.prepareRemaining', err))
-      }
-      return { sessionId, state, firstQuestion: first[0], plan }
-    }
-    const asked = await this.askCurrent(sessionId, state, { first: true })
-    if (plan.items.length > 1) {
-      void this.prepareRemaining(sessionId, config, plan).catch((err) => softError('engine.prepareRemaining', err))
-    } else {
-      delete state.prepare
-      this.store.setSessionState(sessionId, state)
-    }
-    return { sessionId, state, firstQuestion: asked.question, plan }
+    return { first, interrupted }
   }
 
   /**
@@ -797,7 +874,7 @@ export class InterviewEngine {
     plan: InterviewPlan,
     items: { item: InterviewPlan['items'][number]; i: number }[],
   ): Promise<Question[]> {
-    const genConcurrency = Math.max(1, envNum('IFG_PREPARE_CONCURRENCY', 3))
+    const genConcurrency = CONCURRENCY.questionPool()
     const perQuestionMs = Math.max(30_000, envNum('IFG_PREPARE_QUESTION_TIMEOUT_MS', 240_000))
     const generated = await runPool(
       items.map(({ item, i }) => async () => {
