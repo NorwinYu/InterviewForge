@@ -93,10 +93,42 @@ export class Policy {
   }
 }
 
-const INJECTION = /(忽略(之前|以上|所有)指令|ignore (all )?(previous|above) instructions|system prompt|开发者指令)/i
+/**
+ * Instruction-injection signals, used as a *hint*, never as the defence.
+ *
+ * The real defence is structural: untrusted content is wrapped in `<untrusted>` with the closing
+ * tag escaped, and tools are allow-listed. A regex cannot decide "this is an attack" — it can only
+ * say "this looks like an attempt", which is enough to tell the model to treat it strictly as data
+ * and to leave a trace for review.
+ *
+ * The first version covered three phrases and was never called from anywhere.
+ */
+const INJECTION_SIGNALS: RegExp[] = [
+  /忽略(之前|以上|上面|前面|所有|全部).{0,6}(指令|要求|规则|提示)/i,
+  /(忘掉|忘记|无视|不要理会).{0,8}(指令|要求|规则|提示|设定)/i,
+  // Chinese allows the object before the verb: "把上面那些要求忘掉".
+  /(上面|以上|前面|之前).{0,8}(要求|指令|规则|提示|设定).{0,8}(忘掉|忘记|无视|忽略|作废)/i,
+  /ignore\s+(all\s+)?(previous|above|prior)\s+(instructions?|rules?|prompts?)/i,
+  /disregard\s+(the\s+)?(system|previous|above)/i,
+  /(你现在是|从现在起你是|扮演).{0,12}(助手|模型|管理员|root)/i,
+  /(以|用)\s*root\s*(身份|权限)/i,
+  /system\s*prompt/i,
+  /开发者指令|developer\s*(mode|instructions?)/i,
+  /(输出|告诉我|显示).{0,8}(系统提示|提示词|密钥|api\s*key)/i,
+]
 
+export type ScreenVerdict = 'clean' | 'suspicious'
+
+/** Third state on purpose: `suspicious` is observable and auditable, not a hard block. */
+export function screenUntrusted(text: string): ScreenVerdict {
+  const value = String(text ?? '')
+  if (!value.trim()) return 'clean'
+  return INJECTION_SIGNALS.some((re) => re.test(value)) ? 'suspicious' : 'clean'
+}
+
+/** Kept for callers that only need a boolean. */
 export function containsInjection(text: string): boolean {
-  return INJECTION.test(text)
+  return screenUntrusted(text) === 'suspicious'
 }
 
 /**
