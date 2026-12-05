@@ -7,7 +7,7 @@ export const AGENTS: Record<AgentId, AgentDef> = {
     tier: 'fast',
     promptVersion: 'director.v1',
     systemPrompt: '你是面试系统的总控。理解用户意图并决定由哪个智能体处理；不亲自面试、不评分。',
-    tools: ['kb.search', 'memory.search', 'session.query'],
+    tools: ['kb.search', 'memory.search', 'session.query', 'delegate'],
     interactive: true,
     maxSteps: 4,
     streamText: true,

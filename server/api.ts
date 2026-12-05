@@ -18,6 +18,7 @@ import { registerProviders } from './routes/providers'
 import { registerProvenance } from './routes/provenance'
 import { registerMemory } from './routes/memory'
 import { registerRuns } from './routes/runs'
+import { registerA2A } from './routes/a2a'
 import { AGENTS } from './kernel/agents'
 import { listSkills } from './kernel/skills'
 import { coreBlocks, heatmap } from './capabilities/memory'
@@ -812,6 +813,7 @@ registerSessions(app)
 
 /* ---------------- runs ---------------- */
 registerRuns(app)
+registerA2A(app, rt)
 
 /* ---------------- external MCP client ---------------- */
 

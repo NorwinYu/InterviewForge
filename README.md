@@ -22,7 +22,7 @@ Keep your résumé, knowledge base and API keys on your machine. Meet an intervi
 
 InterviewForge is a **local-first, fully traceable** AI interview studio: your résumé, knowledge base and API keys stay on your machine; reasoning reaches a provider only when you configure one, and every outbound call is recorded in `egress`. It is not a shell — every screen reads and writes the real API, with no offline demo mode, no mocked page and no preset value behind a control. See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for the module/storage/API inventory and isolation test, [`docs/BACKEND.md`](docs/BACKEND.md) for the design-to-code map and the honest list of what is not production-ready, [`docs/OPERATIONS.md`](docs/OPERATIONS.md) for the data-source/API map, on-disk layout and a step-by-step guide to running it for real, and [`docs/TESTING.md`](docs/TESTING.md) for test coverage and the boundaries it does not cover. [`docs/RESEARCH.md`](docs/RESEARCH.md) records which external work informed the retrieval and topic-hierarchy design, what was measured, and what was evaluated and rejected.
 
-**Status** — 305 backend tests, 29 web unit tests, 30 trajectory checks, report hash + HMAC signature verified, `ifg doctor` green. What is *not* bundled: cloud API keys and larger embedding models — configure the DeepSeek key in Providers (one key drives chat/ASR/TTS/Search/Vision/OCR), and install `bge-small-zh` (or a larger bge) for semantic search. 
+**Status** — 310 backend tests, 29 web unit tests, 30 trajectory checks, report hash + HMAC signature verified, `ifg doctor` green. What is *not* bundled: cloud API keys and larger embedding models — configure the DeepSeek key in Providers (one key drives chat/ASR/TTS/Search/Vision/OCR), and install `bge-small-zh` (or a larger bge) for semantic search. 
 
 UI highlights:
 
@@ -40,7 +40,7 @@ The backend in `server/` is not a mock: it persists sessions, events, checkpoint
 
 - **Kernel** — agent loop, deterministic session graph, context assembly with manifests, tool runtime, hooks, policy, checkpoints, per-agent runs.
 - **Agents** — Director, Planner, Question Smith, Interviewer, Turn Analyst, Judge, Coach and Memory Curator, with structurally isolated contexts (the interviewer never sees reference answers).
-- **Tools** — 15 zod-validated tools: `kb.search`, `kb.read`, `resume.read`, `memory.search`, `memory.propose`, `question.next`, `notes.write`, `round.close`, `code.run`, `session.query`, `web.search`, `web.fetch`, `mcp.list`, `mcp.call`, `ui.present` (declared but not assigned to any agent yet).
+- **Tools** — 16 zod-validated tools: `kb.search`, `kb.read`, `resume.read`, `memory.search`, `memory.propose`, `question.next`, `notes.write`, `round.close`, `code.run`, `session.query`, `web.search`, `web.fetch`, `mcp.list`, `mcp.call`, `delegate` (Director → sub-agent), `ui.present` (declared but not assigned to any agent yet).
 - **Storage** — `system.db`, one `app.db` and one `lineage.db` per Profile; append-only events; outbox projection into the provenance graph.
 - **Admin audit** — the Admin audit panel reads real `admin_audit` entries (profile, provider/MCP and system actions) filters them by scope, and supports server-side search, date range filtering, paginated loading, CSV export (synchronous or as a recorded background job written under `~/.interviewforge/exports`).
 - **Profiles** — admins can create/update/delete Profiles; each gets an isolated seeded `app.db` + `lineage.db`. The last admin cannot be demoted or deleted. The Admin page can reset a Profile PIN (revoking its device tokens), export the active Profile's `.tar.gz` backup, and delete other Profiles with an explicit confirmation. The active Profile can delete itself from Settings after re-entering its PIN.
@@ -118,7 +118,7 @@ flowchart TB
       policy["policy<br/>steps · follow-ups · session budget"]
       ctx["context assembly + KV-cache prefix"]
     end
-    tools["15 tools<br/>kb.read · kb.search · web.search · web.fetch<br/>resume.read · memory.search · memory.propose<br/>notes.write · code.run · question.next<br/>round.close · session.query · ui.present<br/>mcp.list · mcp.call"]
+    tools["16 tools<br/>kb.read · kb.search · web.search · web.fetch<br/>resume.read · memory.search · memory.propose<br/>notes.write · code.run · question.next<br/>round.close · session.query · ui.present<br/>mcp.list · mcp.call · delegate"]
     gateway["Provider gateway<br/>DeepSeek · OpenAI · Anthropic · mock"]
     prove["Provenance ledger<br/>claim → citation → call"]
     runner["Code runner<br/>Pyodide worker · python3 · g++ · javac"]

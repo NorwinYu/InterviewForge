@@ -12,7 +12,7 @@ import type {
   SessionState,
   SourceRef,
 } from '../kernel/types'
-import { nowIso, shortId, envNum } from '../config'
+import { nowIso, shortId, envFlag, envNum } from '../config'
 
 /** Run async tasks with a bounded number in flight, preserving result order. */
 async function runPool<T>(tasks: (() => Promise<T>)[], concurrency: number): Promise<T[]> {
@@ -41,6 +41,7 @@ import { transition } from './graph'
 import { shortenTopic } from './validate'
 import { judgeQuestion, medianScore } from './scoring'
 import { runStep } from './run-step'
+import { runPhase } from './phase'
 import { softError } from '../log'
 import { reportHash } from './report-hash'
 import { signReportHash } from './report-signature'
@@ -459,6 +460,29 @@ export class InterviewEngine {
     let planResult: { json?: unknown } = { json: null }
     if (curated) {
       this.store.appendEvent({ sessionId, audience: 'debug', type: 'PlanSkipped', data: { reason: 'focusKps 已指定考点' } })
+    } else if (envFlag('IFG_DIRECTOR')) {
+      // Director-first planning: the total controller decides what to do and delegates to the
+      // planner through the `delegate` tool. It is opt-in because it adds a round-trip before the
+      // first question, and the deterministic path below is already good enough — this is for
+      // callers who want the orchestration itself to be observable.
+      const dir = await runStep({ kernel: this.kernel, store: this.store }, sessionId, state, {
+        agent: 'director',
+        task: {
+          goal: 'plan-interview',
+          instruction: '请委派 planner 生成面试计划，并原样返回它的 JSON 计划。不要自己出题或评分。',
+          config: { ...config, title, recruiterRole: input.role, jdFocus },
+        },
+        taskLabel: '总控编排',
+        timeoutMs: Math.max(10_000, envNum('IFG_DIRECTOR_TIMEOUT_MS', 40_000)),
+        code: 'director_failed',
+      })
+      if (dir.ok && dir.json) {
+        planResult = { json: dir.json }
+        this.store.appendEvent({ sessionId, audience: 'debug', type: 'DirectorPlanned', data: { runId: dir.runId, durationMs: dir.durationMs } })
+      } else if (dir.ok) {
+        // The Director answered in prose: keep it for the record, fall back to the planner.
+        this.store.appendEvent({ sessionId, audience: 'debug', type: 'DirectorFallback', data: { reason: 'no json plan', text: dir.text.slice(0, 200) } })
+      }
     } else {
       const planStep = await runStep({ kernel: this.kernel, store: this.store }, sessionId, state, {
         agent: 'planner',
@@ -471,6 +495,18 @@ export class InterviewEngine {
       // A deadline is expected here (the deterministic plan takes over), so it is not an error
       // the caller should act on — but it is recorded, and the run is already cancelled.
       else this.store.appendEvent({ sessionId, audience: 'debug', type: 'PlanDeadline', data: { reason: planStep.reason, message: planStep.message.slice(0, 120) } })
+      // When the Director was tried and produced nothing, fall back to the planner rather than
+      // letting an empty plan reach the deterministic fallback.
+      if (!planResult.json && envFlag('IFG_DIRECTOR')) {
+        const plannerStep = await runStep({ kernel: this.kernel, store: this.store }, sessionId, state, {
+          agent: 'planner',
+          task: { config: { ...config, title, recruiterRole: input.role, jdFocus, focusKps: config.focusKps ?? [] } },
+          taskLabel: '生成面试计划',
+          timeoutMs: planDeadlineMs,
+          code: 'plan_deadline',
+        })
+        if (plannerStep.ok) planResult = { json: plannerStep.json }
+      }
     }
     let plan: InterviewPlan
     const planIssues = validatePlan(planResult.json)
@@ -1393,48 +1429,75 @@ export class InterviewEngine {
     this.store.appendEvent({ sessionId, audience: 'candidate', type: 'ScoreSubmitted', data: { score: report.score, verdict: report.verdict } })
 
     // Memory curation is best-effort: the report is already saved, and a curator outage must
-    // not leave the session stuck in `consolidating` with no way to reach `ended`.
-    try {
-      const curator = await runStep({ kernel: this.kernel, store: this.store }, sessionId, state, {
-        agent: 'memory-curator',
-        task: { report, sessionId },
-        taskLabel: '记忆沉淀',
-        timeoutMs: Math.max(20_000, envNum('IFG_CURATOR_TIMEOUT_MS', 90_000)),
-        code: 'curator_failed',
+    // not leave the session stuck in `consolidating` with no way to reach `ended`. The steps and
+    // what happens when each fails are declared here instead of being implied by nesting.
+    const phase = await runPhase('consolidate', [
+      {
+        name: 'curator',
+        policy: 'background',
+        run: async () => {
+          const curator = await runStep({ kernel: this.kernel, store: this.store }, sessionId, state, {
+            agent: 'memory-curator',
+            task: { report, sessionId },
+            taskLabel: '记忆沉淀',
+            timeoutMs: Math.max(20_000, envNum('IFG_CURATOR_TIMEOUT_MS', 90_000)),
+            code: 'curator_failed',
+          })
+          if (!curator.ok) throw new Error(curator.message)
+          const curatorRaw = (curator.json ?? {}) as any
+          this.noteValidation(sessionId, 'memory-curator', validateCuratorOutput(curatorRaw))
+          return normalizeCuratorOutput(curatorRaw)
+        },
+      },
+      {
+        name: 'learner-model',
+        policy: 'degrade',
+        run: () => {
+          for (const q of state.questions) {
+            const s = state.scores.find((x) => x.questionId === q.id)
+            if (s) updateLearnerModel(this.store, sessionId, q, s)
+          }
+        },
+      },
+      {
+        name: 'consolidate',
+        policy: 'degrade',
+        run: () =>
+          consolidateSession(this.store, sessionId, report, state.config.jd ? analyzeJd(this.store, state.config.jd, state.config.resumeId).missing.slice(0, 2) : []),
+      },
+      { name: 'snapshot', policy: 'degrade', run: () => snapshotLearner(this.store, sessionId) },
+      {
+        name: 'memory-writes',
+        policy: 'degrade',
+        run: () => {
+          const cu = (phase.values.curator ?? {}) as any
+          if (cu.episode) {
+            this.store.db
+              .prepare('INSERT INTO episodes(id,session_id,summary,importance,created_at) VALUES (?,?,?,?,?)')
+              .run(shortId('ep'), sessionId, String(cu.episode), Number(cu.importance ?? 0.6), nowIso())
+          }
+          if (cu.reflection) {
+            this.store.db
+              .prepare('INSERT INTO reflections(id,text,session_id,tags,created_at) VALUES (?,?,?,?,?)')
+              .run(shortId('refl'), String(cu.reflection), sessionId, JSON.stringify(['curator']), nowIso())
+          }
+          for (const f of cu.facts ?? []) {
+            this.store.db
+              .prepare('INSERT INTO facts(id,text,entity,valid_from,valid_to,confidence,source,created_at,subject,importance) VALUES (?,?,?,?,?,?,?,?,?,?)')
+              .run(shortId('f'), String(f.text), f.entity ?? null, nowIso(), null, Number(f.confidence ?? 0.7), sessionId, nowIso(), normaliseSubject(f.subject, f.text), Number(f.importance ?? 0.5))
+          }
+          // Keep the memory search index in step with what consolidation wrote.
+          reindexMemory(this.store)
+        },
+      },
+    ])
+    for (const failure of phase.failed) {
+      this.store.appendEvent({
+        sessionId,
+        audience: 'debug',
+        type: 'error',
+        data: { code: failure.name === 'curator' ? 'curator_failed' : 'consolidation', step: failure.name, message: failure.message, retryable: true },
       })
-      if (!curator.ok) throw new Error(curator.message)
-      const curatorRaw = (curator.json ?? {}) as any
-      this.noteValidation(sessionId, 'memory-curator', validateCuratorOutput(curatorRaw))
-      const cu = normalizeCuratorOutput(curatorRaw)
-      try {
-        for (const q of state.questions) {
-          const s = state.scores.find((x) => x.questionId === q.id)
-          if (s) updateLearnerModel(this.store, sessionId, q, s)
-        }
-        consolidateSession(this.store, sessionId, report, state.config.jd ? analyzeJd(this.store, state.config.jd, state.config.resumeId).missing.slice(0, 2) : [])
-        snapshotLearner(this.store, sessionId)
-        if (cu.episode) {
-          this.store.db
-            .prepare('INSERT INTO episodes(id,session_id,summary,importance,created_at) VALUES (?,?,?,?,?)')
-            .run(shortId('ep'), sessionId, String(cu.episode), Number(cu.importance ?? 0.6), nowIso())
-        }
-        if (cu.reflection) {
-          this.store.db
-            .prepare('INSERT INTO reflections(id,text,session_id,tags,created_at) VALUES (?,?,?,?,?)')
-            .run(shortId('refl'), String(cu.reflection), sessionId, JSON.stringify(['curator']), nowIso())
-        }
-        for (const f of cu.facts ?? []) {
-          this.store.db
-            .prepare('INSERT INTO facts(id,text,entity,valid_from,valid_to,confidence,source,created_at,subject,importance) VALUES (?,?,?,?,?,?,?,?,?,?)')
-            .run(shortId('f'), String(f.text), f.entity ?? null, nowIso(), null, Number(f.confidence ?? 0.7), sessionId, nowIso(), normaliseSubject(f.subject, f.text), Number(f.importance ?? 0.5))
-        }
-        // Keep the memory search index in step with what consolidation wrote.
-        reindexMemory(this.store)
-      } catch (err) {
-        this.store.appendEvent({ sessionId, audience: 'debug', type: 'error', data: { code: 'consolidation', message: String(err), retryable: true } })
-      }
-    } catch (err: any) {
-      this.store.appendEvent({ sessionId, audience: 'debug', type: 'error', data: { code: 'curator_failed', message: String(err?.message ?? err).slice(0, 300), retryable: true } })
     }
     transition(state, 'ended')
     this.store.updateSession(sessionId, { state, status: 'completed', phase: 'ended' })

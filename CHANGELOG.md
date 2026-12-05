@@ -6,6 +6,9 @@
 
 ### Added
 
+- **A2A 接入（最小可用）**：`GET /.well-known/agent-card.json` 供第三方 agent 发现能力，`POST /a2a` 提供 `message/send` / `tasks/get` / `tasks/cancel`。一个 A2A task 对应一场面试：首条消息返回 `input-required` 与第一题，后续消息视为作答，结束时 `completed` 并带报告产物。未实现流式与推送，卡片里明确声明 `streaming: false`。端到端测试用真实 app 跑完一整场并校验报告产物。
+- **Director 可编排（可选）**：新增 `delegate` 工具（planner / question-smith / interviewer / coach），`IFG_DIRECTOR=1` 时总控先编排、委派 planner 产出计划；返回散文、超时或计划不合法都会回退到原有确定性路径，并留下 `DirectorPlanned` / `DirectorFallback` 事件。默认关闭——它多一次往返，确定性路径已够用。
+- **阶段声明化**：`server/interview/phase.ts` 的 `runPhase()` 把「步骤 + 失败策略（abort/degrade/background）」写成数据，会话收尾的记忆沉淀阶段已改用它：某个步骤失败不再由嵌套深度决定行为。
 - **工具参数错误变得可行动**：schema 校验失败过去只返回一句「工具参数或执行错误」，模型拿不到可修正的信息。现在返回字段路径与原因（`query: String must contain at least 1 character(s)`），并记 `tool.schema_rejected` 事件，模型可在同一轮内自行改正。这是「没有约束解码」时的补偿手段：schema 在执行前强制，反馈要能指导重试。
 - **核心记忆块可审查、记忆质量可观测**：核心块过去只被写入、从不复查——支撑事实全部过期后它仍然常驻 prompt。新增 `reviewCoreBlocks()`（按标题 token 判断支撑，标记 `stale` 并说明原因）与 `promotionCandidates()`（importance ≥ 0.8 却未被任何块覆盖的事实）。两者**只读**，退休常驻记忆由人决定。`GET /memory/quality` 暴露计数、反思使用率、事实平均重要性、同 subject 冲突数、陈旧块数。
 - **早前轮次不再消失**：上下文过去只保留最近 3 题、每题截断 260 字符，9 题的面试到第 7 题就把前面全丢了。现在最近 3 题保持原文（绝对编号），更早的轮次改成基于已有评分的结构化摘要：`Q1（考点）：84 分 · 命中 3/4 · 未命中「重写期间的阻塞」`。不额外调用模型，确定性且可测试。

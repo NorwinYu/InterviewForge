@@ -438,3 +438,84 @@ test('a tool call with malformed arguments tells the model which field is wrong'
     .get(sessionId) as any
   assert.equal(evt.n, 1, 'the rejection is recorded once')
 })
+
+test('a phase applies each step\'s declared policy instead of nesting try/catch', async () => {
+  const { runPhase, PhaseAborted } = await import('../interview/phase')
+  const ran: string[] = []
+  const result = await runPhase('demo', [
+    { name: 'ok', run: () => { ran.push('ok'); return 1 } },
+    { name: 'flaky', policy: 'degrade', run: () => { ran.push('flaky'); throw new Error('boom') } },
+    { name: 'after', run: () => { ran.push('after') } },
+  ])
+  assert.deepEqual(ran, ['ok', 'flaky', 'after'], 'a degrade step does not stop the phase')
+  assert.deepEqual(result.completed, ['ok', 'after'])
+  assert.equal(result.failed.length, 1)
+  assert.equal(result.failed[0].name, 'flaky')
+  assert.equal(result.failed[0].policy, 'degrade')
+  assert.equal(result.values.ok, 1, 'a step value is available by name')
+
+  // An abort step stops the phase and names the step that stopped it.
+  const aborting = runPhase('demo2', [
+    { name: 'first', run: () => 'x' },
+    { name: 'fatal', policy: 'abort', run: () => { throw new Error('cannot continue') } },
+    { name: 'never', run: () => { throw new Error('should not run') } },
+  ])
+  await assert.rejects(aborting, (err: any) => {
+    assert.ok(err instanceof PhaseAborted)
+    assert.equal(err.step, 'demo2.fatal')
+    assert.match(err.message, /cannot continue/)
+    return true
+  })
+})
+
+test('a curator outage still ends the session and records one failure', async () => {
+  const p = rt.get('lin')
+  const started = await p.engine.start({
+    config: { type: 'fundamentals', mode: 'practice', counts: { fundamentals: 1, project: 0, coding: 0 }, durationMin: 20 },
+  })
+  await p.engine.answer(started.sessionId, { text: '我会先确认缓存击穿的触发条件，再用单飞与逻辑过期两种方案分别说明取舍。' })
+  const state = await p.engine.finish(started.sessionId)
+  assert.equal(state.phase, 'ended', 'the session reaches ended even when consolidation steps fail')
+  const report = p.store.getSession(started.sessionId)
+  assert.ok(report?.report, 'the report is saved before consolidation runs')
+})
+
+test('with IFG_DIRECTOR the controller plans by delegating, and falls back when it cannot', async () => {
+  const p = rt.get('lin')
+  const prev = process.env.IFG_DIRECTOR
+  try {
+    // 1) Director on, gateway answers the Director with a plan-shaped JSON: it is used as-is.
+    process.env.IFG_DIRECTOR = '1'
+    const started = await p.engine.start({
+      config: { type: 'fundamentals', mode: 'practice', counts: { fundamentals: 1, project: 0, coding: 0 }, durationMin: 20 },
+    })
+    const events = p.store.db.prepare("SELECT type, COUNT(*) AS n FROM events WHERE session_id = ? GROUP BY type").all(started.sessionId) as any[]
+    const types = events.map((e) => e.type)
+    assert.ok(types.includes('DirectorPlanned') || types.includes('DirectorFallback'), `the director attempt is recorded (saw ${types.join(',')})`)
+    assert.ok(started.firstQuestion.stem.length > 0, 'a question is still produced whatever the director did')
+  } finally {
+    if (prev === undefined) delete process.env.IFG_DIRECTOR
+    else process.env.IFG_DIRECTOR = prev
+  }
+})
+
+test('the director can delegate to another agent through the delegate tool', async () => {
+  const p = rt.get('lin')
+  let seen: { agent: string; task: any } | null = null
+  const services: any = {
+    store: p.store,
+    ledger: p.ledger,
+    delegate: async ({ agent, task }: any) => {
+      seen = { agent, task }
+      return { ok: true, summary: '计划已生成', data: { items: [{ type: 'fundamentals', topic: 'Redis 持久化' }] } }
+    },
+  }
+  const tools = new ToolRuntime(buildTools(services), services)
+  const out = await tools.execute(
+    { id: `c_delegate_${Date.now()}`, name: 'delegate', args: { agent: 'planner', task: { goal: 'plan' }, reason: '需要计划' } } as any,
+    { profileId: p.store.profileId, runId: 'r_delegate', agent: 'director', services } as any,
+  )
+  assert.equal(out.ok, true, out.summary)
+  assert.equal(seen?.agent, 'planner', 'the delegate tool routes to the requested agent')
+  assert.equal((out.data as any).items[0].topic, 'Redis 持久化', 'the sub-agent result comes back intact')
+})

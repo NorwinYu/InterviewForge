@@ -19,6 +19,12 @@ export const ROOT = path.resolve(import.meta.dirname, '..')
  * Number(env) with a real fallback: a typo like IFG_PROFILE_TOKEN_TTL_HOURS=abc must not
  * become NaN — a NaN TTL locks everyone out and a NaN setInterval fires every millisecond.
  */
+/** A boolean switch: unset or "0"/"false"/"off" is off, anything else is on. */
+export function envFlag(name: string): boolean {
+  const raw = (process.env[name] ?? '').trim().toLowerCase()
+  return raw !== '' && raw !== '0' && raw !== 'false' && raw !== 'off'
+}
+
 export function envNum(name: string, fallback: number): number {
   const raw = process.env[name]
   if (raw === undefined || raw.trim() === '') return fallback
