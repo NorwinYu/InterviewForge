@@ -1097,7 +1097,7 @@ export class InterviewEngine {
       const direction = forceCode
         ? `${a.direction ? `${a.direction}；` : ''}候选人还没有在代码编辑器中运行过任何代码，请明确要求对方在右侧代码编辑器中实现本题并点击「运行代码」，通过样例后再继续讨论思路`
         : (a.direction ?? '失败路径与对账闭环')
-      this.store.appendEvent({ sessionId, audience: 'debug', type: 'RoundDecision', data: { action: 'followup', reason: forceCode ? `未运行代码，强制要求编码：${a.summary ?? ''}` : a.summary, followUps: state.followUps } })
+      this.store.appendEvent({ sessionId, audience: 'debug', type: 'RoundDecision', data: { action: 'followup', reason: forceCode ? `未运行代码，强制要求编码：${a.summary ?? ''}` : a.summary, followUps: state.followUps, coverage: a.coverage } })
       await this.askCurrent(sessionId, state, { followUp: direction })
       state.updatedAt = nowIso()
       this.store.setSessionState(sessionId, state)

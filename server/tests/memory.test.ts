@@ -15,7 +15,7 @@ process.env.IFG_MOCK = '1'
 process.env.IFG_SEED_DEMO = '1'
 
 const { Runtime } = await import('../runtime')
-const { memorySearch, coreBlocks, reindexMemory } = await import('../capabilities/memory')
+const { memorySearch, coreBlocks, reindexMemory, listEvictions } = await import('../capabilities/memory')
 const { buildTools, ToolRuntime } = await import('../kernel/tools')
 const { ProvenanceLedger } = await import('../kernel/provenance')
 
@@ -103,4 +103,23 @@ test('a fact without a subject gets a normalised fallback instead of an empty ke
   const { normaliseSubject } = await import('../interview/validate')
   assert.equal(normaliseSubject('  Pref:Backend ', 'x'), 'pref:backend')
   assert.equal(normaliseSubject(undefined, '候选人偏好后端方向'), '候选人偏好后端方向')
+})
+
+test('a purged session leaves an audit trail explaining what was forgotten', () => {
+  const p = rt.get('lin')
+  const state: any = { phase: 'ended', config: {}, questions: [], index: 0, followUps: 0, answers: [], scores: [], hints: [], codeRuns: [], counters: { tokens: 0, costUsd: 0 }, startedAt: new Date().toISOString(), updatedAt: new Date().toISOString() }
+  const sid = p.store.createSession({ title: '遗忘审计', type: 'fundamentals', config: state.config, state })
+  p.store.db.prepare('INSERT INTO episodes(id,session_id,summary,importance,created_at) VALUES (?,?,?,?,?)')
+    .run('ep_gone', sid, '这场面试里的一次重要讨论', 0.9, new Date().toISOString())
+  p.store.db.prepare('INSERT INTO reflections(id,text,session_id,tags,created_at) VALUES (?,?,?,?,?)')
+    .run('refl_gone', '一条会被一起删掉的反思', sid, '[]', new Date().toISOString())
+  // Purge refuses a live session on purpose; archive first, as the UI does.
+  p.store.archiveSession(sid, true)
+  p.store.purgeSession(sid)
+  const rows = listEvictions(p.store, 20)
+  const evicted = rows.filter((r) => r.reason === 'session_purged')
+  assert.ok(evicted.some((r) => r.ref_id === 'ep_gone' && r.kind === 'episode'), 'the episode deletion is recorded')
+  assert.ok(evicted.some((r) => r.ref_id === 'refl_gone' && r.kind === 'reflection'), 'the reflection deletion is recorded')
+  // And the row really is gone, so the trail is the only way to know it existed.
+  assert.equal((p.store.db.prepare('SELECT COUNT(*) AS n FROM episodes WHERE id = ?').get('ep_gone') as any).n, 0)
 })

@@ -20,6 +20,31 @@ export interface MemoryHit {
  * The weight of an insight is earned by being used and surviving (R6); without this counter every
  * reflection would keep its starting weight forever, and a wrong one would stay authoritative.
  */
+/**
+ * Leave a trace when a memory row disappears.
+ *
+ * Without this, "why don't I remember that?" had three indistinguishable answers — never
+ * recorded, deleted with its session, or superseded. A memory system that forgets silently is
+ * impossible to debug and impossible to trust.
+ */
+export function recordEviction(
+  store: ProfileStore,
+  kind: 'episode' | 'fact' | 'reflection',
+  refId: string,
+  reason: 'session_purged' | 'superseded' | 'manual',
+  detail?: string,
+): void {
+  store.db
+    .prepare('INSERT INTO memory_evictions(id, kind, ref_id, reason, detail, at) VALUES (?,?,?,?,?,?)')
+    .run(shortId('ev'), kind, refId, reason, detail ?? null, nowIso())
+}
+
+export function listEvictions(store: ProfileStore, limit = 50) {
+  return store.db
+    .prepare('SELECT * FROM memory_evictions ORDER BY at DESC LIMIT ?')
+    .all(Math.max(1, Math.min(500, limit))) as any[]
+}
+
 export function markReflectionsUsed(store: ProfileStore, ids: string[]): void {
   if (!ids.length) return
   const stmt = store.db.prepare('UPDATE reflections SET hits = COALESCE(hits, 0) + 1, last_used_at = ? WHERE id = ?')

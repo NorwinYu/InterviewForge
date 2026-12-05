@@ -198,6 +198,19 @@ export class ProfileStore {
       this.db.prepare('DELETE FROM report_versions WHERE session_id = ?').run(id)
       // Derived learner data that still pointed at this session.
       this.db.prepare('DELETE FROM kp_snapshots WHERE session_id = ?').run(id)
+      // Record what is about to disappear before deleting it, so a later "why did I forget
+      // this" has an answer instead of a shrug.
+      const evict = this.db.prepare('INSERT INTO memory_evictions(id, kind, ref_id, reason, detail, at) VALUES (?,?,?,?,?,?)')
+      const now = new Date().toISOString()
+      for (const [kind, sql, col] of [
+        ['episode', 'SELECT id FROM episodes WHERE session_id = ?', id],
+        ['reflection', 'SELECT id FROM reflections WHERE session_id = ?', id],
+        ['fact', 'SELECT id FROM facts WHERE source = ?', id],
+      ] as const) {
+        for (const row of this.db.prepare(sql).all(col) as any[]) {
+          evict.run(`ev_${row.id}`, kind, row.id, 'session_purged', `session ${id}`, now)
+        }
+      }
       this.db.prepare('DELETE FROM episodes WHERE session_id = ?').run(id)
       this.db.prepare('DELETE FROM reflections WHERE session_id = ?').run(id)
       this.db.prepare('DELETE FROM facts WHERE source = ?').run(id)
