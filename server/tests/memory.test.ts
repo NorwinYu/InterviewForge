@@ -55,3 +55,17 @@ test('memory.search does not repeat the core blocks already in the system prompt
   const kinds = ((out.data as any[]) ?? []).map((h) => h.kind)
   assert.ok(!kinds.includes('core'), `memory.search returned core blocks: ${kinds.join(',')}`)
 })
+
+test('a reflection earns its weight instead of starting at the top', () => {
+  const p = rt.get('lin')
+  p.store.db.prepare('INSERT INTO reflections(id,text,session_id,tags,created_at,hits) VALUES (?,?,?,?,?,?)')
+    .run('refl_fresh', '面试时先给结论再展开', 's1', '[]', new Date().toISOString(), 0)
+  p.store.db.prepare('INSERT INTO reflections(id,text,session_id,tags,created_at,hits) VALUES (?,?,?,?,?,?)')
+    .run('refl_used', '面试时先给结论再展开', 's2', '[]', new Date().toISOString(), 5)
+  const hits = memorySearch(p.store, '面试 结论', 20)
+  const fresh = hits.find((h) => h.id === 'refl_fresh')!
+  const used = hits.find((h) => h.id === 'refl_used')!
+  assert.ok(fresh && used, 'both reflections should be returned')
+  assert.ok(used.score > fresh.score, 'a reflection used five times must outrank a fresh one')
+  assert.ok(fresh.score < 0.6 + 0.55, 'a fresh reflection must not start with top weight')
+})

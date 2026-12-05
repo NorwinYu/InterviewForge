@@ -1,6 +1,6 @@
 import type { AgentDef, AssembledContext, ContextManifestItem, SessionState, SourceRef, ChatMessage } from './types'
 import type { ProfileStore } from '../store/profile-store'
-import { coreBlocks, memorySearch } from '../capabilities/memory'
+import { coreBlocks, markReflectionsUsed, memorySearch } from '../capabilities/memory'
 import { resumeContext } from '../capabilities/resume'
 import { loadSkill, rubricPrompt } from './skills'
 import { escapeUntrusted } from './policy'
@@ -70,11 +70,13 @@ export class ContextEngine {
       systemParts.push(core)
       layers.push({ name: 'L2m memory', tokens: tokensOf(core) })
 
-      const related = memorySearch(this.store, (input.task as any).question?.topic ?? '面试', 4)
-        .filter((m) => m.kind !== 'core')
-        .map((m) => `- ${m.text}`)
-        .join('\n')
-      if (related) volatile.push(`<memory kind="related">\n${related}\n</memory>`)
+      const relatedHits = memorySearch(this.store, (input.task as any).question?.topic ?? '面试', 4).filter((m) => m.kind !== 'core')
+      const related = relatedHits.map((m) => `- ${m.text}`).join('\n')
+      if (related) {
+        volatile.push(`<memory kind="related">\n${related}\n</memory>`)
+        // Weight is earned by use; only count what actually reached the model.
+        markReflectionsUsed(this.store, relatedHits.filter((m) => m.kind === 'reflection').map((m) => m.id))
+      }
     }
 
     if (def.context.resume) {

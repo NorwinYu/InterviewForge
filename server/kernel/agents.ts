@@ -116,7 +116,3 @@ export const AGENTS: Record<AgentId, AgentDef> = {
   },
 }
 
-export function agentFor(type: string): AgentDef {
-  if (type === 'coding') return { ...AGENTS['question-smith'], id: 'question-smith' }
-  return AGENTS['question-smith']
-}
