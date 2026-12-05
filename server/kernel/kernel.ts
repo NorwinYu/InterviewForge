@@ -584,6 +584,23 @@ export class AgentKernel {
     return [...this.active.values()].map((v) => v.sessionId).filter(Boolean) as string[]
   }
 
+  /**
+   * Abort every in-flight run belonging to a session.
+   *
+   * Used when the caller has already given up (an answer timed out): without it the run kept
+   * generating, burning tokens and writing rows for a request nobody was waiting for.
+   */
+  cancelSession(sessionId: string): number {
+    let cancelled = 0
+    for (const [runId, run] of this.active) {
+      if (run.sessionId !== sessionId) continue
+      run.controller.abort()
+      this.active.delete(runId)
+      cancelled += 1
+    }
+    return cancelled
+  }
+
   /** Wait for in-flight runs to settle, up to `timeoutMs`. Returns how many were still running. */
   async drain(timeoutMs: number): Promise<number> {
     const running = [...this.active.values()].map((v) => v.done.catch(() => undefined))

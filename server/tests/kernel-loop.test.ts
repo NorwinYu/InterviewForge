@@ -253,3 +253,44 @@ test('a run that keeps re-searching the same thing is stopped, not left to burn 
   assert.ok(calls <= 2, `expected the loop to stop early, made ${calls} tool calls`)
   assert.ok(String(result.error ?? '').includes('stalled') || calls <= 2, 'the run should stop rather than spin')
 })
+
+test('a timed-out answer cancels its in-flight run instead of leaving it burning tokens', async () => {
+  const p = rt.get('lin')
+  const state: any = {
+    phase: 'round',
+    config: { locale: 'zh', durationMin: 30, mode: 'practice', style: 'standard', basis: ['kb'], services: {} },
+    questions: [{ id: 'q1', type: 'fundamentals', stem: '取消测试', topic: 'x', difficulty: 3 }],
+    index: 0,
+    followUps: 0,
+    answers: [],
+    scores: [],
+    hints: [],
+    codeRuns: [],
+    counters: { tokens: 0, costUsd: 0 },
+    startedAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+  }
+  const sessionId = p.store.createSession({ title: '取消测试', type: 'fundamentals', config: state.config, state })
+  let finished = false
+  // A gateway that never returns on its own, but honours the abort signal the way a real
+  // provider does: exactly the case the answer deadline exists for.
+  const gateway = {
+    stream: (_req: unknown, _h: unknown, signal?: AbortSignal) =>
+      new Promise((_resolve, reject) => {
+        signal?.addEventListener('abort', () => reject(new Error('aborted')))
+      }),
+  }
+  const kernel = new AgentKernel({
+    store: p.store,
+    gateway: gateway as any,
+    tools: new ToolRuntime([], { store: p.store, ledger: p.ledger } as any),
+    ledger: p.ledger,
+    policy: new Policy(),
+    context: new ContextEngine(p.store),
+  })
+  const run = await kernel.start({ agent: 'director', sessionId, state, input: { task: { probe: true } } as any })
+  run.done.then(() => { finished = true }).catch(() => { finished = true })
+  assert.equal(kernel.cancelSession(sessionId), 1, 'the live run should be found by session')
+  await new Promise((r) => setTimeout(r, 50))
+  assert.ok(finished, 'cancelling must settle the run promise, not leak it')
+})
