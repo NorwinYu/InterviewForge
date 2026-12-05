@@ -3167,3 +3167,40 @@ test('envNum: a malformed environment value falls back instead of becoming NaN',
   delete process.env.IFG_TEST_NAN
   assert.equal(envNum('IFG_TEST_NAN', 12), 12)
 })
+
+test('preparation that a crash interrupted resumes instead of leaving the session short', async () => {
+  const p = rt.get('lin')
+  const started = await p.engine.start({
+    config: { type: 'mixed', mode: 'practice', counts: { fundamentals: 3, project: 0, coding: 0 }, durationMin: 30 },
+  })
+  const sid = started.sessionId
+  // Wait until the plan and the first question are persisted (that is what a crash leaves behind).
+  let snapshot: any = null
+  for (let i = 0; i < 60; i += 1) {
+    const row = p.store.getSession(sid)
+    snapshot = row ? JSON.parse(row.state) : null
+    if (snapshot?.plan?.items?.length && snapshot.questions?.length) break
+    await new Promise((r) => setTimeout(r, 100))
+  }
+  assert.ok(snapshot?.plan?.items?.length >= 2, 'the fixture needs a multi-question plan')
+
+  // Simulate the crash: keep only the first question and mark preparation incomplete, as a
+  // host that died mid-generation would.
+  snapshot.questions = snapshot.questions.slice(0, 1)
+  snapshot.prepare = { done: 1, total: snapshot.plan.items.length, startedAt: new Date().toISOString() }
+  p.store.setSessionState(sid, snapshot)
+
+  const resumed = p.engine.resumeInterruptedPreparation()
+  assert.ok(resumed >= 1, 'the interrupted session must be picked up')
+
+  let questions = 1
+  for (let i = 0; i < 80; i += 1) {
+    await new Promise((r) => setTimeout(r, 100))
+    const row = p.store.getSession(sid)
+    questions = row ? (JSON.parse(row.state) as any).questions?.length ?? questions : questions
+    if (questions >= snapshot.plan.items.length) break
+  }
+  assert.ok(questions >= snapshot.plan.items.length, `expected the plan to be fulfilled, got ${questions}/${snapshot.plan.items.length}`)
+  const events = p.store.db.prepare("SELECT COUNT(*) AS n FROM events WHERE session_id = ? AND type = 'PrepareResumed'").get(sid) as any
+  assert.equal(events.n, 1, 'the resume is recorded once, not once per question')
+})

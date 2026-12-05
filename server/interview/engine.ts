@@ -622,6 +622,16 @@ export class InterviewEngine {
    * session lock, so the write never races with an answer that is being scored.
    */
   private async prepareRemaining(sessionId: string, config: SessionConfig, plan: InterviewPlan) {
+    if (this.preparing.has(sessionId)) return
+    this.preparing.add(sessionId)
+    try {
+      await this.prepareRemainingUnlocked(sessionId, config, plan)
+    } finally {
+      this.preparing.delete(sessionId)
+    }
+  }
+
+  private async prepareRemainingUnlocked(sessionId: string, config: SessionConfig, plan: InterviewPlan) {
     const pending = plan.items.slice(1).map((item, offset) => ({ item, i: offset + 1 }))
     const batchSize = Math.max(1, envNum('IFG_PREPARE_CONCURRENCY', 3))
     for (let cursor = 0; cursor < pending.length; cursor += batchSize) {
@@ -666,6 +676,58 @@ export class InterviewEngine {
         this.store.updateSession(sessionId, { state: current })
       })
     }
+  }
+
+  /** Sessions whose background preparation is currently running in this process. */
+  private preparing = new Set<string>()
+
+  /**
+   * Resume background question generation for sessions a crash left half-prepared.
+   *
+   * A session keeps `state.plan` and `state.prepare` once the first question exists, so the
+   * remaining questions can be generated again. Before this, a crash during background
+   * preparation left the session usable but permanently short of questions — the plan said nine,
+   * the room had three, and nothing ever noticed.
+   */
+  resumeInterruptedPreparation(): number {
+    const rows = this.store.db
+      .prepare("SELECT id, state FROM sessions WHERE status IN ('active','paused')")
+      .all() as any[]
+    let resumed = 0
+    for (const row of rows) {
+      let state: SessionState
+      try {
+        state = JSON.parse(row.state) as SessionState
+      } catch {
+        continue
+      }
+      const plan = state.plan
+      const prepare = state.prepare
+      if (!plan?.items?.length || !prepare) continue
+      // Nothing to resume when the plan is already fulfilled or the session has no first question.
+      if (!state.questions?.length) continue
+      if (state.questions.length >= plan.items.length) {
+        // Stale progress marker from an older build: settle it instead of regenerating.
+        if (prepare.done !== state.questions.length) {
+          state.prepare = { ...prepare, done: state.questions.length }
+          if (state.prepare.done >= state.prepare.total) delete state.prepare
+          this.store.setSessionState(row.id, state)
+        }
+        continue
+      }
+      // Adopt the count that is actually persisted, so "done" cannot drift from reality.
+      state.prepare = { ...prepare, done: state.questions.length }
+      this.store.setSessionState(row.id, state)
+      this.store.appendEvent({
+        sessionId: row.id,
+        audience: 'debug',
+        type: 'PrepareResumed',
+        data: { have: state.questions.length, total: plan.items.length },
+      })
+      void this.prepareRemaining(row.id, state.config, plan).catch((err) => softError('engine.resumePrepare', err))
+      resumed += 1
+    }
+    return resumed
   }
 
   /** Run under the session lock, waiting for a long answer instead of failing with 409. */

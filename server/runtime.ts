@@ -142,7 +142,7 @@ export class Runtime {
   /** Every loaded Profile runtime, for host-level draining and health checks. */
   loadedProfiles(): {
     kernel: { activeRuns(): string[]; cancelAll(reason?: string): void; drain(ms: number): Promise<number> }
-    engine: { reconcileInterrupted(): { paused: number; finished: number }; reconcileUnscoredAnswers(): { interrupted: number } }
+    engine: { reconcileInterrupted(): { paused: number; finished: number }; reconcileUnscoredAnswers(): { interrupted: number }; resumeInterruptedPreparation(): number }
   }[] {
     return [...this.profiles.values()].map((p) => ({ kernel: p.kernel, engine: p.engine }))
   }
