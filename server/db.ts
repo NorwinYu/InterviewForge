@@ -776,6 +776,25 @@ CREATE VIRTUAL TABLE IF NOT EXISTS memory_fts USING fts5(
 `)
     },
   },
+  {
+    version: 17,
+    note: 'memory deletions leave a trace: why it was forgotten, and when',
+    up: (db) => {
+      // "It is not in my memory any more" had three possible causes — never recorded, deleted
+      // with its session, or superseded — and nothing could tell them apart afterwards.
+      db.exec(`
+CREATE TABLE IF NOT EXISTS memory_evictions (
+  id TEXT PRIMARY KEY,
+  kind TEXT NOT NULL,
+  ref_id TEXT NOT NULL,
+  reason TEXT NOT NULL,
+  detail TEXT,
+  at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_evictions_kind ON memory_evictions(kind, at);
+`)
+    },
+  },
 ]
 
 export function schemaVersion(db: DB): number {

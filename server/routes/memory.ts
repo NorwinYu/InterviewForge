@@ -2,7 +2,7 @@
  * Memory routes, extracted from the monolithic api.ts. Behaviour unchanged.
  */
 import { profileOf, readJson, rt, deepseekOcrFor } from '../http'
-import { completeReview, coreBlocks, heatmap, memorySearch } from '../capabilities/memory'
+import { completeReview, coreBlocks, heatmap, listEvictions, memorySearch } from '../capabilities/memory'
 import { activateResume, createResumeVersion, forkResumeVersion, getResume, listResumes, updateResume } from '../capabilities/resume'
 import { extractResumeText } from '../capabilities/resume-file'
 import { structureResume } from '../capabilities/resume-structure'
@@ -197,6 +197,19 @@ app.post('/api/v1/memory/review/:id', async (c) => {
   const out = completeReview(p.store, c.req.param('id'), input.rating)
   if (!out) return c.json({ code: 'not_found', message: 'review item not found', retryable: false }, 404)
   return c.json({ ok: true, review: out })
+})
+
+/**
+ * Why is a memory gone?
+ *
+ * Lists what was removed and why — currently session purges, later supersession and manual
+ * deletion.
+ */
+app.get('/api/v1/memory/evictions', (c) => {
+  const p = profileOf(c)
+  const limit = Math.min(200, Math.max(1, Number(c.req.query('limit') ?? 50)))
+  const rows = listEvictions(p.store, limit)
+  return c.json({ evictions: rows, count: rows.length })
 })
 
 app.get('/api/v1/memory/search', (c) => {

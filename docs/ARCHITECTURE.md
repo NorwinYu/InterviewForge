@@ -10,7 +10,7 @@
 Web UI (Vite :5178，或由 Host 直接托管 dist)
    │  fetch + SSE（Bearer Profile Token）
 Agent Host (Hono :8787)
-   ├── API 层       208 条 /api/v1 路由（routes/* 按领域拆分，api.ts 只做装配）
+   ├── API 层       209 条 /api/v1 路由（routes/* 按领域拆分，api.ts 只做装配）
    ├── Agent Kernel  8 Agent · 15 工具 · 事件日志 · 检查点 · 中断 · 溯源
    ├── Capability   知识库/考点/简历/语音/代码/网页/记忆/重排/OCR/沙箱
    └── Store 层     system.db · shared.db · profiles/<id>/{app,lineage}.db
@@ -53,7 +53,7 @@ server/
     runs.ts         494 行 · run 检查点、重放、SSE
     providers.ts   334 行 · 供应商、能力路由、TTS/ASR 设置、端口
     provenance.ts  210 行 · 调用链、引用、谱系图、导出的脱敏 JSON
-    memory.ts      213 行 · 记忆块、事实、反思、复习、简历
+    memory.ts      225 行 · 记忆块、事实、反思、复习、简历
   interview/
     engine.ts        1549 行 · 会话状态机、逐题评分、结束与重评、暂停/继续、代码运行
     scoring.ts             · 逐题评分的唯一入口（面板、修复、失败标 unavailable）
@@ -64,7 +64,7 @@ server/
     resume-structure.ts    · PDF 简历的模型结构化（失败不影响导入）
 ```
 
-拆分前 `api.ts` 是 2962 行。每个路由模块只依赖 `http.ts`，没有互相引用；`register*(app)` 在 `api.ts` 里按顺序挂载，路由行为与拆分前逐条一致（293 项测试覆盖）。
+拆分前 `api.ts` 是 2962 行。每个路由模块只依赖 `http.ts`，没有互相引用；`register*(app)` 在 `api.ts` 里按顺序挂载，路由行为与拆分前逐条一致（294 项测试覆盖）。
 
 ## 4. 会话生命周期（当前实现）
 
@@ -145,6 +145,8 @@ answer ─► 分析 ∥ 评分 ─► followup（上限随风格 2–3）│ ne
 | ⑲ | 作答超时只拒绝 Promise，run 仍在跑：继续烧 token、继续写库 | **已完成**：`AgentKernel.cancelSession()` 中止该会话的全部在飞 run；超时处理器先取消再拒绝，并写 `answer_timeout` 事件记录中止数量 |
 | ⑳ | 注入检测只有 3 条正则，且**从未被任何代码调用**；guardrail 只有 allow/deny | **已完成**：`screenUntrusted()` 覆盖 10 类绕过（含中文宾语前置语序），返回 `clean` / `suspicious` 三态而非硬拦截；作答命中时在数据块后追加 `<safety_note>`，并在 manifest 记 `screen:suspicious` 供审计。真正的防线仍是结构性的（转义闭合标签 + 工具白名单），正则只是提示信号 |
 | ㉑ | `memorySearch` 用子串匹配，中文无空格查询几乎必然失败 | **已完成**：新增 `memory_fts`（迁移 16），写入时用与知识库相同的 CJK 分词（字符 + bigram）预处理，查询同法分词；排序取词面与 FTS 的较大值。首次检索自动回填 |
+| ㉔ | 覆盖度阈值（0.62）是手选的，没有回放依据 | **已完成（工具就绪）**：`scripts/calibrate-coverage.mjs` 从事件日志回放「阈值 → 追问增量 / 收尾方式」；首跑 mock 数据 33 轮最大覆盖度 0.42，**不可用于校准**，脚本会自己警告——需要真实供应商的会话 |
+| ㉕ | 记忆删除无痕：「忘了」无法区分没记过 / 随会话删除 / 被取代 | **已完成**：迁移 17 建 `memory_evictions`，`purgeSession` 在删除前逐条记录 `kind/ref_id/reason/detail`；`GET /memory/evictions` 列出最近记录 |
 | ㉒ | `facts` 无 `subject`，无法判断两条是否同一件事 | **已完成**：迁移 15 加列；memory-curator 必须输出 `subject`（唯一需要改 prompt 的一条），校验拒绝超长值，缺失时用归一化文本兜底 |
 | ㉓ | 两条矛盾事实并存且无法分辨 | **已完成（读时推理）**：按审查修订版的结论——不在写入时覆盖（会丢细节），同一 `subject` 的多条按时间倒序一起返回，`MemoryHit.subject` 交给读侧判断；`valid_to` 仅保留给人工确认失效 |
 
