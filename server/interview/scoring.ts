@@ -11,6 +11,8 @@ import type { ProvenanceLedger } from '../kernel/provenance'
 import type { Question, QuestionScore, SessionState, SourceRef } from '../kernel/types'
 import { AGENTS } from '../kernel/agents'
 import { judgeScoreIssues, validateJudgeScore } from './validate'
+import { runStep, runSteps } from './run-step'
+import { envNum } from '../config'
 
 export function medianScore(values: number[]) {
   const sorted = [...values].sort((a, b) => a - b)
@@ -40,12 +42,7 @@ export async function judgeQuestion(deps: JudgeDeps, sessionId: string, state: S
       1,
       Math.min(3, Number.isFinite(configured) && configured > 0 ? configured : DEFAULT_PANEL[q.type] ?? 1),
     )
-    const judgeOnce = (_attempt: number) => deps.kernel.start({
-      agent: 'judge',
-      sessionId,
-      state,
-      input: {
-        task: {
+    const judgeTask = {
           question: {
             id: q.id,
             type: q.type,
@@ -70,23 +67,25 @@ export async function judgeQuestion(deps: JudgeDeps, sessionId: string, state: S
           codeAttempts: runsForQ.length,
           codeHistory: runsForQ.slice(-5).map((r) => ({ status: r.status, passed: r.passed, total: r.total })),
           rubric: { version: 'backend-p6 v1.4' },
-        },
+        }
+    // The panel is the same step N times, started together: a serial panel would cost N
+    // round-trips of wall-clock for the same money.
+    const outcomes = await runSteps({ kernel: deps.kernel, store: deps.store }, sessionId, state,
+      Array.from({ length: panelSize }, () => ({
+        agent: 'judge' as const,
+        task: judgeTask,
         taskLabel: '逐题评分',
         answer,
-      },
-    })
-    const runs = [] as Awaited<ReturnType<typeof judgeOnce>>[]
-    for (let attempt = 0; attempt < panelSize; attempt += 1) {
-      runs.push(await judgeOnce(attempt))
-    }
-    const run = runs[0]
-    let result: Awaited<typeof run.done>
-    try {
-      result = await run.done
-    } catch (err: any) {
-      // The run threw (session token budget, provider outage). There is no judgment to report;
-      // say so instead of inventing a neutral 50.
-      const message = String(err?.message ?? err)
+        timeoutMs: Math.max(30_000, envNum('IFG_JUDGE_TIMEOUT_MS', 180_000)),
+        code: 'judge_unavailable',
+        retryable: false,
+      })),
+    )
+    const primary = outcomes[0]
+    if (!primary.ok) {
+      // The step failed (deadline, budget, provider). There is no judgment to report; say so
+      // instead of inventing a neutral 50.
+      const message = primary.message
       deps.store.appendEvent({ sessionId, audience: 'debug', type: 'error', data: { code: 'judge_unavailable', message, retryable: false } })
       return {
         questionId: q.id,
@@ -99,21 +98,23 @@ export async function judgeQuestion(deps: JudgeDeps, sessionId: string, state: S
         meta: { judgeEngine: 'none', promptVersion: 'judge.v1', rubricVersion: 'backend-p6 v1.4' },
       } as QuestionScore
     }
-    if (runs.length > 1) {
-      // A panel member that throws (budget, outage) must not sink the whole judgment:
+    const result: { json?: unknown; callIds: string[]; manifest: any[]; panel?: any } = {
+      json: primary.json,
+      callIds: primary.callIds,
+      manifest: primary.manifest,
+    }
+    if (outcomes.length > 1) {
+      // A panel member that failed (budget, outage) must not sink the whole judgment:
       // take the median of whoever actually answered.
-      const members = await Promise.all(runs.slice(1).map((r) => r.done.catch(() => null)))
-      const results = [result, ...members.filter((r): r is NonNullable<typeof r> => r !== null)]
-      const scored = results
-        .map((r) => Number(((r.json ?? {}) as any).score))
+      const scored = outcomes
+        .map((o) => (o.ok ? Number(((o.json ?? {}) as any).score) : Number.NaN))
         .filter((n) => Number.isFinite(n))
         .map((n) => Math.max(0, Math.min(100, n)))
       // Never invent a member's score: with nothing usable, keep the primary run's own value.
       const scores = scored.length ? scored : [Math.max(0, Math.min(100, Number(((result.json ?? {}) as any).score ?? 0)))]
-      ;(result as any).panelScored = scored.length
       const { median, spread } = medianScore(scores)
       result.json = { ...((result.json ?? {}) as any), score: Math.round(median) }
-      ;(result as any).panel = { scores, median, spread }
+      result.panel = { scores, median, spread }
     }
     // A wide spread means the judges disagreed, and a single judge that says "low" means it was
     // unsure. Both are signals the panel already pays for — they used to be computed and thrown
@@ -123,10 +124,16 @@ export async function judgeQuestion(deps: JudgeDeps, sessionId: string, state: S
       const selfConfidence = String(((result.json ?? {}) as any).confidence ?? '').toLowerCase()
       const disagree = Boolean(panel && panel.spread > 15)
       const unsure = selfConfidence === 'low'
-      if ((disagree || unsure) && (panel?.scores.length ?? 1) < 3 && !String(result.error ?? '').trim()) {
-        const extra = await judgeOnce(99)
-        const extraResult = await extra.done.catch(() => null)
-        const extraScore = Number(((extraResult?.json ?? {}) as any).score)
+      if ((disagree || unsure) && (panel?.scores.length ?? 1) < 3) {
+        const extra = await runStep({ kernel: deps.kernel, store: deps.store }, sessionId, state, {
+          agent: 'judge',
+          task: judgeTask,
+          taskLabel: '逐题评分（分歧复核）',
+          answer,
+          timeoutMs: Math.max(30_000, envNum('IFG_JUDGE_TIMEOUT_MS', 180_000)),
+          code: 'judge_escalation_failed',
+        })
+        const extraScore = extra.ok ? Number(((extra.json ?? {}) as any).score) : Number.NaN
         if (Number.isFinite(extraScore)) {
           const scores = [...(panel?.scores ?? [Number(((result.json ?? {}) as any).score ?? 0)]), Math.max(0, Math.min(100, extraScore))]
           const { median, spread } = medianScore(scores)
@@ -147,37 +154,34 @@ export async function judgeQuestion(deps: JudgeDeps, sessionId: string, state: S
         }
       }
     }
-    // A failed run (budget, outage) is not "the model judged badly" — it means there is no
-    // judgment at all, and presenting a neutral 50 as a score would be a fabrication.
-    const runError = String(result.error ?? '').trim()
-    const failedRun = Boolean(runError) && !result.json
+    // A failed run returns early above (unavailable), so anything reaching here is a real
+    // judgment — possibly a malformed one, which the repair path below handles.
     let parsed = (result.json ?? {}) as any
     let judgeIssues = validateJudgeScore(parsed)
     let { fatal: fatalIssues, cosmetic: cosmeticIssues } = judgeScoreIssues(parsed)
 
     // A real model occasionally answers in prose or omits keyPoints. Rather than replacing
     // its judgment with a neutral 50, ask once more with an explicit repair instruction.
-    if (fatalIssues.length && !failedRun) {
+    if (fatalIssues.length) {
       try {
-        const repair = await deps.kernel.start({
+        const repairStep = await runStep({ kernel: deps.kernel, store: deps.store }, sessionId, state, {
           agent: 'judge',
-          sessionId,
-          state,
-          input: {
-            task: {
-              question: { id: q.id, type: q.type, topic: q.topic, stem: q.stem, keyPoints: q.keyPoints, referenceAnswer: q.referenceAnswer },
-              answer,
-              repair: { previousOutput: JSON.stringify(parsed).slice(0, 1500), problems: fatalIssues },
-              rubric: { version: 'backend-p6 v1.4' },
-            },
-            taskLabel: '逐题评分（修正输出格式）',
+          task: {
+            question: { id: q.id, type: q.type, topic: q.topic, stem: q.stem, keyPoints: q.keyPoints, referenceAnswer: q.referenceAnswer },
             answer,
+            repair: { previousOutput: JSON.stringify(parsed).slice(0, 1500), problems: fatalIssues },
+            rubric: { version: 'backend-p6 v1.4' },
           },
+          taskLabel: '逐题评分（修正输出格式）',
+          answer,
+          timeoutMs: Math.max(30_000, envNum('IFG_JUDGE_TIMEOUT_MS', 180_000)),
+          code: 'judge_repair_failed',
           defOverride: {
             systemPrompt: `${AGENTS.judge.systemPrompt}\n\n上一次输出不合法（${fatalIssues.join('、')}）。不要解释，不要调用工具，只输出一个完整的 JSON 对象。`,
           },
         })
-        const repaired = await repair.done
+        if (!repairStep.ok) throw new Error(repairStep.message)
+        const repaired = { json: repairStep.json }
         const candidate = (repaired.json ?? {}) as any
         const candidateFatal = judgeScoreIssues(candidate).fatal
         if (!candidateFatal.length) {
@@ -230,8 +234,7 @@ export async function judgeQuestion(deps: JudgeDeps, sessionId: string, state: S
         ? { testsPassed: codeRun.passed, testsTotal: codeRun.total, hintsUsed: state.hints.filter((h) => h.questionId === q.id).length, durationSec: 0 }
         : undefined,
       codeReview: (raw as any).codeReview ?? undefined,
-      review: failedRun ? `评分不可用：${runError.slice(0, 120)}` : ((raw as any).review ?? undefined),
-      unavailable: failedRun ? { reason: runError.slice(0, 160) } : undefined,
+      review: (raw as any).review ?? undefined,
       meta: {
         judgeEngine: result.callIds[0] ?? 'judge',
         promptVersion: 'judge.v1',

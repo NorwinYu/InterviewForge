@@ -439,15 +439,6 @@ export class InterviewEngine {
     jdFocus: string[],
   ) {
     /* Planning: Director-visible Planner with memory/retrieval tools. */
-    const planRun = await this.kernel.start({
-      agent: 'planner',
-      sessionId,
-      state,
-      input: {
-        task: { config: { ...config, title, recruiterRole: input.role, jdFocus, focusKps: config.focusKps ?? [] } },
-        taskLabel: '生成面试计划',
-      },
-    })
     // Time to the first question is what the candidate feels. The planner is one long
     // round-trip (~30 s with a real provider) and its output rarely changes a session whose
     // topics were chosen by hand, so that case skips it entirely; otherwise it gets a deadline
@@ -456,25 +447,19 @@ export class InterviewEngine {
     const planDeadlineMs = Math.max(4_000, envNum('IFG_PLAN_DEADLINE_MS', 12_000))
     let planResult: { json?: unknown } = { json: null }
     if (curated) {
-      this.kernel.cancel(planRun.runId)
       this.store.appendEvent({ sessionId, audience: 'debug', type: 'PlanSkipped', data: { reason: 'focusKps 已指定考点' } })
     } else {
-      try {
-        planResult = await Promise.race([
-          planRun.done,
-          new Promise<never>((_resolve, reject) =>
-            setTimeout(() => reject(new Error(`planner exceeded ${Math.round(planDeadlineMs / 1000)}s`)), planDeadlineMs).unref?.(),
-          ),
-        ])
-      } catch (err) {
-        this.kernel.cancel(planRun.runId)
-        this.store.appendEvent({
-          sessionId,
-          audience: 'debug',
-          type: 'PlanDeadline',
-          data: { message: String((err as any)?.message ?? err).slice(0, 120) },
-        })
-      }
+      const planStep = await runStep({ kernel: this.kernel, store: this.store }, sessionId, state, {
+        agent: 'planner',
+        task: { config: { ...config, title, recruiterRole: input.role, jdFocus, focusKps: config.focusKps ?? [] } },
+        taskLabel: '生成面试计划',
+        timeoutMs: planDeadlineMs,
+        code: 'plan_deadline',
+      })
+      if (planStep.ok) planResult = { json: planStep.json }
+      // A deadline is expected here (the deterministic plan takes over), so it is not an error
+      // the caller should act on — but it is recorded, and the run is already cancelled.
+      else this.store.appendEvent({ sessionId, audience: 'debug', type: 'PlanDeadline', data: { reason: planStep.reason, message: planStep.message.slice(0, 120) } })
     }
     let plan: InterviewPlan
     const planIssues = validatePlan(planResult.json)
@@ -956,13 +941,17 @@ export class InterviewEngine {
       allowTool: true,
     }
     const countersBefore = { ...state.counters }
-    const run = await this.kernel.start({
+    const step = await runStep({ kernel: this.kernel, store: this.store }, sessionId, state, {
       agent: 'interviewer',
-      sessionId,
-      state,
-      input: { task, taskLabel: opts.followUp ? '追问' : '提问' },
+      task,
+      taskLabel: opts.followUp ? '追问' : '提问',
+      // Asking a question is one provider round-trip; a stalled one used to hang the room until
+      // the outer answer deadline, which is much later than the candidate expects.
+      timeoutMs: Math.max(15_000, envNum('IFG_ASK_TIMEOUT_MS', 120_000)),
+      code: 'ask_failed',
     })
-    const result = await run.done
+    if (!step.ok) throw Object.assign(new Error(`提问失败：${step.message}`), { status: 504, code: 'ask_failed', retryable: true })
+    const result = { runId: step.runId, text: step.text }
     const eventType = opts.followUp ? 'FollowUpAsked' : 'QuestionAsked'
     this.store.appendEvent({
       sessionId,
@@ -1219,16 +1208,15 @@ export class InterviewEngine {
     const q = state.questions[state.index]
     if (!q) throw Object.assign(new Error('no current question'), { status: 409, code: 'no_question' })
     const level = Math.min(3, state.hints.filter((h) => h.questionId === q.id).length + 1) as 1 | 2 | 3
-    const run = await this.kernel.start({
+    const step = await runStep({ kernel: this.kernel, store: this.store }, sessionId, state, {
       agent: 'interviewer',
-      sessionId,
-      state,
-      input: {
-        task: { kind: 'hint', level, question: { id: q.id, stem: q.stem, topic: q.topic } },
-        taskLabel: `提示 L${level}`,
-      },
+      task: { kind: 'hint', level, question: { id: q.id, stem: q.stem, topic: q.topic } },
+      taskLabel: `提示 L${level}`,
+      timeoutMs: Math.max(15_000, envNum('IFG_HINT_TIMEOUT_MS', 60_000)),
+      code: 'hint_failed',
     })
-    const result = await run.done
+    if (!step.ok) throw Object.assign(new Error(`提示生成失败：${step.message}`), { status: 504, code: 'hint_failed', retryable: true })
+    const result = { runId: step.runId, text: step.text }
     state.hints.push({ questionId: q.id, level, text: result.text, at: nowIso() })
     this.store.appendEvent({
       sessionId,
@@ -1310,6 +1298,24 @@ export class InterviewEngine {
       .sort((a, b) => order.indexOf(a.label) - order.indexOf(b.label))
   }
 
+  /** The coach task is identical on first scoring and on re-score; only the label differs. */
+  private coachTask(state: SessionState, scores: QuestionScore[]) {
+    return {
+      plan: state.plan,
+      scores: scores.map((s) => {
+        const q = state.questions.find((x) => x.id === s.questionId)
+        return { questionId: s.questionId, topic: q?.topic, type: q?.type, score: s.score, keyPoints: s.keyPoints }
+      }),
+      answers: state.answers.map((a) => ({ questionId: a.questionId, text: a.text })),
+      skill:
+        state.config.type === 'coding'
+          ? 'coding-interview'
+          : state.config.type === 'project'
+            ? 'project-deep-dive'
+            : 'fundamentals-interview',
+    }
+  }
+
   async finish(sessionId: string, stateOr?: SessionState) {
     const session = this.store.getSession(sessionId)
     if (!session) throw Object.assign(new Error('session not found'), { status: 404, code: 'not_found' })
@@ -1317,29 +1323,15 @@ export class InterviewEngine {
     if (state.phase === 'ended') return state
     transition(state, 'judging')
     this.store.setSessionState(sessionId, state)
-    const coachRun = await this.kernel.start({
+    const coachStep = await runStep({ kernel: this.kernel, store: this.store }, sessionId, state, {
       agent: 'coach',
-      sessionId,
-      state,
-      input: {
-        task: {
-          plan: state.plan,
-          scores: state.scores.map((s) => {
-            const q = state.questions.find((x) => x.id === s.questionId)
-            return { questionId: s.questionId, topic: q?.topic, type: q?.type, score: s.score, keyPoints: s.keyPoints }
-          }),
-          answers: state.answers.map((a) => ({ questionId: a.questionId, text: a.text })),
-          skill:
-            state.config.type === 'coding'
-              ? 'coding-interview'
-              : state.config.type === 'project'
-                ? 'project-deep-dive'
-                : 'fundamentals-interview',
-        },
-        taskLabel: '生成总评',
-      },
+      task: this.coachTask(state, state.scores),
+      taskLabel: '生成总评',
+      timeoutMs: Math.max(20_000, envNum('IFG_COACH_TIMEOUT_MS', 120_000)),
+      code: 'coach_failed',
     })
-    const coach = await coachRun.done
+    if (!coachStep.ok) throw new Error(`总评生成失败：${coachStep.message}`)
+    const coach = { json: coachStep.json, text: coachStep.text }
     const questionsDetail = state.scores.map((s) => {
       const q = state.questions.find((x) => x.id === s.questionId)!
       const answer = { text: this.answerThread(state, s.questionId) }
@@ -1461,29 +1453,15 @@ export class InterviewEngine {
     for (const q of answered) {
       scores.push(await this.judgeQuestion(sessionId, state, q, this.answerThread(state, q.id), `:v${version}`))
     }
-    const coachRun = await this.kernel.start({
+    const coachStep = await runStep({ kernel: this.kernel, store: this.store }, sessionId, state, {
       agent: 'coach',
-      sessionId,
-      state,
-      input: {
-        task: {
-          plan: state.plan,
-          scores: scores.map((s) => {
-            const q = state.questions.find((x) => x.id === s.questionId)
-            return { questionId: s.questionId, topic: q?.topic, type: q?.type, score: s.score, keyPoints: s.keyPoints }
-          }),
-          answers: state.answers.map((a) => ({ questionId: a.questionId, text: a.text })),
-          skill:
-            state.config.type === 'coding'
-              ? 'coding-interview'
-              : state.config.type === 'project'
-                ? 'project-deep-dive'
-                : 'fundamentals-interview',
-        },
-        taskLabel: '重新生成总评',
-      },
+      task: this.coachTask(state, scores),
+      taskLabel: '重新生成总评',
+      timeoutMs: Math.max(20_000, envNum('IFG_COACH_TIMEOUT_MS', 120_000)),
+      code: 'coach_failed',
     })
-    const coach = await coachRun.done
+    if (!coachStep.ok) throw new Error(`总评生成失败：${coachStep.message}`)
+    const coach = { json: coachStep.json, text: coachStep.text }
     const questionsDetail = scores.map((s) => {
       const q = state.questions.find((x) => x.id === s.questionId)!
       const answer = { text: this.answerThread(state, s.questionId) }
