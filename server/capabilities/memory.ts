@@ -11,6 +11,19 @@ export interface MemoryHit {
   at?: string
 }
 
+/**
+ * Record that a reflection was actually put in front of the model.
+ *
+ * The weight of an insight is earned by being used and surviving (R6); without this counter every
+ * reflection would keep its starting weight forever, and a wrong one would stay authoritative.
+ */
+export function markReflectionsUsed(store: ProfileStore, ids: string[]): void {
+  if (!ids.length) return
+  const stmt = store.db.prepare('UPDATE reflections SET hits = COALESCE(hits, 0) + 1, last_used_at = ? WHERE id = ?')
+  const now = new Date().toISOString()
+  for (const id of ids) stmt.run(now, id)
+}
+
 export function coreBlocks(store: ProfileStore) {
   return store.db.prepare('SELECT * FROM memory_blocks ORDER BY pinned DESC, updated_at DESC').all() as any[]
 }
@@ -68,7 +81,10 @@ export function memorySearch(store: ProfileStore, query: string, limit = 6, opts
     .prepare('SELECT * FROM reflections WHERE created_at >= ? ORDER BY created_at DESC LIMIT ?')
     .all(new Date(Date.now() - 3 * 365 * 86400_000).toISOString(), window) as any[]
   for (const r of reflections) {
-    hits.push({ kind: 'reflection', id: r.id, text: r.text, score: scoreText(r.text, r.importance ?? 0.9, r.created_at), source: r.session_id ?? 'reflection', at: r.created_at })
+    // Earned weight: 0.45 for a fresh insight, +0.1 per successful use, capped at 0.95.
+    const earned = Math.min(0.95, 0.45 + 0.1 * Number(r.hits ?? 0))
+    const importance = Math.max(Number(r.importance ?? 0.45), earned)
+    hits.push({ kind: 'reflection', id: r.id, text: r.text, score: scoreText(r.text, importance, r.created_at), source: r.session_id ?? 'reflection', at: r.created_at })
   }
   return hits.sort((a, b) => b.score - a.score).slice(0, limit)
 }
