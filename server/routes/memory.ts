@@ -2,7 +2,7 @@
  * Memory routes, extracted from the monolithic api.ts. Behaviour unchanged.
  */
 import { profileOf, readJson, rt, deepseekOcrFor } from '../http'
-import { completeReview, coreBlocks, heatmap, listEvictions, memorySearch } from '../capabilities/memory'
+import { completeReview, coreBlocks, heatmap, listEvictions, memoryQuality, memorySearch, promotionCandidates, reviewCoreBlocks } from '../capabilities/memory'
 import { activateResume, createResumeVersion, forkResumeVersion, getResume, listResumes, updateResume } from '../capabilities/resume'
 import { extractResumeText } from '../capabilities/resume-file'
 import { structureResume } from '../capabilities/resume-structure'
@@ -205,6 +205,16 @@ app.post('/api/v1/memory/review/:id', async (c) => {
  * Lists what was removed and why — currently session purges, later supersession and manual
  * deletion.
  */
+/**
+ * Memory maintenance: what is stale, what deserves promotion, and what the store looks like.
+ *
+ * Read-only on purpose — retiring a core block changes every prompt, so the user decides.
+ */
+app.get('/api/v1/memory/quality', (c) => {
+  const p = profileOf(c)
+  return c.json({ quality: memoryQuality(p.store), blocks: reviewCoreBlocks(p.store), candidates: promotionCandidates(p.store) })
+})
+
 app.get('/api/v1/memory/evictions', (c) => {
   const p = profileOf(c)
   const limit = Math.min(200, Math.max(1, Number(c.req.query('limit') ?? 50)))
