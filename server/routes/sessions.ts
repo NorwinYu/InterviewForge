@@ -21,6 +21,7 @@ import { persistCitationCoverage, verifySessionCitations } from '../capabilities
 import { renderHtmlToPdf, sessionReportHtml } from '../capabilities/report-export'
 import { reportHash } from '../interview/report-hash'
 import { signReportHash, verifyReportSignature } from '../interview/report-signature'
+import { waitForSessionEvent } from '../events'
 
 export function registerSessions(app: Hono) {
 /* ---------------- sessions ---------------- */
@@ -344,7 +345,9 @@ app.get('/api/v1/sessions/:id/events', async (c) => {
       const session = p.store.getSession(id)
       if (!events.length && session?.status === 'completed' && idle > 6) break
       if (!events.length && idle > 2400) break
-      await stream.sleep(140)
+      // Wait for the next write instead of polling: a notification wakes this immediately, and
+      // the timeout only bounds how long the stream can sit without re-reading the table.
+      await waitForSessionEvent(p.store.profileId, id, 15_000)
     }
   })
 })

@@ -40,7 +40,7 @@ features:
     details: Reindex runs ONNX in a dedicated worker while the main thread awaits a completion message; a 4000-chunk benchmark shows a 43 ms max pause — SSE and live interviews keep responding.
   - icon: 🧪
     title: Engineering gates
-    details: 297 backend tests, 29 web unit tests, 30 trajectory invariants, and 14 verify gates (coverage / privacy / i18n / doc claims / accessibility / build).
+    details: 300 backend tests, 29 web unit tests, 30 trajectory invariants, and 14 verify gates (coverage / privacy / i18n / doc claims / accessibility / build).
 ---
 
 ::: warning Local-first ≠ fully offline
@@ -48,7 +48,7 @@ features:
 :::
 
 <div class="stat-strip">
-  <div class="stat"><b>297</b><span>backend tests · 29 web</span></div>
+  <div class="stat"><b>300</b><span>backend tests · 29 web</span></div>
   <div class="stat"><b>81%+</b><span>heading recall@5</span></div>
   <div class="stat"><b>70</b><span>parsed diagrams</span></div>
   <div class="stat"><b>0</b><span>cloud accounts</span></div>
