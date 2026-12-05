@@ -1195,27 +1195,30 @@ export class InterviewEngine {
 
     // Analysis and scoring are independent (both read the question and the answer only),
     // so run them together: sequentially this took ~20 s per answer.
-    const [analysis, score] = await Promise.all([
-      this.kernel
-        .start({
-          agent: 'turn-analyst',
-          sessionId,
-          state,
-          input: {
-            task: {
-              question: { id: q.id, stem: q.stem, topic: q.topic, type: q.type, keyPoints: q.keyPoints },
-              answer: answer.text,
-              followUps: state.followUps,
-              style: state.config.style ?? 'standard',
-            },
-            taskLabel: '分析作答',
-            answer: answer.text,
-          },
-        })
-        .then((run) => run.done)
-        .catch((err: any) => ({ json: { action: 'followup', summary: `分析不可用：${String(err?.message ?? err).slice(0, 80)}` }, text: '' })),
+    const [analystStep, score] = await Promise.all([
+      // Degrade, do not fail: the analyst only decides whether to follow up, and a provider
+      // hiccup must not cost the candidate their answer. runStep still gives it a deadline and
+      // cancels the run, which the hand-rolled catch this replaces did not.
+      runStep({ kernel: this.kernel, store: this.store }, sessionId, state, {
+        agent: 'turn-analyst',
+        task: {
+          question: { id: q.id, stem: q.stem, topic: q.topic, type: q.type, keyPoints: q.keyPoints },
+          answer: answer.text,
+          followUps: state.followUps,
+          style: state.config.style ?? 'standard',
+        },
+        taskLabel: '分析作答',
+        answer: answer.text,
+        timeoutMs: Math.max(15_000, envNum('IFG_ANALYST_TIMEOUT_MS', 60_000)),
+        code: 'analyst_unavailable',
+      }),
       this.judgeQuestion(sessionId, state, q, this.answerThread(state, q.id)),
     ])
+    const analysis = {
+      json: analystStep.ok
+        ? analystStep.json
+        : { action: 'followup', summary: `分析不可用：${analystStep.message.slice(0, 80)}` },
+    }
     const a = normalizeAnalystOutput((analysis.json ?? {}) as any, q, state.followUps, roundPolicy(state.config.style))
     this.noteValidation(sessionId, 'turn-analyst', a.issues ?? [])
     this.store.appendEvent({

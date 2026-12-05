@@ -6,6 +6,8 @@
 
 ### Added
 
+- **turn-analyst 也走统一步骤**：它是最后一个手写 `.catch` 的调用点（之前 grep 漏掉了多行写法）。行为不变——失败降级为追问而不是让整次作答失败——但补上了 60s 截止与超时取消。
+- **`scripts/calibrate-live.mjs`**：用真实供应商跑 N 场完整面试并落库，供 `calibrate-coverage.mjs` 使用。默认 `--dry-run` 只说明会做什么；真正运行会消耗真实 token。
 - **`prepare()` 声明化**：过去是 200 行顺序代码，失败语义由缩进决定。现在声明为五个步骤（plan / first-question / ask / remainder / settle），每步带 `policy`（abort / degrade / background）与 `when`；`runPhase()` 记录 completed / skipped / failed，被跳过的步骤也有记录。
 - **并发集中声明**：`server/interview/concurrency.ts` 把出题池、评分面板、作答的分析∥评分三处并行写在一处，出题与面板改为读取它，而不是各自 `Math.min(3, ...)`。
 - **智能体委派改走 A2A**：RPC 逻辑抽成传输无关的 `handleA2A()`，HTTP 路由与进程内 `inProcessA2A()` 共用；`delegate` 工具现在构造标准 A2A `message/send`（`metadata.agent` 指定目标），委派任务落 `a2a_tasks` 可 `tasks/get` 查回。Director 能做的委派与外部客户端能做的完全一致。新增 `/.well-known/agents` 与 `/.well-known/agents/{id}.json`，四个可委派智能体各有卡片；不在白名单的 agent 返回 `-32602` 而不是被静默执行。
