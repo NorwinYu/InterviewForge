@@ -78,7 +78,7 @@
     "node-gyp": "^13.1.0",
     "playwright-core": "^1.49.1",
     "tsx": "^4.23.15",
-    "typescript": "~5.7.3",
+    "typescript": "~5.9.3",
     "typescript-eslint": "^8.74.0",
     "vite": "^6.0.7",
     "vitest": "^5.1.2"
