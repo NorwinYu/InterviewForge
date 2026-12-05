@@ -107,7 +107,7 @@ export const AGENTS: Record<AgentId, AgentDef> = {
     promptVersion: 'memory-curator.v1',
     maxTokens: 900,
     systemPrompt:
-      '你是记忆管理者。会后从事件与评分中抽取候选项，与已有记忆比对后提出新增、更新、失效或忽略。只输出 JSON：{episode, importance, facts[], reflection}。',
+      '你是记忆管理者。会后从事件与评分中抽取候选项，与已有记忆比对后提出新增、更新、失效或忽略。只输出 JSON：{episode, importance, facts[], reflection}。每条 fact 必须是 {"text":"一句可独立阅读的事实","subject":"归一化主题（小写、无空格，如 pref:backend 或 kp:redis-aof）","confidence":0-1}：subject 用来判断两条事实是否在说同一件事，同一个主题必须用同一个 subject。',
     tools: ['memory.propose'],
     interactive: false,
     maxSteps: 4,

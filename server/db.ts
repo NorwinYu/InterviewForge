@@ -759,6 +759,23 @@ CREATE INDEX IF NOT EXISTS idx_idempotency_created ON idempotency_keys(created_a
       db.exec('CREATE INDEX IF NOT EXISTS idx_episodes_importance ON episodes(importance, created_at)')
     },
   },
+  {
+    version: 16,
+    note: 'memory gets its own FTS5 index, tokenized with the same CJK segmenter as the KB',
+    up: (db) => {
+      // `memorySearch` matched substrings of the raw query, so a Chinese question without spaces
+      // became one token and almost never matched. The text stored here is pre-segmented by the
+      // same `tokens()` the knowledge base uses (chars + bigrams), which is what makes a
+      // space-less Chinese query work; the rows are backfilled on first search.
+      db.exec(`
+CREATE VIRTUAL TABLE IF NOT EXISTS memory_fts USING fts5(
+  ref_id UNINDEXED,
+  kind UNINDEXED,
+  text
+);
+`)
+    },
+  },
 ]
 
 export function schemaVersion(db: DB): number {

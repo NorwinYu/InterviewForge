@@ -1,6 +1,7 @@
 import type { ProfileStore } from '../store/profile-store'
 import type { Question, QuestionScore, SessionReport } from '../kernel/types'
 import { nowIso, shortId } from '../config'
+import { tokens } from './kb'
 
 export interface MemoryHit {
   kind: 'episode' | 'fact' | 'reflection' | 'core'
@@ -9,6 +10,8 @@ export interface MemoryHit {
   score: number
   source: string
   at?: string
+  /** Facts only: the normalised topic they are about, so conflicting rows can be compared. */
+  subject?: string
 }
 
 /**
@@ -26,6 +29,73 @@ export function markReflectionsUsed(store: ProfileStore, ids: string[]): void {
 
 export function coreBlocks(store: ProfileStore) {
   return store.db.prepare('SELECT * FROM memory_blocks ORDER BY pinned DESC, updated_at DESC').all() as any[]
+}
+
+/**
+ * Memory FTS: same segmenter as the knowledge base.
+ *
+ * A Chinese query without spaces used to be a single token, so `"缓存击穿怎么处理"` matched nothing
+ * unless the stored text contained that exact substring. Storing the pre-segmented tokens (chars +
+ * bigrams) and querying with the same segmenter makes short Chinese queries work.
+ */
+function memoryFtsReady(store: ProfileStore): boolean {
+  try {
+    store.db.prepare('SELECT 1 FROM memory_fts LIMIT 1').get()
+    return true
+  } catch {
+    return false
+  }
+}
+
+export function indexMemoryRow(store: ProfileStore, kind: 'episode' | 'fact' | 'reflection', id: string, text: string): void {
+  if (!memoryFtsReady(store)) return
+  store.db.prepare('DELETE FROM memory_fts WHERE ref_id = ?').run(id)
+  store.db.prepare('INSERT INTO memory_fts(ref_id, kind, text) VALUES (?,?,?)').run(id, kind, tokens(text).join(' '))
+}
+
+/** Rebuild the index from the source tables; used on first search and after bulk writes. */
+export function reindexMemory(store: ProfileStore): number {
+  if (!memoryFtsReady(store)) return 0
+  const rows: { id: string; kind: 'episode' | 'fact' | 'reflection'; text: string }[] = []
+  for (const e of store.db.prepare('SELECT id, summary FROM episodes').all() as any[]) {
+    rows.push({ id: e.id, kind: 'episode', text: e.summary })
+  }
+  for (const f of store.db.prepare('SELECT id, text FROM facts WHERE valid_to IS NULL').all() as any[]) {
+    rows.push({ id: f.id, kind: 'fact', text: f.text })
+  }
+  for (const r of store.db.prepare('SELECT id, text FROM reflections').all() as any[]) {
+    rows.push({ id: r.id, kind: 'reflection', text: r.text })
+  }
+  store.db.exec('DELETE FROM memory_fts')
+  const insert = store.db.prepare('INSERT INTO memory_fts(ref_id, kind, text) VALUES (?,?,?)')
+  for (const row of rows) insert.run(row.id, row.kind, tokens(row.text).join(' '))
+  return rows.length
+}
+
+/** Fraction of the query's tokens the row contains — the lexical relevance used by the ranking. */
+function ftsMatchScores(store: ProfileStore, query: string): Map<string, number> {
+  const out = new Map<string, number>()
+  if (!memoryFtsReady(store)) return out
+  const q = tokens(query)
+  if (!q.length) return out
+  const count = (store.db.prepare('SELECT COUNT(*) AS n FROM memory_fts').get() as any)?.n ?? 0
+  if (!count) reindexMemory(store)
+  const match = q.map((t) => `"${t.replace(/"/g, '')}"`).join(' OR ')
+  try {
+    const rows = store.db
+      .prepare('SELECT ref_id, bm25(memory_fts) AS rank FROM memory_fts WHERE memory_fts MATCH ? ORDER BY rank LIMIT 200')
+      .all(match) as any[]
+    // bm25 is negative and unbounded; the rank order is what matters, so normalise by position.
+    const best = rows.length ? Math.abs(Number(rows[0].rank)) || 1 : 1
+    rows.forEach((row, i) => {
+      const raw = Math.abs(Number(row.rank)) || 0
+      const byRank = 1 - i / Math.max(1, rows.length)
+      out.set(String(row.ref_id), Math.max(byRank, raw / best))
+    })
+  } catch {
+    /* a malformed MATCH must not break retrieval: fall back to substring scoring */
+  }
+  return out
 }
 
 export interface MemorySearchOptions {
@@ -53,11 +123,14 @@ export function memorySearch(store: ProfileStore, query: string, limit = 6, opts
   const window = opts.window ?? 200
   // High-importance rows stay in the candidate set even when they are old.
   const PROTECTED_IMPORTANCE = 0.8
-  const scoreText = (text: string, importance: number, at?: string) => {
+  const fts = ftsMatchScores(store, query)
+  const scoreText = (text: string, importance: number, at?: string, id?: string) => {
     const lower = text.toLowerCase()
     let rel = 0
     for (const w of words) if (lower.includes(w)) rel += 1
     rel = rel / Math.max(1, words.size)
+    // The FTS leg is what makes a space-less Chinese query work; take the better of the two.
+    if (id && fts.has(id)) rel = Math.max(rel, fts.get(id)!)
     const ageDays = at ? Math.max(0, (Date.now() - Date.parse(at)) / 86400000) : 30
     const recency = Math.exp(-ageDays / 45)
     return 0.55 * rel + 0.25 * importance + 0.2 * recency
@@ -67,15 +140,29 @@ export function memorySearch(store: ProfileStore, query: string, limit = 6, opts
       hits.push({ kind: 'core', id: b.id, text: `${b.title}：${b.body}`, score: 0.75, source: 'core memory' })
     }
   }
-  const facts = store.db.prepare('SELECT * FROM facts WHERE valid_to IS NULL').all() as any[]
+  // Read-side conflict handling: two statements about the same subject may contradict each other,
+  // and a write-time overwrite would lose the older one's detail. Both are returned (newest
+  // first, tagged with the subject) so the reader decides with full context.
+  const facts = store.db
+    .prepare('SELECT * FROM facts WHERE valid_to IS NULL ORDER BY created_at DESC')
+    .all() as any[]
   for (const f of facts) {
-    hits.push({ kind: 'fact', id: f.id, text: f.text, score: scoreText(f.text, f.importance ?? f.confidence ?? 0.6, f.created_at), source: f.source ?? 'fact', at: f.created_at })
+    const hit: MemoryHit = {
+      kind: 'fact',
+      id: f.id,
+      text: f.text,
+      score: scoreText(f.text, f.importance ?? f.confidence ?? 0.6, f.created_at, f.id),
+      source: f.source ?? 'fact',
+      at: f.created_at,
+    }
+    if (f.subject) hit.subject = String(f.subject)
+    hits.push(hit)
   }
   const episodes = store.db
     .prepare('SELECT * FROM episodes WHERE importance >= ? OR created_at >= ? ORDER BY created_at DESC LIMIT ?')
     .all(PROTECTED_IMPORTANCE, new Date(Date.now() - 365 * 86400_000).toISOString(), window) as any[]
   for (const e of episodes) {
-    hits.push({ kind: 'episode', id: e.id, text: e.summary, score: scoreText(e.summary, e.importance ?? 0.5, e.created_at), source: e.session_id ?? 'episode', at: e.created_at })
+    hits.push({ kind: 'episode', id: e.id, text: e.summary, score: scoreText(e.summary, e.importance ?? 0.5, e.created_at, e.id), source: e.session_id ?? 'episode', at: e.created_at })
   }
   const reflections = store.db
     .prepare('SELECT * FROM reflections WHERE created_at >= ? ORDER BY created_at DESC LIMIT ?')
@@ -84,7 +171,7 @@ export function memorySearch(store: ProfileStore, query: string, limit = 6, opts
     // Earned weight: 0.45 for a fresh insight, +0.1 per successful use, capped at 0.95.
     const earned = Math.min(0.95, 0.45 + 0.1 * Number(r.hits ?? 0))
     const importance = Math.max(Number(r.importance ?? 0.45), earned)
-    hits.push({ kind: 'reflection', id: r.id, text: r.text, score: scoreText(r.text, importance, r.created_at), source: r.session_id ?? 'reflection', at: r.created_at })
+    hits.push({ kind: 'reflection', id: r.id, text: r.text, score: scoreText(r.text, importance, r.created_at, r.id), source: r.session_id ?? 'reflection', at: r.created_at })
   }
   return hits.sort((a, b) => b.score - a.score).slice(0, limit)
 }

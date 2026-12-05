@@ -31,7 +31,7 @@ async function runPool<T>(tasks: (() => Promise<T>)[], concurrency: number): Pro
 
 import { json } from '../db'
 import { searchKb, kbRef } from '../capabilities/kb'
-import { consolidateSession, snapshotLearner, updateLearnerModel } from '../capabilities/memory'
+import { consolidateSession, reindexMemory, snapshotLearner, updateLearnerModel } from '../capabilities/memory'
 import { runPython } from '../capabilities/code'
 import { defaultTimeLimitMs, languageAvailability } from '../capabilities/code-multi'
 import { analyzeJd } from '../capabilities/jd'
@@ -49,6 +49,7 @@ import {
   normalizeQuestion,
   normalizeAnalystOutput,
   normalizeCoachReport,
+  normaliseSubject,
   normalizeCuratorOutput,
   validateCoachReport,
   validateCuratorOutput,
@@ -1380,9 +1381,11 @@ export class InterviewEngine {
         }
         for (const f of cu.facts ?? []) {
           this.store.db
-            .prepare('INSERT INTO facts(id,text,entity,valid_from,valid_to,confidence,source,created_at) VALUES (?,?,?,?,?,?,?,?)')
-            .run(shortId('f'), String(f.text), f.entity ?? null, nowIso(), null, Number(f.confidence ?? 0.7), sessionId, nowIso())
+            .prepare('INSERT INTO facts(id,text,entity,valid_from,valid_to,confidence,source,created_at,subject,importance) VALUES (?,?,?,?,?,?,?,?,?,?)')
+            .run(shortId('f'), String(f.text), f.entity ?? null, nowIso(), null, Number(f.confidence ?? 0.7), sessionId, nowIso(), normaliseSubject(f.subject, f.text), Number(f.importance ?? 0.5))
         }
+        // Keep the memory search index in step with what consolidation wrote.
+        reindexMemory(this.store)
       } catch (err) {
         this.store.appendEvent({ sessionId, audience: 'debug', type: 'error', data: { code: 'consolidation', message: String(err), retryable: true } })
       }
