@@ -15,9 +15,31 @@ export function coreBlocks(store: ProfileStore) {
   return store.db.prepare('SELECT * FROM memory_blocks ORDER BY pinned DESC, updated_at DESC').all() as any[]
 }
 
-export function memorySearch(store: ProfileStore, query: string, limit = 6): MemoryHit[] {
+export interface MemorySearchOptions {
+  /**
+   * Core blocks are already injected into the system prompt by the context engine; a tool call
+   * that returns them again puts the same text in the context twice, and the model reads it as a
+   * new lead. Tools pass `false`; the context engine keeps the default.
+   */
+  includeCore?: boolean
+  /** Candidates pulled per layer before value ranking. Wide enough that importance can win. */
+  window?: number
+}
+
+/**
+ * Rank memory by relevance, importance and recency.
+ *
+ * Episodes and reflections used to be cut to the newest N rows *before* scoring, so the 41st
+ * episode was unreachable no matter how important it was — a session where the candidate solved
+ * something hard could be pushed out by forty routine ones, silently. The window now keeps every
+ * high-importance row regardless of age, and the ranking decides what survives.
+ */
+export function memorySearch(store: ProfileStore, query: string, limit = 6, opts: MemorySearchOptions = {}): MemoryHit[] {
   const words = new Set(query.toLowerCase().split(/[\s,，。；;]+/).filter((x) => x.length > 1))
   const hits: MemoryHit[] = []
+  const window = opts.window ?? 200
+  // High-importance rows stay in the candidate set even when they are old.
+  const PROTECTED_IMPORTANCE = 0.8
   const scoreText = (text: string, importance: number, at?: string) => {
     const lower = text.toLowerCase()
     let rel = 0
@@ -27,20 +49,26 @@ export function memorySearch(store: ProfileStore, query: string, limit = 6): Mem
     const recency = Math.exp(-ageDays / 45)
     return 0.55 * rel + 0.25 * importance + 0.2 * recency
   }
-  for (const b of coreBlocks(store)) {
-    hits.push({ kind: 'core', id: b.id, text: `${b.title}：${b.body}`, score: 0.75, source: 'core memory' })
+  if (opts.includeCore !== false) {
+    for (const b of coreBlocks(store)) {
+      hits.push({ kind: 'core', id: b.id, text: `${b.title}：${b.body}`, score: 0.75, source: 'core memory' })
+    }
   }
   const facts = store.db.prepare('SELECT * FROM facts WHERE valid_to IS NULL').all() as any[]
   for (const f of facts) {
-    hits.push({ kind: 'fact', id: f.id, text: f.text, score: scoreText(f.text, f.confidence ?? 0.6, f.created_at), source: f.source ?? 'fact', at: f.created_at })
+    hits.push({ kind: 'fact', id: f.id, text: f.text, score: scoreText(f.text, f.importance ?? f.confidence ?? 0.6, f.created_at), source: f.source ?? 'fact', at: f.created_at })
   }
-  const episodes = store.db.prepare('SELECT * FROM episodes ORDER BY created_at DESC LIMIT 40').all() as any[]
+  const episodes = store.db
+    .prepare('SELECT * FROM episodes WHERE importance >= ? OR created_at >= ? ORDER BY created_at DESC LIMIT ?')
+    .all(PROTECTED_IMPORTANCE, new Date(Date.now() - 365 * 86400_000).toISOString(), window) as any[]
   for (const e of episodes) {
     hits.push({ kind: 'episode', id: e.id, text: e.summary, score: scoreText(e.summary, e.importance ?? 0.5, e.created_at), source: e.session_id ?? 'episode', at: e.created_at })
   }
-  const reflections = store.db.prepare('SELECT * FROM reflections ORDER BY created_at DESC LIMIT 30').all() as any[]
+  const reflections = store.db
+    .prepare('SELECT * FROM reflections WHERE created_at >= ? ORDER BY created_at DESC LIMIT ?')
+    .all(new Date(Date.now() - 3 * 365 * 86400_000).toISOString(), window) as any[]
   for (const r of reflections) {
-    hits.push({ kind: 'reflection', id: r.id, text: r.text, score: scoreText(r.text, 0.9, r.created_at), source: r.session_id ?? 'reflection', at: r.created_at })
+    hits.push({ kind: 'reflection', id: r.id, text: r.text, score: scoreText(r.text, r.importance ?? 0.9, r.created_at), source: r.session_id ?? 'reflection', at: r.created_at })
   }
   return hits.sort((a, b) => b.score - a.score).slice(0, limit)
 }

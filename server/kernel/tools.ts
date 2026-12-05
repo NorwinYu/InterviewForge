@@ -76,7 +76,7 @@ export function buildTools(services: ToolServices): ToolDef[] {
       readOnly: true,
       sideEffect: false,
       async execute(args): Promise<ToolResult> {
-        const hits = memorySearch(store, args.query, args.limit ?? 5)
+        const hits = memorySearch(store, args.query, args.limit ?? 5, { includeCore: false })
         return {
           ok: true,
           summary: hits.length ? `命中 ${hits.length} 条记忆` : '没有命中记忆',
@@ -317,6 +317,12 @@ export class ToolRuntime {
 
   list() {
     return [...this.tools.values()]
+  }
+
+  /** Read-only and free of side effects: safe to run concurrently with its siblings. */
+  isParallelSafe(name: string): boolean {
+    const t = this.tools.get(name)
+    return Boolean(t?.readOnly) && !t?.sideEffect
   }
 
   schemas(allowed: string[]) {

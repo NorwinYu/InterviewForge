@@ -38,6 +38,12 @@ export class ContextEngine {
     const systemParts: string[] = [KERNEL_RULES, `# 角色\n${def.systemPrompt}`]
     layers.push({ name: 'L0+L1', tokens: tokensOf(systemParts.join('\n')) })
 
+    // The skill is chosen per question type, so putting it in the system prompt made the cached
+    // prefix change whenever the interview moved between fundamentals → project → coding, which
+    // invalidates prefix caching for the whole system block (see the note above). It goes to the
+    // volatile tail instead: the rules that must not be diluted (KERNEL_RULES) stay in system.
+    const volatile: string[] = []
+
     if (def.context.skill) {
       const skillName =
         def.context.skill === 'by-session'
@@ -51,12 +57,10 @@ export class ContextEngine {
       if (skill) {
         const rubric = rubricPrompt(skill.meta.name, state.config.locale)
         const text = `# 已激活 Skill：${skill.meta.name}\n${skill.body}${rubric ? `\n\n${rubric}` : ''}`
-        systemParts.push(text)
+        volatile.push(text)
         layers.push({ name: 'L2 skill', tokens: tokensOf(text) })
       }
     }
-
-    const volatile: string[] = []
 
     if (def.context.memory) {
       const blocks = coreBlocks(this.store)

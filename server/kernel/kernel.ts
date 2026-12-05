@@ -17,7 +17,7 @@ import { ProviderGateway } from '../providers/gateway'
 import { costOf } from './cost'
 import { nowIso, envNum } from '../config'
 import type { SessionState } from './types'
-
+import { trimToolPayload } from './tool-payload'
 export interface RunResult {
   runId: string
   text: string
@@ -25,7 +25,7 @@ export interface RunResult {
   manifest: ContextManifestItem[]
   callIds: string[]
   interrupted: boolean
-  /** Set when a real provider failed and the local mock produced this output instead. */
+/** Set when a real provider failed and the local mock produced this output instead. */
   degraded?: boolean
   degradedReason?: string
   /** Why this run produced nothing usable (budget exhausted, provider outage, empty output). */
@@ -128,6 +128,8 @@ export class AgentKernel {
     const toolMessages: ChatMessage[] = []
     let retrievalRefs: SourceRef[] = [...(((input.task as any).question?.sources ?? []) as SourceRef[])]
     let interrupted = false
+    let runTokens = 0
+    let stalledSteps = 0
     const toolSeen = new Map<string, number>()
     const messageId = `msg_${runId}`
 
@@ -135,10 +137,18 @@ export class AgentKernel {
       while (step < def.maxSteps) {
         step += 1
         try {
-          policy.assertBudget({ config: state.config, state, step, tier: def.tier, agent: def.id })
+          policy.assertBudget({ config: state.config, state, step, tier: def.tier, agent: def.id, agentMaxSteps: def.maxSteps, runTokens })
         } catch (err: any) {
           runError = String(err?.message ?? err).slice(0, 300)
-          store.appendEvent({ sessionId, runId, audience: 'debug', type: 'error', data: { code: 'budget', message: runError, retryable: false } })
+          store.appendEvent({
+            sessionId,
+            runId,
+            audience: 'debug',
+            type: 'error',
+            // `limit` names which ceiling fired; without it the event log cannot answer
+            // "was it the agent's own cap or the global fallback".
+            data: { code: 'budget', message: runError, retryable: false, limit: err?.limit ?? null },
+          })
           break
         }
         const assembled = context.assemble(def, state, { ...input, toolMessages, retrievalRefs })
@@ -211,6 +221,7 @@ export class AgentKernel {
           thinking: gatewayResult.reasoning,
         })
         callIds.push(callId)
+        runTokens += gatewayResult.usage.input + gatewayResult.usage.output
         state.counters.tokens += gatewayResult.usage.input + gatewayResult.usage.output
         state.counters.costUsd += cost
         state.counters.steps += 1
@@ -282,6 +293,10 @@ export class AgentKernel {
         }
 
         toolMessages.push({ role: 'assistant', content: gatewayResult.text, toolCalls: gatewayResult.toolCalls, reasoning: gatewayResult.reasoning })
+        // Two passes. The first is synchronous on purpose: allow-lists, web gating and the
+        // repeat counter must all be decided before any call runs, or two concurrent calls with
+        // the same key would both pass the threshold.
+        const decisions: { call: (typeof gatewayResult.toolCalls)[number]; skip?: string }[] = []
         for (const call of gatewayResult.toolCalls) {
           if (signal.aborted) throw new Error('run aborted')
           policy.assertTool(def.id, call.name, def.tools)
@@ -295,9 +310,29 @@ export class AgentKernel {
               type: 'decision',
               data: { by: 'policy', action: 'deny_web', agent: def.id, reason: `webTiming=${state.config.webTiming} basis=${state.config.basis}` },
             })
-            toolMessages.push({ role: 'tool', toolCallId: call.id, content: JSON.stringify({ ok: false, error: '联网能力在本场配置下不可用；请基于知识库或已有资料作答。' }) })
+            decisions.push({ call, skip: JSON.stringify({ ok: false, error: '联网能力在本场配置下不可用；请基于知识库或已有资料作答。' }) })
             continue
           }
+          const key = `${call.name}:${JSON.stringify(call.args)}`
+          const seen = (toolSeen.get(key) ?? 0) + 1
+          toolSeen.set(key, seen)
+          if (seen > 3) {
+            store.appendEvent({ sessionId, runId, audience: 'debug', type: 'decision', data: { by: 'policy', action: 'stop_repeat_tool', reason: `repeated tool call: ${call.name}` } })
+            // Every tool_call_id needs a reply. Skipping silently made the next request a 400,
+            // which then fell back to the mock and looked like a scoring bug.
+            decisions.push({ call, skip: JSON.stringify({ ok: false, error: `重复调用 ${call.name} 已跳过：同样的参数本轮已执行 3 次，请改用其他方法或直接作答。` }) })
+            continue
+          }
+          decisions.push({ call })
+        }
+
+        // Only the calls that survived the first pass reach the tool runtime. Read-only tools run
+        // concurrently — a round that searches the KB, reads the résumé and queries memory is
+        // three independent round-trips, and serialising them added their latency together.
+        const runnable = decisions.filter((d) => !d.skip)
+        const results = new Map<string, { out: Awaited<ReturnType<typeof tools.execute>> }>()
+        const executeOne = async (call: (typeof gatewayResult.toolCalls)[number]) => {
+          if (signal.aborted) throw new Error('run aborted')
           store.appendEvent({
             sessionId,
             runId,
@@ -306,20 +341,6 @@ export class AgentKernel {
             data: { callId: call.id, name: call.name, args: call.args },
           })
           await hooks.preToolUse(call, { sessionId, runId, agent: def.id })
-          const key = `${call.name}:${JSON.stringify(call.args)}`
-          const seen = (toolSeen.get(key) ?? 0) + 1
-          toolSeen.set(key, seen)
-          if (seen > 3) {
-            store.appendEvent({ sessionId, runId, audience: 'debug', type: 'decision', data: { by: 'policy', action: 'stop_repeat_tool', reason: `repeated tool call: ${call.name}` } })
-            // Every tool_call_id needs a reply. Skipping silently made the next request a 400,
-            // which then fell back to the mock and looked like a scoring bug.
-            toolMessages.push({
-              role: 'tool',
-              toolCallId: call.id,
-              content: JSON.stringify({ ok: false, error: `重复调用 ${call.name} 已跳过：同样的参数本轮已执行 3 次，请改用其他方法或直接作答。` }),
-            })
-            continue
-          }
           const out = await tools.execute({ ...call, runId }, {
             profileId: store.profileId,
             sessionId,
@@ -330,6 +351,25 @@ export class AgentKernel {
             services: this.deps,
           })
           await hooks.postToolUse(call, out, { sessionId, runId, agent: def.id })
+          return out
+        }
+        const refsBeforeStep = new Set(retrievalRefs.map((r) => r.id)).size
+        const parallel = runnable.filter((d) => tools.isParallelSafe(d.call.name))
+        const serial = runnable.filter((d) => !tools.isParallelSafe(d.call.name))
+        const parallelOut = await Promise.all(parallel.map(async (d) => ({ call: d.call, out: await executeOne(d.call) })))
+        for (const r of parallelOut) results.set(r.call.id, { out: r.out })
+        for (const d of serial) results.set(d.call.id, { out: await executeOne(d.call) })
+
+        // Messages are appended in the model's original call order, regardless of completion
+        // order: providers match tool results to calls by id, but a stable order keeps the
+        // checkpoint and the transcript readable.
+        for (const decision of decisions) {
+          const { call, skip } = decision
+          if (skip) {
+            toolMessages.push({ role: 'tool', toolCallId: call.id, content: skip })
+            continue
+          }
+          const { out } = results.get(call.id)!
           state.counters.toolCalls += 1
           store.appendEvent({
             sessionId,
@@ -351,10 +391,35 @@ export class AgentKernel {
           if (out.refs?.length) retrievalRefs = [...retrievalRefs, ...out.refs]
           toolMessages.push({
             role: 'tool',
-            content: JSON.stringify({ summary: out.summary, data: out.data ?? null, refs: out.refs?.map((r) => r.id) ?? [] }).slice(0, 9000),
+            content: trimToolPayload({ summary: out.summary, data: out.data ?? null, refs: out.refs?.map((r) => r.id) ?? [] }),
             toolCallId: call.id,
             toolName: call.name,
           })
+        }
+        // Progress = new citations or new tool results. The repeat guard only catches an
+        // identical (name,args) pair; a model that keeps rephrasing the same search spins until
+        // maxSteps and never answers. Three flat steps get one explicit nudge, then a second
+        // flat step forces the run to answer with what it has.
+        const refsAfterStep = new Set(retrievalRefs.map((r) => r.id)).size
+        const gainedRefs = refsAfterStep > refsBeforeStep
+        // "Ran a tool" is not progress: a search that returns an empty list is exactly the spin
+        // this is meant to catch. Progress means new citations or a non-empty payload.
+        const anyNewResult = decisions.some((d) => {
+          const r = results.get(d.call.id)
+          if (!r || !r.out.ok) return false
+          const data = r.out.data
+          return data != null && !(Array.isArray(data) && data.length === 0)
+        })
+        if (!gainedRefs && !anyNewResult) {
+          stalledSteps += 1
+          store.appendEvent({ sessionId, runId, audience: 'debug', type: 'decision', data: { by: 'policy', action: 'no_progress', steps: stalledSteps } })
+          if (stalledSteps >= 2) {
+            store.appendEvent({ sessionId, runId, audience: 'debug', type: 'error', data: { code: 'stalled', message: '连续两步没有新信息，强制作答', retryable: false } })
+            break
+          }
+          toolMessages.push({ role: 'user', content: '你已连续没有获得新信息。不要再检索，直接基于现有资料给出最终结果。' })
+        } else {
+          stalledSteps = 0
         }
         store.saveCheckpoint(runId, store.lastEventSeq(sessionId), { state, messages: assembled.messages, toolMessages, step, text })
       }
@@ -387,6 +452,7 @@ export class AgentKernel {
           text = String(final.text ?? '').trim()
           if (text) {
             const cost = costOf(final.model, final.usage)
+            runTokens += final.usage.input + final.usage.output
             state.counters.tokens += final.usage.input + final.usage.output
             state.counters.costUsd += cost
             state.counters.steps += 1

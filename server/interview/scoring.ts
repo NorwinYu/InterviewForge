@@ -30,7 +30,16 @@ export interface JudgeDeps {
 export async function judgeQuestion(deps: JudgeDeps, sessionId: string, state: SessionState, q: Question, answer: string, artifactSuffix = ''): Promise<QuestionScore> {
     const runsForQ = state.codeRuns.filter((c) => c.questionId === q.id)
     const codeRun = runsForQ.at(-1)
-    const panelSize = Math.max(1, Math.min(3, Number(state.config.services?.judgePanel ?? 1)))
+    // A single sample exposes the judge's randomness to the final score. Project and coding
+    // answers carry more judgement (design trade-offs, code quality), so they get a panel by
+    // default; fundamentals stay at one sample to keep scoring affordable. An explicit
+    // services.judgePanel always wins.
+    const DEFAULT_PANEL: Record<string, number> = { coding: 3, project: 3, fundamentals: 1 }
+    const configured = Number(state.config.services?.judgePanel)
+    const panelSize = Math.max(
+      1,
+      Math.min(3, Number.isFinite(configured) && configured > 0 ? configured : DEFAULT_PANEL[q.type] ?? 1),
+    )
     const judgeOnce = (_attempt: number) => deps.kernel.start({
       agent: 'judge',
       sessionId,
@@ -105,6 +114,38 @@ export async function judgeQuestion(deps: JudgeDeps, sessionId: string, state: S
       const { median, spread } = medianScore(scores)
       result.json = { ...((result.json ?? {}) as any), score: Math.round(median) }
       ;(result as any).panel = { scores, median, spread }
+    }
+    // A wide spread means the judges disagreed, and a single judge that says "low" means it was
+    // unsure. Both are signals the panel already pays for — they used to be computed and thrown
+    // away. Escalate once (never past three samples) and record the disagreement either way.
+    {
+      const panel = (result as any).panel as { scores: number[]; median: number; spread: number } | undefined
+      const selfConfidence = String(((result.json ?? {}) as any).confidence ?? '').toLowerCase()
+      const disagree = Boolean(panel && panel.spread > 15)
+      const unsure = selfConfidence === 'low'
+      if ((disagree || unsure) && (panel?.scores.length ?? 1) < 3 && !String(result.error ?? '').trim()) {
+        const extra = await judgeOnce(99)
+        const extraResult = await extra.done.catch(() => null)
+        const extraScore = Number(((extraResult?.json ?? {}) as any).score)
+        if (Number.isFinite(extraScore)) {
+          const scores = [...(panel?.scores ?? [Number(((result.json ?? {}) as any).score ?? 0)]), Math.max(0, Math.min(100, extraScore))]
+          const { median, spread } = medianScore(scores)
+          result.json = { ...((result.json ?? {}) as any), score: Math.round(median) }
+          ;(result as any).panel = { scores, median, spread, escalated: true }
+        }
+      }
+      const finalPanel = (result as any).panel as { scores: number[]; median: number; spread: number; needsReview?: boolean } | undefined
+      if (finalPanel) {
+        finalPanel.needsReview = finalPanel.spread > 15
+        if (finalPanel.needsReview) {
+          deps.store.appendEvent({
+            sessionId,
+            audience: 'debug',
+            type: 'judge.disagreement',
+            data: { questionId: q.id, scores: finalPanel.scores, spread: finalPanel.spread },
+          })
+        }
+      }
     }
     // A failed run (budget, outage) is not "the model judged badly" — it means there is no
     // judgment at all, and presenting a neutral 50 as a score would be a fabrication.
