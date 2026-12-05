@@ -64,7 +64,7 @@ server/
     resume-structure.ts    · PDF 简历的模型结构化（失败不影响导入）
 ```
 
-拆分前 `api.ts` 是 2962 行。每个路由模块只依赖 `http.ts`，没有互相引用；`register*(app)` 在 `api.ts` 里按顺序挂载，路由行为与拆分前逐条一致（288 项测试覆盖）。
+拆分前 `api.ts` 是 2962 行。每个路由模块只依赖 `http.ts`，没有互相引用；`register*(app)` 在 `api.ts` 里按顺序挂载，路由行为与拆分前逐条一致（290 项测试覆盖）。
 
 ## 4. 会话生命周期（当前实现）
 
@@ -143,4 +143,5 @@ answer ─► 分析 ∥ 评分 ─► followup（上限随风格 2–3）│ ne
 | ⑰ | 只有会话级 token 预算，单个 run 可吃掉全部额度 | **已完成**：`IFG_RUN_TOKEN_BUDGET`（默认 200k），按 run 累计并在每步校验，超限抛 `run-tokens` |
 | ⑱ | 只有「重复调用」检测，换词重查即可绕过 | **已完成**：按「新增引用 / 非空结果」判定进展；连续两步无进展先注入提示，再一步强制收尾，事件记 `no_progress` / `stalled` |
 | ⑲ | 作答超时只拒绝 Promise，run 仍在跑：继续烧 token、继续写库 | **已完成**：`AgentKernel.cancelSession()` 中止该会话的全部在飞 run；超时处理器先取消再拒绝，并写 `answer_timeout` 事件记录中止数量 |
+| ⑳ | 注入检测只有 3 条正则，且**从未被任何代码调用**；guardrail 只有 allow/deny | **已完成**：`screenUntrusted()` 覆盖 10 类绕过（含中文宾语前置语序），返回 `clean` / `suspicious` 三态而非硬拦截；作答命中时在数据块后追加 `<safety_note>`，并在 manifest 记 `screen:suspicious` 供审计。真正的防线仍是结构性的（转义闭合标签 + 工具白名单），正则只是提示信号 |
 
