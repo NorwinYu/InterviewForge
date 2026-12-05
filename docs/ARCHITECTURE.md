@@ -10,7 +10,7 @@
 Web UI (Vite :5178，或由 Host 直接托管 dist)
    │  fetch + SSE（Bearer Profile Token）
 Agent Host (Hono :8787)
-   ├── API 层       209 条 /api/v1 路由（routes/* 按领域拆分，api.ts 只做装配）
+   ├── API 层       210 条 /api/v1 路由（routes/* 按领域拆分，api.ts 只做装配）
    ├── Agent Kernel  8 Agent · 15 工具 · 事件日志 · 检查点 · 中断 · 溯源
    ├── Capability   知识库/考点/简历/语音/代码/网页/记忆/重排/OCR/沙箱
    └── Store 层     system.db · shared.db · profiles/<id>/{app,lineage}.db
