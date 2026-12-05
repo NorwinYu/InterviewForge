@@ -123,6 +123,15 @@ function ftsMatchScores(store: ProfileStore, query: string): Map<string, number>
   return out
 }
 
+/**
+ * How fast each memory kind goes stale.
+ *
+ * Episodes are tied to one session, so they age quickly; facts describe the candidate and stay
+ * useful for a long time; reflections sit in between. These are starting values, not measured
+ * ones — the replay tooling for memory does not exist yet.
+ */
+export const MEMORY_HALF_LIFE_DAYS = { episode: 45, fact: 180, reflection: 90 } as const
+
 export interface MemorySearchOptions {
   /**
    * Core blocks are already injected into the system prompt by the context engine; a tool call
@@ -149,7 +158,7 @@ export function memorySearch(store: ProfileStore, query: string, limit = 6, opts
   // High-importance rows stay in the candidate set even when they are old.
   const PROTECTED_IMPORTANCE = 0.8
   const fts = ftsMatchScores(store, query)
-  const scoreText = (text: string, importance: number, at?: string, id?: string) => {
+  const scoreText = (text: string, importance: number, at?: string, id?: string, halfLifeDays?: number) => {
     const lower = text.toLowerCase()
     let rel = 0
     for (const w of words) if (lower.includes(w)) rel += 1
@@ -157,7 +166,11 @@ export function memorySearch(store: ProfileStore, query: string, limit = 6, opts
     // The FTS leg is what makes a space-less Chinese query work; take the better of the two.
     if (id && fts.has(id)) rel = Math.max(rel, fts.get(id)!)
     const ageDays = at ? Math.max(0, (Date.now() - Date.parse(at)) / 86400000) : 30
-    const recency = Math.exp(-ageDays / 45)
+    // One half-life for everything was wrong in both directions: a two-week-old episode about a
+    // specific session is stale, while a fact about the candidate ("prefers backend") is not —
+    // and a reflection should outlive an episode but not a fact. Decay per kind, not globally.
+    const halfLife = halfLifeDays ?? 45
+    const recency = Math.exp(-ageDays / halfLife)
     return 0.55 * rel + 0.25 * importance + 0.2 * recency
   }
   if (opts.includeCore !== false) {
@@ -176,7 +189,7 @@ export function memorySearch(store: ProfileStore, query: string, limit = 6, opts
       kind: 'fact',
       id: f.id,
       text: f.text,
-      score: scoreText(f.text, f.importance ?? f.confidence ?? 0.6, f.created_at, f.id),
+      score: scoreText(f.text, f.importance ?? f.confidence ?? 0.6, f.created_at, f.id, MEMORY_HALF_LIFE_DAYS.fact),
       source: f.source ?? 'fact',
       at: f.created_at,
     }
@@ -187,7 +200,7 @@ export function memorySearch(store: ProfileStore, query: string, limit = 6, opts
     .prepare('SELECT * FROM episodes WHERE importance >= ? OR created_at >= ? ORDER BY created_at DESC LIMIT ?')
     .all(PROTECTED_IMPORTANCE, new Date(Date.now() - 365 * 86400_000).toISOString(), window) as any[]
   for (const e of episodes) {
-    hits.push({ kind: 'episode', id: e.id, text: e.summary, score: scoreText(e.summary, e.importance ?? 0.5, e.created_at, e.id), source: e.session_id ?? 'episode', at: e.created_at })
+    hits.push({ kind: 'episode', id: e.id, text: e.summary, score: scoreText(e.summary, e.importance ?? 0.5, e.created_at, e.id, MEMORY_HALF_LIFE_DAYS.episode), source: e.session_id ?? 'episode', at: e.created_at })
   }
   const reflections = store.db
     .prepare('SELECT * FROM reflections WHERE created_at >= ? ORDER BY created_at DESC LIMIT ?')
@@ -196,7 +209,7 @@ export function memorySearch(store: ProfileStore, query: string, limit = 6, opts
     // Earned weight: 0.45 for a fresh insight, +0.1 per successful use, capped at 0.95.
     const earned = Math.min(0.95, 0.45 + 0.1 * Number(r.hits ?? 0))
     const importance = Math.max(Number(r.importance ?? 0.45), earned)
-    hits.push({ kind: 'reflection', id: r.id, text: r.text, score: scoreText(r.text, importance, r.created_at, r.id), source: r.session_id ?? 'reflection', at: r.created_at })
+    hits.push({ kind: 'reflection', id: r.id, text: r.text, score: scoreText(r.text, importance, r.created_at, r.id, MEMORY_HALF_LIFE_DAYS.reflection), source: r.session_id ?? 'reflection', at: r.created_at })
   }
   return hits.sort((a, b) => b.score - a.score).slice(0, limit)
 }
