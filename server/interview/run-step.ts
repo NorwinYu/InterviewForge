@@ -50,6 +50,15 @@ export function classifyFailure(err: unknown): StepFailure {
   return 'error'
 }
 
+export async function runSteps(
+  deps: StepDeps,
+  sessionId: string,
+  state: SessionState,
+  specs: StepSpec[],
+): Promise<StepOutcome[]> {
+  return Promise.all(specs.map((spec) => runStep(deps, sessionId, state, spec)))
+}
+
 export async function runStep(deps: StepDeps, sessionId: string, state: SessionState, spec: StepSpec): Promise<StepOutcome> {
   const started = Date.now()
   let run: { runId: string; done: Promise<any> } | null = null
