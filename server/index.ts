@@ -94,9 +94,12 @@ console.log(`\nInterviewForge Agent Host`)
   for (const prof of rt.loadedProfiles()) {
     const out = prof.engine.reconcileInterrupted()
     const answers = prof.engine.reconcileUnscoredAnswers()
-    if (out.paused || out.finished || answers.interrupted) {
+    // Question generation that a crash interrupted picks up where it stopped, instead of
+    // leaving a session permanently short of the questions its plan promised.
+    const resumed = prof.engine.resumeInterruptedPreparation()
+    if (out.paused || out.finished || answers.interrupted || resumed) {
       console.log(
-        `  recover ${out.paused} paused · ${out.finished} settled · ${answers.interrupted} unscored answer(s) flagged`,
+        `  recover ${out.paused} paused · ${out.finished} settled · ${answers.interrupted} unscored answer(s) flagged · ${resumed} preparation(s) resumed`,
       )
     }
   }
