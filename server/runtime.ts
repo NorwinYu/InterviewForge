@@ -12,6 +12,7 @@ import { ProvenanceLedger } from './kernel/provenance'
 import { budgetGuard } from './capabilities/budget'
 import { buildTools, ToolRuntime } from './kernel/tools'
 import type { ToolServices } from './kernel/tools'
+import { inProcessA2A } from './a2a-client'
 import { Policy } from './kernel/policy'
 import { ContextEngine } from './kernel/context'
 import { HookBus } from './kernel/hooks'
@@ -100,20 +101,14 @@ export class Runtime {
     }
     const kernel = new AgentKernel(deps)
     const engine = new InterviewEngine(store, kernel, this.gateway, ledger, this.sharedKb)
-    // Bind delegation now that both exist: the Director runs sub-agents through the same kernel
-    // and therefore the same budgets, tools and provenance as a direct call.
-    toolServices.delegate = async ({ agent, task, sessionId, runId }) => {
+    // Delegation is an A2A call: same message shape and task lifecycle as the public endpoint,
+    // just without the socket. The Director therefore cannot do anything through `delegate` that
+    // an external A2A client could not do, and a regression in one shows up in the other.
+    const a2a = inProcessA2A({ store, engine, kernel })
+    toolServices.delegate = async ({ agent, task, sessionId }) => {
       if (!sessionId) return { ok: false, summary: '委派需要会话上下文' }
-      const row = store.getSession(sessionId)
-      if (!row) return { ok: false, summary: '会话不存在' }
-      const state = JSON.parse(row.state)
-      const handle = await kernel.start({ agent: agent as any, sessionId, state, input: { task, taskLabel: `委派 · ${agent}` } })
-      try {
-        const result = await handle.done
-        return { ok: true, summary: String(result.text ?? '').slice(0, 400) || `委派给 ${agent} 完成`, data: result.json ?? null }
-      } catch (err: any) {
-        return { ok: false, summary: `委派失败：${String(err?.message ?? err).slice(0, 200)}`, data: { runId: handle.runId, parentRunId: runId } }
-      }
+      if (!store.getSession(sessionId)) return { ok: false, summary: '会话不存在' }
+      return a2a.send({ agent: agent as any, task, sessionId })
     }
     ledger.flush()
     const rt = { store, ledger, kernel, engine }

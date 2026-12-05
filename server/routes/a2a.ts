@@ -1,24 +1,14 @@
 /**
- * A2A over HTTP: the card for discovery, JSON-RPC for the task lifecycle.
+ * A2A over HTTP: discovery plus a thin wrapper around the shared RPC handler.
  *
- * One task is one interview. The first `message/send` starts a session and answers with
- * `input-required` plus the first question; every later message on the same contextId is treated
- * as the candidate's answer, until the session ends and the task completes with the report.
+ * The handler is transport-free (`handleA2A`), so the in-process delegation path and this public
+ * endpoint execute the same code — a change in one is exercised by the other's tests.
  */
 import type { Context } from 'hono'
 import type { Runtime } from '../runtime'
 import { profileOf, readJson } from '../http'
-import {
-  A2AStore,
-  agentCard,
-  isKnownMethod,
-  jsonRpcError,
-  jsonRpcOk,
-  reportArtifact,
-  taskDto,
-  textOf,
-} from '../a2a'
-import type { A2AMessage } from '../a2a'
+import { agentCard, agentCardFor, listAgentCards } from '../a2a'
+import { handleA2A } from '../a2a-handler'
 import { z } from 'zod'
 
 const a2aRequestSchema = z.object({
@@ -29,95 +19,32 @@ const a2aRequestSchema = z.object({
 })
 
 export function registerA2A(app: any, rt: Runtime) {
-  // Discovery. Public by design: an agent card says what this host can do, not who may call it —
-  // the RPC below still requires a profile token.
+  // Discovery is public by design: a card says what this host can do, not who may call it — the
+  // RPC below still requires a profile token.
   app.get('/.well-known/agent-card.json', (c: Context) => {
     const url = new URL(c.req.url)
     return c.json(agentCard(`${url.protocol}//${url.host}`, '0.6.0'))
   })
 
+  // The delegatable sub-agents, discoverable one by one and as an index.
+  app.get('/.well-known/agents', (c: Context) => {
+    const url = new URL(c.req.url)
+    return c.json({ agents: listAgentCards(`${url.protocol}//${url.host}`) })
+  })
+
+  // A literal suffix after a param (`:id.json`) does not match in Hono, so the extension is
+  // stripped here instead — the card stays addressable as `/planner.json`.
+  app.get('/.well-known/agents/:file', (c: Context) => {
+    const url = new URL(c.req.url)
+    const id = String(c.req.param('file') ?? '').replace(/\.json$/, '')
+    const card = agentCardFor(id, `${url.protocol}//${url.host}`)
+    if (!card) return c.json({ code: 'not_found', message: 'unknown agent', retryable: false }, 404)
+    return c.json(card)
+  })
+
   app.post('/a2a', async (c: Context) => {
-    const body = await readJson<{ jsonrpc?: string; id?: unknown; method?: string; params?: any }>(c, a2aRequestSchema)
-    if (body?.jsonrpc !== '2.0') return c.json(jsonRpcError(body?.id ?? null, -32600, 'jsonrpc must be "2.0"'))
-    if (!isKnownMethod(body.method)) return c.json(jsonRpcError(body.id ?? null, -32601, `Unknown method: ${String(body.method)}`))
-
+    const body = await readJson<z.infer<typeof a2aRequestSchema>>(c, a2aRequestSchema)
     const p = profileOf(c)
-    const tasks = new A2AStore(p.store)
-
-    if (body.method === 'tasks/get') {
-      const task = tasks.get(String(body.params?.id ?? ''))
-      if (!task) return c.json(jsonRpcError(body.id ?? null, -32001, 'Task not found'))
-      return c.json(jsonRpcOk(body.id ?? null, taskDto(task)))
-    }
-
-    if (body.method === 'tasks/cancel') {
-      const task = tasks.get(String(body.params?.id ?? ''))
-      if (!task) return c.json(jsonRpcError(body.id ?? null, -32001, 'Task not found'))
-      if (task.state === 'completed' || task.state === 'failed') {
-        return c.json(jsonRpcError(body.id ?? null, -32002, `Task is already ${task.state}`))
-      }
-      if (task.session_id) {
-        // Stop whatever is running for that session; a finished session has nothing to stop.
-        try {
-          p.kernel.cancelSession(task.session_id)
-        } catch {
-          /* nothing in flight is not an error for the caller */
-        }
-      }
-      return c.json(jsonRpcOk(body.id ?? null, taskDto(tasks.update(task.id, { state: 'canceled' })!)))
-    }
-
-    /* message/send */
-    const message = body.params?.message as A2AMessage | undefined
-    const text = textOf(message)
-    if (!text) return c.json(jsonRpcError(body.id ?? null, -32602, 'message must contain a text part'))
-    const contextId = String(body.params?.contextId ?? body.params?.message?.contextId ?? `ctx_${Date.now()}`)
-
-    const previous = tasks.latestForContext(contextId)
-    // Continue an interview that is waiting for the candidate, otherwise start a new task.
-    if (previous && previous.state === 'input-required' && previous.session_id) {
-      try {
-        const result = await p.engine.answer(previous.session_id, { text })
-        const session = p.store.getSession(previous.session_id)
-        const state = session ? (JSON.parse(session.state) as any) : null
-        if (result.done || state?.phase === 'ended') {
-          const report = state?.report ?? (session?.report ? JSON.parse(session.report) : null)
-          const done = tasks.update(previous.id, { state: 'completed', output: reportArtifact(report) })!
-          return c.json(jsonRpcOk(body.id ?? null, taskDto(done)))
-        }
-        const question = state?.questions?.[state.index]
-        const next = tasks.update(previous.id, {
-          state: 'input-required',
-          output: JSON.stringify({ question: question?.stem ?? null, index: state?.index ?? 0 }),
-        })!
-        return c.json(jsonRpcOk(body.id ?? null, taskDto(next)))
-      } catch (err: any) {
-        const failed = tasks.update(previous.id, { state: 'failed', error: String(err?.message ?? err).slice(0, 300) })!
-        return c.json(jsonRpcOk(body.id ?? null, taskDto(failed)))
-      }
-    }
-
-    const task = tasks.create(contextId, text)
-    tasks.update(task.id, { state: 'working' })
-    try {
-      // A2A callers do not get to pick our internals; they ask for an interview and the host
-      // chooses the configuration. Anything more would be a private API with extra steps.
-      const started = await p.engine.start({
-        config: { type: 'mixed', mode: 'practice', durationMin: 30, counts: { fundamentals: 2, project: 1, coding: 0 } } as any,
-        title: `A2A · ${text.slice(0, 40)}`,
-      })
-      const session = p.store.getSession(started.sessionId)
-      const state = session ? (JSON.parse(session.state) as any) : null
-      const question = state?.questions?.[state.index]
-      const next = tasks.update(task.id, {
-        state: 'input-required',
-        session_id: started.sessionId,
-        output: JSON.stringify({ question: question?.stem ?? null, index: state?.index ?? 0 }),
-      })!
-      return c.json(jsonRpcOk(body.id ?? null, taskDto(next)))
-    } catch (err: any) {
-      const failed = tasks.update(task.id, { state: 'failed', error: String(err?.message ?? err).slice(0, 300) })!
-      return c.json(jsonRpcOk(body.id ?? null, taskDto(failed)))
-    }
+    return c.json(await handleA2A({ store: p.store, engine: p.engine, kernel: p.kernel }, body as any))
   })
 }
