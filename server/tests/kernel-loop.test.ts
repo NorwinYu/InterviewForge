@@ -22,6 +22,7 @@ const { ToolRuntime } = await import('../kernel/tools')
 const { AgentKernel } = await import('../kernel/kernel')
 const { ContextEngine } = await import('../kernel/context')
 const { Policy, screenUntrusted } = await import('../kernel/policy')
+const { runStep, classifyFailure } = await import('../interview/run-step')
 const { AGENTS } = await import('../kernel/agents')
 const { trimToolPayload } = await import('../kernel/tool-payload')
 
@@ -341,4 +342,65 @@ test('a suspicious answer reaches the model as data with a safety note', () => {
   assert.ok(answerMessage, 'the answer is still delivered')
   assert.match(String(answerMessage.content), /safety_note/, 'the model is told to treat it as data')
   assert.ok(ctx.manifest.some((m) => m.label === 'screen:suspicious'), 'the verdict is recorded for review')
+})
+
+test('a step that exceeds its deadline is cancelled and reported once', async () => {
+  const p = rt.get('lin')
+  const state: any = {
+    phase: 'round',
+    config: { locale: 'zh', durationMin: 30, mode: 'practice', style: 'standard', basis: ['kb'], services: {} },
+    questions: [{ id: 'q1', type: 'fundamentals', stem: 'x', topic: 'x', difficulty: 3 }],
+    index: 0,
+    followUps: 0,
+    answers: [],
+    scores: [],
+    hints: [],
+    codeRuns: [],
+    counters: { tokens: 0, costUsd: 0 },
+    startedAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+  }
+  const sessionId = p.store.createSession({ title: '步骤超时', type: 'fundamentals', config: state.config, state })
+  let cancelled = false
+  const gateway = {
+    stream: (_req: unknown, _h: unknown, signal?: AbortSignal) =>
+      new Promise((_resolve, reject) => {
+        signal?.addEventListener('abort', () => {
+          cancelled = true
+          reject(new Error('aborted'))
+        })
+      }),
+  }
+  const kernel = new AgentKernel({
+    store: p.store,
+    gateway: gateway as any,
+    tools: new ToolRuntime([], { store: p.store, ledger: p.ledger } as any),
+    ledger: p.ledger,
+    policy: new Policy(),
+    context: new ContextEngine(p.store),
+  })
+  const outcome = await runStep({ kernel, store: p.store }, sessionId, state, {
+    agent: 'coach',
+    task: { probe: true },
+    timeoutMs: 60,
+    code: 'coach_failed',
+  })
+  assert.equal(outcome.ok, false)
+  if (!outcome.ok) {
+    assert.equal(outcome.reason, 'timeout', `expected a timeout, got ${outcome.reason}: ${outcome.message}`)
+  }
+  await new Promise((r) => setTimeout(r, 30))
+  assert.ok(cancelled, 'a timed-out step must cancel its run, not leave it generating')
+  const failures = p.store.db
+    .prepare("SELECT COUNT(*) AS n FROM events WHERE session_id = ? AND type = 'error' AND json_extract(payload, '$.code') = 'coach_failed'")
+    .get(sessionId) as any
+  assert.equal(failures.n, 1, 'exactly one failure event, not one per retry layer')
+})
+
+test('failures are classified, not string-matched at every call site', () => {
+  assert.equal(classifyFailure(new Error('run aborted')), 'aborted')
+  assert.equal(classifyFailure(new Error('session token budget exceeded')), 'budget')
+  assert.equal(classifyFailure(new Error('coach exceeded 90s')), 'timeout')
+  assert.equal(classifyFailure(new Error('upstream 502')), 'provider')
+  assert.equal(classifyFailure(new Error('unexpected shape')), 'error')
 })
