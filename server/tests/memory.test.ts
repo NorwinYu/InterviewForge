@@ -15,7 +15,7 @@ process.env.IFG_MOCK = '1'
 process.env.IFG_SEED_DEMO = '1'
 
 const { Runtime } = await import('../runtime')
-const { memorySearch, coreBlocks } = await import('../capabilities/memory')
+const { memorySearch, coreBlocks, reindexMemory } = await import('../capabilities/memory')
 const { buildTools, ToolRuntime } = await import('../kernel/tools')
 const { ProvenanceLedger } = await import('../kernel/provenance')
 
@@ -68,4 +68,39 @@ test('a reflection earns its weight instead of starting at the top', () => {
   assert.ok(fresh && used, 'both reflections should be returned')
   assert.ok(used.score > fresh.score, 'a reflection used five times must outrank a fresh one')
   assert.ok(fresh.score < 0.6 + 0.55, 'a fresh reflection must not start with top weight')
+})
+
+test('a space-less Chinese query finds memory through the FTS index', () => {
+  const p = rt.get('lin')
+  const insert = p.store.db.prepare('INSERT INTO episodes(id,session_id,summary,importance,created_at) VALUES (?,?,?,?,?)')
+  insert.run('ep_fts', 's1', '候选人解释了缓存击穿的成因与单飞回源的处理方式', 0.6, new Date().toISOString())
+  // Unrelated episodes of the same importance, so ranking has to do the work rather than the
+  // candidate window happening to contain only one row.
+  for (const [i, text] of ['项目里做了灰度发布与回滚', '介绍了 MySQL 事务隔离级别', '讨论了 Java 线程池参数', '说明了网关限流策略'].entries()) {
+    insert.run(`ep_unrelated_${i}`, `s${i}`, text, 0.6, new Date().toISOString())
+  }
+  reindexMemory(p.store)
+  // The old substring matcher treated this whole phrase as one token, so it matched nothing and
+  // the unrelated rows won on recency.
+  const hits = memorySearch(p.store, '缓存击穿怎么处理', 20)
+  assert.equal(hits[0].id, 'ep_fts', `expected the relevant episode first, got ${hits[0].id}`)
+})
+
+test('conflicting facts about one subject come back together, newest first', () => {
+  const p = rt.get('lin')
+  const insert = p.store.db.prepare(
+    'INSERT INTO facts(id,text,entity,valid_from,valid_to,confidence,source,created_at,subject,importance) VALUES (?,?,?,?,?,?,?,?,?,?)',
+  )
+  insert.run('f_old', '候选人偏好后端方向', null, '2026-01-01T00:00:00.000Z', null, 0.7, 's1', '2026-01-01T00:00:00.000Z', 'pref:direction', 0.5)
+  insert.run('f_new', '候选人转向前端方向', null, '2026-06-01T00:00:00.000Z', null, 0.8, 's2', '2026-06-01T00:00:00.000Z', 'pref:direction', 0.5)
+  reindexMemory(p.store)
+  const hits = memorySearch(p.store, '方向', 20).filter((h) => h.kind === 'fact' && h.subject === 'pref:direction')
+  assert.equal(hits.length, 2, 'both statements must survive: a write-time overwrite loses detail')
+  assert.ok(hits[0].at! >= hits[1].at!, 'the newest statement is returned first for the reader to judge')
+})
+
+test('a fact without a subject gets a normalised fallback instead of an empty key', async () => {
+  const { normaliseSubject } = await import('../interview/validate')
+  assert.equal(normaliseSubject('  Pref:Backend ', 'x'), 'pref:backend')
+  assert.equal(normaliseSubject(undefined, '候选人偏好后端方向'), '候选人偏好后端方向')
 })

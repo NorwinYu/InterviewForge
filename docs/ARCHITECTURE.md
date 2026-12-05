@@ -64,7 +64,7 @@ server/
     resume-structure.ts    · PDF 简历的模型结构化（失败不影响导入）
 ```
 
-拆分前 `api.ts` 是 2962 行。每个路由模块只依赖 `http.ts`，没有互相引用；`register*(app)` 在 `api.ts` 里按顺序挂载，路由行为与拆分前逐条一致（290 项测试覆盖）。
+拆分前 `api.ts` 是 2962 行。每个路由模块只依赖 `http.ts`，没有互相引用；`register*(app)` 在 `api.ts` 里按顺序挂载，路由行为与拆分前逐条一致（293 项测试覆盖）。
 
 ## 4. 会话生命周期（当前实现）
 
@@ -144,4 +144,7 @@ answer ─► 分析 ∥ 评分 ─► followup（上限随风格 2–3）│ ne
 | ⑱ | 只有「重复调用」检测，换词重查即可绕过 | **已完成**：按「新增引用 / 非空结果」判定进展；连续两步无进展先注入提示，再一步强制收尾，事件记 `no_progress` / `stalled` |
 | ⑲ | 作答超时只拒绝 Promise，run 仍在跑：继续烧 token、继续写库 | **已完成**：`AgentKernel.cancelSession()` 中止该会话的全部在飞 run；超时处理器先取消再拒绝，并写 `answer_timeout` 事件记录中止数量 |
 | ⑳ | 注入检测只有 3 条正则，且**从未被任何代码调用**；guardrail 只有 allow/deny | **已完成**：`screenUntrusted()` 覆盖 10 类绕过（含中文宾语前置语序），返回 `clean` / `suspicious` 三态而非硬拦截；作答命中时在数据块后追加 `<safety_note>`，并在 manifest 记 `screen:suspicious` 供审计。真正的防线仍是结构性的（转义闭合标签 + 工具白名单），正则只是提示信号 |
+| ㉑ | `memorySearch` 用子串匹配，中文无空格查询几乎必然失败 | **已完成**：新增 `memory_fts`（迁移 16），写入时用与知识库相同的 CJK 分词（字符 + bigram）预处理，查询同法分词；排序取词面与 FTS 的较大值。首次检索自动回填 |
+| ㉒ | `facts` 无 `subject`，无法判断两条是否同一件事 | **已完成**：迁移 15 加列；memory-curator 必须输出 `subject`（唯一需要改 prompt 的一条），校验拒绝超长值，缺失时用归一化文本兜底 |
+| ㉓ | 两条矛盾事实并存且无法分辨 | **已完成（读时推理）**：按审查修订版的结论——不在写入时覆盖（会丢细节），同一 `subject` 的多条按时间倒序一起返回，`MemoryHit.subject` 交给读侧判断；`valid_to` 仅保留给人工确认失效 |
 

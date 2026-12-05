@@ -339,6 +339,12 @@ export function normalizeAnalystOutput(
 }
 
 
+/** A stable, comparable key for "is this the same topic": trimmed, lowercased, spaces collapsed. */
+export function normaliseSubject(subject: unknown, fallbackText: string): string {
+  const raw = typeof subject === 'string' && subject.trim() ? subject : fallbackText
+  return String(raw).trim().toLowerCase().replace(/\s+/g, ' ').slice(0, 60)
+}
+
 export function validateCuratorOutput(raw: any): string[] {
   const issues: string[] = []
   if (!raw || typeof raw !== 'object') return ['curator output is not an object']
@@ -349,6 +355,7 @@ export function validateCuratorOutput(raw: any): string[] {
     for (const f of raw.facts) {
       if (!f?.text || typeof f.text !== 'string') issues.push('fact missing text')
       if (f?.confidence !== undefined && (Number(f.confidence) < 0 || Number(f.confidence) > 1)) issues.push('fact confidence out of range')
+      if (f?.subject !== undefined && (typeof f.subject !== 'string' || f.subject.trim().length > 60)) issues.push('fact subject must be a short string')
     }
   }
   if (raw.importance !== undefined && (Number(raw.importance) < 0 || Number(raw.importance) > 1)) issues.push('importance out of range')
@@ -365,7 +372,13 @@ export function normalizeCuratorOutput(raw: any) {
     facts: Array.isArray(raw?.facts)
       ? raw.facts
           .filter((f: any) => f && typeof f.text === 'string')
-          .map((f: any) => ({ ...f, confidence: Math.max(0, Math.min(1, Number(f.confidence ?? 0.7))) }))
+          .map((f: any) => ({
+            ...f,
+            confidence: Math.max(0, Math.min(1, Number(f.confidence ?? 0.7))),
+            // Without a subject two statements cannot be compared, so a missing one falls back to
+            // the normalised text — imperfect, but better than every fact being its own island.
+            subject: normaliseSubject(f.subject, f.text),
+          }))
       : [],
     issues,
   }
