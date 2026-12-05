@@ -123,3 +123,19 @@ test('a purged session leaves an audit trail explaining what was forgotten', () 
   // And the row really is gone, so the trail is the only way to know it existed.
   assert.equal((p.store.db.prepare('SELECT COUNT(*) AS n FROM episodes WHERE id = ?').get('ep_gone') as any).n, 0)
 })
+
+test('decay follows the memory kind: a fact outlives an episode of the same age', () => {
+  const p = rt.get('lin')
+  const old = new Date(Date.now() - 60 * 86_400_000).toISOString()
+  p.store.db.prepare('INSERT INTO facts(id,text,entity,valid_from,valid_to,confidence,source,created_at,subject,importance) VALUES (?,?,?,?,?,?,?,?,?,?)')
+    .run('f_decay', '候选人偏好后端方向与分布式系统', null, old, null, 0.5, 's1', old, 'pref:direction', 0.5)
+  p.store.db.prepare('INSERT INTO episodes(id,session_id,summary,importance,created_at) VALUES (?,?,?,?,?)')
+    .run('ep_decay', 's1', '候选人偏好后端方向与分布式系统', 0.5, old)
+  reindexMemory(p.store)
+  const hits = memorySearch(p.store, '后端方向 分布式系统', 20)
+  const fact = hits.find((h) => h.id === 'f_decay')!
+  const episode = hits.find((h) => h.id === 'ep_decay')!
+  assert.ok(fact && episode, 'both should be returned')
+  // 60 days is past the episode half-life (45) but well inside the fact one (180).
+  assert.ok(fact.score > episode.score, `fact ${fact.score.toFixed(3)} should outrank episode ${episode.score.toFixed(3)}`)
+})
