@@ -116,9 +116,29 @@ export class ContextEngine {
     }
 
     if (def.context.conversation) {
-      const history = state.answers.slice(-3).map((a, i) => {
+      // Earlier rounds used to vanish: only the last three answers were visible, each cut at 260
+      // characters, so a nine-question session lost everything before Q7 and could hand the model
+      // half a sentence. Keep the recent answers verbatim and summarise the rest from the scores
+      // that already exist — verdicts and gaps are what later questions need, not the prose.
+      const recent = 3
+      const earlier = state.answers.slice(0, Math.max(0, state.answers.length - recent))
+      if (earlier.length) {
+        const lines = earlier.map((a, i) => {
+          const q = state.questions.find((x) => x.id === a.questionId)
+          const score = state.scores.find((x) => x.questionId === a.questionId)
+          const topic = q?.topic ?? `第 ${i + 1} 题`
+          if (!score) return `Q${i + 1}（${topic}）：已作答 ${a.text.length} 字，未评分`
+          const hit = score.keyPoints.filter((k) => k.verdict === 'hit').length
+          const miss = score.keyPoints.filter((k) => k.verdict !== 'hit').map((k) => k.point)
+          return `Q${i + 1}（${topic}）：${score.score} 分 · 命中 ${hit}/${score.keyPoints.length}${miss.length ? ` · 未命中「${miss.slice(0, 2).join('、')}」` : ''}`
+        })
+        const text = `<earlier_rounds>\n${lines.join('\n')}\n</earlier_rounds>`
+        volatile.push(text)
+        layers.push({ name: 'L4 earlier rounds', tokens: tokensOf(text) })
+      }
+      const history = state.answers.slice(-recent).map((a, i) => {
         const q = state.questions.find((x) => x.id === a.questionId)
-        return `Q${i + 1}（${q?.topic ?? ''}）：${a.text.slice(0, 260)}`
+        return `Q${state.answers.length - Math.min(recent, state.answers.length) + i + 1}（${q?.topic ?? ''}）：${a.text.slice(0, 260)}`
       })
       if (history.length) {
         const text = `<conversation_summary>\n${history.join('\n')}\n</conversation_summary>`

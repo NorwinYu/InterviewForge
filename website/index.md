@@ -40,7 +40,7 @@ features:
     details: 重建索引在独立 worker 跑 ONNX，主线程 await 完成消息；4000 片段基准最长停顿 43ms，SSE 与直播面试照常响应。
   - icon: 🧪
     title: 工程门禁
-    details: 302 项后端测试、29 项前端单测、30 条轨迹不变量、14 道 verify 门禁（覆盖率 / 隐私 / i18n / 文档声明 / 可达性 / 构建）。
+    details: 303 项后端测试、29 项前端单测、30 条轨迹不变量、14 道 verify 门禁（覆盖率 / 隐私 / i18n / 文档声明 / 可达性 / 构建）。
 ---
 
 ::: warning 本地优先 ≠ 纯本地
@@ -48,7 +48,7 @@ features:
 :::
 
 <div class="stat-strip">
-  <div class="stat"><b>302</b><span>后端测试 · 29 前端</span></div>
+  <div class="stat"><b>303</b><span>后端测试 · 29 前端</span></div>
   <div class="stat"><b>81%+</b><span>标题检索 recall@5</span></div>
   <div class="stat"><b>70</b><span>张可解析的架构图</span></div>
   <div class="stat"><b>0</b><span>云端账号依赖</span></div>

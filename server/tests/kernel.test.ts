@@ -3233,3 +3233,55 @@ test('preparation that a crash interrupted resumes instead of leaving the sessio
   const events = p.store.db.prepare("SELECT COUNT(*) AS n FROM events WHERE session_id = ? AND type = 'PrepareResumed'").get(sid) as any
   assert.equal(events.n, 1, 'the resume is recorded once, not once per question')
 })
+
+test('earlier rounds survive as a score digest instead of disappearing', () => {
+  const p = rt.get('lin')
+  const questions = Array.from({ length: 6 }, (_, i) => ({
+    id: `q${i + 1}`,
+    type: 'fundamentals' as const,
+    topic: `考点${i + 1}`,
+    stem: `题 ${i + 1}`,
+    keyPoints: [
+      { point: `要点${i + 1}a`, sources: [] },
+      { point: `要点${i + 1}b`, sources: [] },
+    ],
+    difficulty: 3,
+  }))
+  const answers = questions.map((q, i) => ({ questionId: q.id, text: `第 ${i + 1} 题的回答`.repeat(40), at: new Date().toISOString() }))
+  const scores = questions.map((q, i) => ({
+    questionId: q.id,
+    score: 60 + i * 5,
+    confidence: 'high',
+    keyPoints: [
+      { point: `要点${i + 1}a`, verdict: 'hit', evidence: '', basis: [] },
+      { point: `要点${i + 1}b`, verdict: 'miss', evidence: '', basis: [] },
+    ],
+    dimensions: [],
+  }))
+  const state: any = {
+    phase: 'round',
+    config: { type: 'fundamentals', locale: 'zh-CN', mode: 'practice', durationMin: 30, counts: { fundamentals: 6, project: 0, coding: 0 }, services: {} },
+    questions,
+    index: 5,
+    followUps: 0,
+    answers,
+    scores,
+    hints: [],
+    codeRuns: [],
+    counters: { steps: 0, toolCalls: 0, tokens: 0, costUsd: 0 },
+    startedAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+  }
+  const engine = new ContextEngine(p.store)
+  const ctx = engine.assemble(AGENTS.interviewer, state, { task: { question: questions[5] } } as any)
+  const text = ctx.messages.at(-1)!.content
+  // The three rounds before the recent window are summarised, not dropped.
+  assert.match(text, /<earlier_rounds>/)
+  for (const topic of ['考点1', '考点2', '考点3']) assert.ok(text.includes(topic), `${topic} must be represented in the digest`)
+  // The digest carries what later questions need: score and the missed point.
+  assert.match(text, /60 分 · 命中 1\/2 · 未命中「要点1b」/)
+  // Recent rounds stay verbatim (their prose is still there), and the numbering is absolute.
+  assert.match(text, /<conversation_summary>/)
+  assert.ok(text.includes('Q4（考点4）'), 'recent rounds keep their real index')
+  assert.ok(!text.includes('<earlier_rounds>\nQ4'), 'a round cannot be in both the digest and the verbatim window')
+})
