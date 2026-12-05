@@ -55,7 +55,7 @@ server/
     provenance.ts  210 行 · 调用链、引用、谱系图、导出的脱敏 JSON
     memory.ts      236 行 · 记忆块、事实、反思、复习、简历
   interview/
-    engine.ts        1645 行 · 会话状态机、逐题评分、结束与重评、暂停/继续、代码运行
+    engine.ts        1722 行 · 会话状态机、逐题评分、结束与重评、暂停/继续、代码运行
     scoring.ts             · 逐题评分的唯一入口（面板、修复、失败标 unavailable）
     report-builder.ts 92 行 · 报告的唯一组装点（首评与重评共用，签名前先装满派生字段）
   capabilities/
@@ -153,7 +153,9 @@ answer ─► 分析 ∥ 评分 ─► followup（上限随风格 2–3）│ ne
 | ㉜ | 记忆衰减对所有类型用同一个半衰期（45 天） | **已完成**：`MEMORY_HALF_LIFE_DAYS = { episode: 45, fact: 180, reflection: 90 }`——情节绑定单场面试、衰减快；事实描述候选人、留得久；反思居中。测试：同年龄（60 天）同重要性的 fact 与 episode，fact 必须排在前面 |
 | ㉝ | 上下文压缩是截断：只看得到最近 3 题，每题 260 字符，更早的整段消失 | **已完成**：最近 3 题保持原文（编号用绝对序号），更早的轮次改为**基于已有评分的结构化摘要**——`Q1（考点）：84 分 · 命中 3/4 · 未命中「重写期间的阻塞」`。不额外调用模型，确定性、可测试；信息是后续提问真正需要的（得分与缺口），而不是被切半的散文 |
 | ㉞ | 核心记忆块没有维护：被支撑的事实全过期了，块仍然常驻 prompt；高价值事实也永远不会被提升 | **已完成**：`reviewCoreBlocks()` 按**标题 token** 判断支撑（用正文会因 CJK bigram 把「候选人都说了」误判为支撑），标记 `stale` 并给出原因；`promotionCandidates()` 列出 importance ≥ 0.8 且未被任何块覆盖的事实。**只读**——退休一个常驻 prompt 的块该由人决定 |
+| ㊶ | 编排是命令式的：`prepare()` 200 行顺序代码，失败语义由缩进决定 | **已完成**：`prepare()` 现在是声明式的五个步骤（plan / first-question / ask / remainder / settle），每步带 `policy` 与 `when`；`runPhase()` 返回 completed / skipped / failed，跳过也是记录而不是静默 |
 | ㊱ | 工具参数校验失败只给一句泛化错误，模型无法自我修正（且没有约束解码） | **已完成（边界强制 + 可行动反馈）**：schema 仍在执行前强制校验（`tool.schema.parse`），但失败时返回字段路径与原因（`query: String must contain at least 1 character(s)`），并记 `tool.schema_rejected` 事件。**没有做真正的约束解码**——只有 OpenAI 兼容供应商的 `json_object` 模式，`json_schema` 未接入；这是有意的取舍，不是遗漏 |
+| ㊷ | 并发没有声明：`runPool` / `Promise.all` / 面板循环散在调用点 | **已完成**：`server/interview/concurrency.ts` 把三处并行（出题池、评分面板、作答的分析∥评分）声明在一处，出题与面板改为读取它 |
 | ㊳ | Director 名不副实：`AGENTS.director` 定义了却没有任何代码通过 kernel 调用它 | **已完成（可选路径）**：新增 `delegate` 工具（planner / question-smith / interviewer / coach），`IFG_DIRECTOR=1` 时 `prepare()` 先让总控编排、由它委派 planner，计划校验仍走同一套逻辑；总控返回散文或超时则回退到原有 planner 路径，并记 `DirectorFallback` / `PlanDeadline`。默认关闭：它多一次往返，确定性路径已经够用 |
 | ㊴ | 无 A2A：第三方系统只能靠私有 HTTP 调用 | **已完成**：`GET /.well-known/agent-card.json` + `/.well-known/agents[/{id}.json]` 做发现，`POST /a2a` 提供 `message/send`、`tasks/get`、`tasks/cancel`。一个 task 对应一场面试（`a2a_tasks`，迁移 18）：首条消息返回 `input-required` + 第一题，之后视为作答，结束时 `completed` 并带报告产物。`capabilities.streaming` 声明为 false |
 | ㊵ | 智能体之间的委派是私有调用，与对外协议不一致 | **已完成**：RPC 逻辑抽成 `handleA2A()`（传输无关），HTTP 路由与 `inProcessA2A()` 共用同一份实现；`delegate` 工具改走 A2A `message/send` + `metadata.agent`，任务落 `a2a_tasks` 可查。Director 能做的委派与外部 A2A 客户端能做的完全一致，回归会在同一处暴露 |

@@ -6,6 +6,8 @@
 
 ### Added
 
+- **`prepare()` 声明化**：过去是 200 行顺序代码，失败语义由缩进决定。现在声明为五个步骤（plan / first-question / ask / remainder / settle），每步带 `policy`（abort / degrade / background）与 `when`；`runPhase()` 记录 completed / skipped / failed，被跳过的步骤也有记录。
+- **并发集中声明**：`server/interview/concurrency.ts` 把出题池、评分面板、作答的分析∥评分三处并行写在一处，出题与面板改为读取它，而不是各自 `Math.min(3, ...)`。
 - **智能体委派改走 A2A**：RPC 逻辑抽成传输无关的 `handleA2A()`，HTTP 路由与进程内 `inProcessA2A()` 共用；`delegate` 工具现在构造标准 A2A `message/send`（`metadata.agent` 指定目标），委派任务落 `a2a_tasks` 可 `tasks/get` 查回。Director 能做的委派与外部客户端能做的完全一致。新增 `/.well-known/agents` 与 `/.well-known/agents/{id}.json`，四个可委派智能体各有卡片；不在白名单的 agent 返回 `-32602` 而不是被静默执行。
 - **A2A 接入（最小可用）**：`GET /.well-known/agent-card.json` 供第三方 agent 发现能力，`POST /a2a` 提供 `message/send` / `tasks/get` / `tasks/cancel`。一个 A2A task 对应一场面试：首条消息返回 `input-required` 与第一题，后续消息视为作答，结束时 `completed` 并带报告产物。未实现流式与推送，卡片里明确声明 `streaming: false`。端到端测试用真实 app 跑完一整场并校验报告产物。
 - **Director 可编排（可选）**：新增 `delegate` 工具（planner / question-smith / interviewer / coach），`IFG_DIRECTOR=1` 时总控先编排、委派 planner 产出计划；返回散文、超时或计划不合法都会回退到原有确定性路径，并留下 `DirectorPlanned` / `DirectorFallback` 事件。默认关闭——它多一次往返，确定性路径已够用。
