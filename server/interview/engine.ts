@@ -40,6 +40,7 @@ import { pickCodingQuestion } from '../providers/mock-data'
 import { transition } from './graph'
 import { shortenTopic } from './validate'
 import { judgeQuestion, medianScore } from './scoring'
+import { runStep } from './run-step'
 import { softError } from '../log'
 import { reportHash } from './report-hash'
 import { signReportHash } from './report-signature'
@@ -768,25 +769,16 @@ export class InterviewEngine {
     const perQuestionMs = Math.max(30_000, envNum('IFG_PREPARE_QUESTION_TIMEOUT_MS', 240_000))
     const generated = await runPool(
       items.map(({ item, i }) => async () => {
-      const run = await this.kernel.start({
-        agent: 'question-smith',
-        sessionId,
-        state,
-        input: { task: { item, config, index: i, languages: languageAvailability() }, taskLabel: `出题 ${i + 1}` },
-      })
       // One stalled or failed generation must not throw away the whole preparation: the
       // fallback below already knows how to build a usable question from the plan item.
-      let result: Awaited<typeof run.done> | null = null
-      try {
-        result = await Promise.race([
-          run.done,
-          new Promise<never>((_resolve, reject) =>
-            setTimeout(() => reject(new Error(`question generation exceeded ${Math.round(perQuestionMs / 1000)}s`)), perQuestionMs).unref?.(),
-          ),
-        ])
-      } catch (err: any) {
-        this.store.appendEvent({ sessionId, audience: 'debug', type: 'error', data: { code: 'question_failed', message: String(err?.message ?? err).slice(0, 200), retryable: true } })
-      }
+      const step = await runStep({ kernel: this.kernel, store: this.store }, sessionId, state, {
+        agent: 'question-smith',
+        task: { item, config, index: i, languages: languageAvailability() },
+        taskLabel: `出题 ${i + 1}`,
+        timeoutMs: perQuestionMs,
+        code: 'question_failed',
+      })
+      const result = step.ok ? { json: step.json, manifest: step.manifest, callIds: step.callIds } : null
       let q: Question
       let normalizedQ = normalizeQuestion(result?.json, item)
       let qIssues = validateQuestion(normalizedQ)
@@ -795,41 +787,27 @@ export class InterviewEngine {
       // without key points or a reference answer; asking again *with the validation errors* is
       // what turns that into a usable question instead of "请谈谈 X。".
       if (qIssues.length && result) {
-        try {
-          const repair = await this.kernel.start({
+        {
+          const repair = await runStep({ kernel: this.kernel, store: this.store }, sessionId, state, {
             agent: 'question-smith',
-            sessionId,
-            state,
-            input: {
-              task: {
-                item,
-                config,
-                index: i,
-                languages: languageAvailability(),
-                previous: result.json,
-                issues: qIssues,
-                repair: true,
-              },
-              taskLabel: `修复题目 ${i + 1}`,
-            },
+            task: { item, config, index: i, languages: languageAvailability(), previous: result.json, issues: qIssues, repair: true },
+            taskLabel: `修复题目 ${i + 1}`,
+            timeoutMs: Math.min(perQuestionMs, 90_000),
+            code: 'question_repair_failed',
           })
-          const repaired = await Promise.race([
-            repair.done,
-            new Promise<never>((_resolve, reject) =>
-              setTimeout(() => reject(new Error('question repair timed out')), Math.min(perQuestionMs, 90_000)).unref?.(),
-            ),
-          ])
-          const candidate = normalizeQuestion(repaired.json, item)
+          if (!repair.ok) {
+            // The fallback below still produces a usable question; the failure is already logged.
+            softError('engine.questionRepair', new Error(repair.message))
+          }
+          const candidate = normalizeQuestion(repair.ok ? repair.json : null, item)
           const candidateIssues = validateQuestion(candidate)
-          if (!candidateIssues.length) {
+          if (!candidateIssues.length && repair.ok) {
             normalizedQ = candidate
             qIssues = []
             this.store.appendEvent({ sessionId, audience: 'debug', type: 'judge.repaired', data: { questionId: `q${i + 1}`, previous: validateQuestion(normalizeQuestion(result.json, item)) } })
           } else {
             this.noteValidation(sessionId, 'question-smith', candidateIssues)
           }
-        } catch (err) {
-          softError('engine.questionRepair', err)
         }
       }
       try {
@@ -1414,13 +1392,14 @@ export class InterviewEngine {
     // Memory curation is best-effort: the report is already saved, and a curator outage must
     // not leave the session stuck in `consolidating` with no way to reach `ended`.
     try {
-      const curatorRun = await this.kernel.start({
+      const curator = await runStep({ kernel: this.kernel, store: this.store }, sessionId, state, {
         agent: 'memory-curator',
-        sessionId,
-        state,
-        input: { task: { report, sessionId }, taskLabel: '记忆沉淀' },
+        task: { report, sessionId },
+        taskLabel: '记忆沉淀',
+        timeoutMs: Math.max(20_000, envNum('IFG_CURATOR_TIMEOUT_MS', 90_000)),
+        code: 'curator_failed',
       })
-      const curator = await curatorRun.done
+      if (!curator.ok) throw new Error(curator.message)
       const curatorRaw = (curator.json ?? {}) as any
       this.noteValidation(sessionId, 'memory-curator', validateCuratorOutput(curatorRaw))
       const cu = normalizeCuratorOutput(curatorRaw)
