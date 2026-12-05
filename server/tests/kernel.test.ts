@@ -1335,10 +1335,14 @@ test('assembled context injects the localized rubric for skill agents', () => {
   }
   const zh = new ContextEngine(p.store).assemble(AGENTS['question-smith'], { ...state, config: { ...state.config, locale: 'zh-CN' } }, { task: { item: state.questions[0] } } as any)
   const en = new ContextEngine(p.store).assemble(AGENTS['question-smith'], { ...state, config: { ...state.config, locale: 'en-US' } }, { task: { item: state.questions[0] } } as any)
-  const zhSystem = zh.messages.find((m: any) => m.role === 'system')?.content ?? ''
-  const enSystem = en.messages.find((m: any) => m.role === 'system')?.content ?? ''
-  assert.match(zhSystem, /正确性/)
-  assert.match(enSystem, /Correctness/)
+  // The rubric travels with the skill, and the skill now rides the volatile tail (a per-question
+  // skill in the system prompt invalidated the provider's prefix cache on every type switch).
+  const tail = (ctx: any) => ctx.messages.at(-1)?.content ?? ''
+  const system = (ctx: any) => ctx.messages.find((m: any) => m.role === 'system')?.content ?? ''
+  assert.match(tail(zh), /正确性/)
+  assert.match(tail(en), /Correctness/)
+  // It is still delivered as instructions, not as untrusted data.
+  assert.ok(!system(zh).includes('正确性'), 'the skill must stay out of the cached prefix')
 })
 
 test('mock coach emits rubric dimensions in the session locale', async () => {

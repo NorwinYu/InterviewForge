@@ -64,7 +64,7 @@ server/
     resume-structure.ts    · PDF 简历的模型结构化（失败不影响导入）
 ```
 
-拆分前 `api.ts` 是 2962 行。每个路由模块只依赖 `http.ts`，没有互相引用；`register*(app)` 在 `api.ts` 里按顺序挂载，路由行为与拆分前逐条一致（279 项测试覆盖）。
+拆分前 `api.ts` 是 2962 行。每个路由模块只依赖 `http.ts`，没有互相引用；`register*(app)` 在 `api.ts` 里按顺序挂载，路由行为与拆分前逐条一致（286 项测试覆盖）。
 
 ## 4. 会话生命周期（当前实现）
 
@@ -133,4 +133,13 @@ answer ─► 分析 ∥ 评分 ─► followup（上限随风格 2–3）│ ne
 | ⑦ | 只有预算检查，没有并发闸门 | **已完成**：预算在计费时刻生效；`IFG_MAX_CONCURRENT_SESSIONS` 限制跨会话并发 |
 | ⑧ | 候选代码只有进程级隔离 | **已完成**：进程组 + seatbelt（禁网、禁读写数据目录），四语言实测可用 |
 | ⑨ | 重建索引同步跑嵌入，`Atomics.wait` 死等 worker，整个事件循环冻结数分钟 | **已完成**：`AsyncOnnxEmbedder` 在独立 worker 跑 ONNX、主线程 await 完成消息；POST 启动作业即返回 + GET 轮询进度，末尾短事务原子换索引。4000 片段基准最长停顿 43 ms（旧同步路径全程冻结）。详见 `RESEARCH.md` §1.7 |
+| ⑩ | skill 按题型拼进 system 前缀，切换题型即失配 prefix cache | **已完成**：skill 移到 volatile 尾部（KERNEL_RULES 仍留在 system），同场会话 system 段逐字节恒定；测试断言跨题型时 `messages[0]` 不变且 skill 仍被投递 |
+| ⑪ | 一轮多个 tool_call 串行 `await` | **已完成**：按工具注册表的 `readOnly && !sideEffect` 判定并行，`Promise.all` 执行只读工具、其余串行；允许列表 / 联网门控 / 重复计数仍在执行前同步完成。实测两个 250 ms 只读工具 257 ms 完成（串行约 500 ms） |
+| ⑫ | 工具结果 `JSON.stringify(...).slice(0, 9000)` 硬切，切断 JSON 且丢掉末尾 `refs` | **已完成**：`trimToolPayload` 结构化裁剪——`summary`/`refs` 永远保留、按最大数组从尾部丢弃、带 `truncated`/`dropped` 告知模型；400 片段实测裁到 8963 字符仍可 `JSON.parse` 且 30 条 refs 完整 |
+| ⑬ | `AgentDef.maxSteps` 与 `Policy.maxSteps` 两套上限并存，触发时无法归因 | **已完成**：有效上限取两者较小值，`BudgetExceededError.limit` 标注 `agent-steps` / `global-steps` / `session-cost` / `session-tokens`，事件里带 `limit` 字段 |
+| ⑭ | 记忆淘汰按时间先到先得，第 41 条 episode 再重要也检索不到 | **已完成**：候选窗口先取 `importance >= 0.8` 的行（不看年龄）+ 近一年窗口，再按 relevance/importance/recency 排序；`reflections` 同款。验收：最旧但 `importance=1.0` 的事件仍能命中 |
+| ⑮ | `memory.search` 工具把 core 块又返回一遍（system 里已经有了） | **已完成**：`memorySearch(..., { includeCore: false })` 供工具使用；上下文装配保持默认 |
+| ⑯ | `judgePanel` 默认 1，`spread` 算了不用；judge 的 `confidence` 也没人读 | **已完成**：project/coding 默认 3 席、fundamentals 1 席（显式配置优先）；`spread > 15` 或 judge 自评 `low` 时追加一次采样（上限 3），并在 `meta.panel.needsReview` 与 `judge.disagreement` 事件里透出 |
+| ⑰ | 只有会话级 token 预算，单个 run 可吃掉全部额度 | **已完成**：`IFG_RUN_TOKEN_BUDGET`（默认 200k），按 run 累计并在每步校验，超限抛 `run-tokens` |
+| ⑱ | 只有「重复调用」检测，换词重查即可绕过 | **已完成**：按「新增引用 / 非空结果」判定进展；连续两步无进展先注入提示，再一步强制收尾，事件记 `no_progress` / `stalled` |
 

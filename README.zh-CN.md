@@ -1,7 +1,7 @@
 # InterviewForge
 
-[![CI](https://github.com/NorwinYu/InterviewForge/actions/workflows/ci.yml/badge.svg)](https://github.com/NorwinYu/InterviewForge/actions/workflows/ci.yml)
-[![文档站](https://github.com/NorwinYu/InterviewForge/actions/workflows/pages.yml/badge.svg)](https://norwinyu.github.io/InterviewForge/)
+[![CI](../../actions/workflows/ci.yml/badge.svg)](../../actions/workflows/ci.yml)
+[![Docs](../../actions/workflows/pages.yml/badge.svg)](../../actions/workflows/pages.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
 **本地优先、全程可追溯的智能面试工作台。**
@@ -26,7 +26,7 @@ InterviewForge 是一个**本地优先、全程可溯源**的 AI 面试工作室
 
 想看它是怎么搭的：[`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) 有模块/存储/API 清单与隔离实测，[`docs/BACKEND.md`](docs/BACKEND.md) 有设计到代码的映射与「尚未生产就绪」的清单，[`docs/OPERATIONS.md`](docs/OPERATIONS.md) 有数据来源对照、落盘结构与真实操作步骤，[`docs/TESTING.md`](docs/TESTING.md) 记录验证过什么、还缺什么，[`docs/RESEARCH.md`](docs/RESEARCH.md) 记录检索与考点分层参考了哪些工作、实测了什么、否决了什么。想直接读排版好的版本：`website/` 下是双语文档站。
 
-**当前状态** —— 后端测试 279 项、前端单测 29 项、轨迹评测 30 项，`ifg doctor` 全绿，报告哈希与 HMAC 签名校验通过，`pnpm verify` 14 道门禁全绿。**未随仓库分发**：云端 Key 与向量模型——DeepSeek 一套 Key 即可驱动对话 / ASR / TTS / 搜索 / 视觉 / OCR，语义检索装 `bge-small-zh`（或更大的 bge）后重建索引。
+**当前状态** —— 后端测试 286 项、前端单测 29 项、轨迹评测 30 项，`ifg doctor` 全绿，报告哈希与 HMAC 签名校验通过，`pnpm verify` 14 道门禁全绿。**未随仓库分发**：云端 Key 与向量模型——DeepSeek 一套 Key 即可驱动对话 / ASR / TTS / 搜索 / 视觉 / OCR，语义检索装 `bge-small-zh`（或更大的 bge）后重建索引。
 
 界面亮点：
 

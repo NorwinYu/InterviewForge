@@ -24,7 +24,7 @@ pnpm smoke       # 起临时 Host + 真浏览器，5 项检查
 | `docs:claims` | README 声明的页面/智能体/工具数 = 源码实际 | 0 stale |
 | `check:mermaid` | 所有 Mermaid 图能解析 | 12/12 |
 | `i18n:strict` | 中文字面量与 JSX 文本零缺失 | 0 缺失 |
-| `test:coverage` | 后端测试 + 覆盖率阈值（75/60/65） | 279 项，约 84% / 69% / 80%（精确值看运行输出） |
+| `test:coverage` | 后端测试 + 覆盖率阈值（75/60/65） | 286 项，约 84% / 69% / 80%（精确值看运行输出） |
 | `test:web` | 前端单元测试（vitest + jsdom）：SSE 解析/鉴权失效、hash 路由、报告视图与 CiteText | 29 项 |
 | `eval` | 30 条轨迹不变量（泄露 / 引用 / 图完整） | 30/30 |
 | `build` | 前端构建 | 通过 |

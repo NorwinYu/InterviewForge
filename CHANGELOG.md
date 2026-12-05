@@ -6,6 +6,19 @@
 
 ### Added
 
+- **记忆检索的两处静默退化**（依据一份记忆系统审查）：
+  - **淘汰不再按时间先到先得**：`episodes` / `reflections` 过去只取最新 40 / 30 条再排序，第 41 条无论多重要都检索不到——一次「现场解决难题」的会话可能被四十条日常记录挤掉，且不报错。现在候选窗口保留所有 `importance ≥ 0.8` 的行（不看年龄）再按相关度/重要性/新鲜度排序；测试用「最旧但 importance=1.0」的事件验收。
+  - **`memory.search` 不再重复返回 core 块**：core 块已由上下文装配注入 system，工具再返回一遍等于同一信息在上下文里出现两次，浪费 token 还会让模型以为发现了新线索。
+- **评分面板与分歧信号**：`judgePanel` 默认 1 时 `spread` 算了不用，judge 自评的 `confidence` 也没人读。现在 project/coding 默认 3 席、fundamentals 1 席（显式配置优先）；`spread > 15` 或自评 `low` 时追加一次采样（上限 3），结果写进 `meta.panel.needsReview` 并发 `judge.disagreement` 事件。
+- **单 run token 预算**：过去只有会话级预算（默认 100 万），一个失控的 run 可以吃掉全部额度、让后续每道题都失败。新增 `IFG_RUN_TOKEN_BUDGET`（默认 200k），按 run 累计校验，超限抛 `run-tokens`——降级一道题而不是整场。
+- **无进展检测**：原来的重复调用检测只拦「完全相同的 name+args」，换个说法重查就绕过。现在按「新增引用 / 非空结果」判定进展，连续两步无进展先注入提示、再一步强制收尾，事件记 `no_progress` / `stalled`。
+
+- **Agent 循环的四项确定性优化**（来自一次逐模块审查，均为局部改动）：
+  - **前缀缓存**：skill 原来按题型拼进 system prompt，从技术题切到项目题/编码题时整段 system 失效。现在 skill 移到每轮的 volatile 尾部，`KERNEL_RULES` 仍在 system；同场会话的 system 段逐字节恒定，测试断言跨题型不变且 skill 仍被投递。
+  - **只读工具并行**：一轮多个 `tool_call` 原先是串行 `await`。现在按工具注册表的 `readOnly && !sideEffect` 并行执行（权限、联网门控、重复计数仍在执行前同步完成，消息按模型原始顺序回填）。实测两个 250 ms 工具 257 ms 完成，串行约 500 ms。
+  - **工具结果结构化截断**：过去对序列化 JSON 做 `.slice(0, 9000)`，会切断 JSON，且 `refs` 在末尾、截断后引用全丢——溯源链静默断裂。现在 `summary`/`refs` 永不被裁，按最大数组从尾部丢弃并标注 `truncated`/`dropped`；400 片段实测裁到 8963 字符仍可解析、30 条 refs 完整。
+  - **步数上限归因**：`AgentDef.maxSteps` 与 `Policy.maxSteps` 并存时取较小值，错误带 `limit: agent-steps | global-steps | session-cost | session-tokens`，事件日志能回答「到底是哪个上限停的」。
+
 - **后台重建索引**：过去重建是同步阻塞的——14k 片段会把事件循环占住几分钟，SSE 断流、面试间无响应。现在跑在独立 worker 线程里（`server/capabilities/async-embed.ts`），主线程 await 完成消息，进度可查；旧索引在最终原子替换前保持可搜索。CLI 与测试仍用同步版本。
 - **风格与难度真正驱动轮次**：`roundPolicy()` 按风格给出收尾阈值与追问上限（稳健 0.55/2、标准 0.62/2、犀利 0.75/3），难度影响出题与隐藏用例压力；**编码轮必须先真的运行代码**才会收尾，口头描述不算完成。
 - **溯源负载查看器**：调用详情可直接看请求、响应与思考内容（受保留策略约束），不必再去翻数据库；瀑布图补上 token 与耗时明细。

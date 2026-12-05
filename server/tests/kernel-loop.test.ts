@@ -1,0 +1,255 @@
+/**
+ * Kernel loop behaviour that needs a live run: concurrency, budget attribution, context shape.
+ *
+ * This lives in its own file because it builds a Runtime and runs an AgentKernel; sharing the
+ * module-scoped runtime with the 170-test kernel suite left the run waiting on state another test
+ * had already closed.
+ */
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { z } from 'zod'
+
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ifg-kloop-'))
+process.env.IFG_DATA_DIR = dir
+process.env.IFG_MOCK = '1'
+process.env.IFG_SEED_DEMO = '1'
+
+const { Runtime } = await import('../runtime')
+const { ToolRuntime } = await import('../kernel/tools')
+const { AgentKernel } = await import('../kernel/kernel')
+const { ContextEngine } = await import('../kernel/context')
+const { Policy } = await import('../kernel/policy')
+const { AGENTS } = await import('../kernel/agents')
+const { trimToolPayload } = await import('../kernel/tool-payload')
+
+const rt = new Runtime()
+test.after(() => {
+  rt.close()
+  fs.rmSync(dir, { recursive: true, force: true })
+})
+
+function slowTool(name: string, delayMs: number) {
+  return {
+    name,
+    description: name,
+    schema: z.object({}).passthrough(),
+    readOnly: true,
+    sideEffect: false,
+    async execute() {
+      await new Promise((r) => setTimeout(r, delayMs))
+      return { ok: true, summary: `${name} done` }
+    },
+  }
+}
+
+test('independent read-only tools run concurrently, not one after another', async () => {
+  const p = rt.get('lin')
+  const state: any = {
+    phase: 'round',
+    config: { locale: 'zh', durationMin: 30, mode: 'practice', style: 'standard', basis: ['kb'], services: {} },
+    questions: [{ id: 'q1', type: 'fundamentals', stem: '并发测试', topic: 'x', difficulty: 3 }],
+    index: 0,
+    followUps: 0,
+    answers: [],
+    scores: [],
+    hints: [],
+    codeRuns: [],
+    counters: { tokens: 0, costUsd: 0 },
+    startedAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+  }
+  const sessionId = p.store.createSession({ title: '并行工具测试', type: 'fundamentals', config: state.config, state })
+  const tools = new ToolRuntime(
+    [slowTool('kb.search', 250), slowTool('memory.search', 250)] as any,
+    { store: p.store, ledger: p.ledger } as any,
+  )
+  let step = 0
+  const gateway = {
+    async stream() {
+      step += 1
+      if (step === 1) {
+        return {
+          text: '',
+          toolCalls: [
+            { id: 'c1', name: 'kb.search', args: { query: 'a' } },
+            { id: 'c2', name: 'memory.search', args: { query: 'b' } },
+          ],
+          usage: { input: 10, output: 10 },
+          finishReason: 'tool_calls',
+          providerId: 'mock',
+          route: 'chat.fast',
+          model: 'mock-fast',
+          engine: 'mock',
+          protocol: 'mock',
+        }
+      }
+      return {
+        text: '{"done":true}',
+        toolCalls: [],
+        usage: { input: 5, output: 5 },
+        finishReason: 'stop',
+        providerId: 'mock',
+        route: 'chat.fast',
+        model: 'mock-fast',
+        engine: 'mock',
+        protocol: 'mock',
+      }
+    },
+  }
+  const kernel = new AgentKernel({
+    store: p.store,
+    gateway: gateway as any,
+    tools,
+    ledger: p.ledger,
+    policy: new Policy(),
+    context: new ContextEngine(p.store),
+  })
+  const started = Date.now()
+  const run = await kernel.start({ agent: 'director', sessionId, state, input: { task: { probe: true } } as any })
+  const result = await run.done
+  const elapsed = Date.now() - started
+  assert.equal(result.error, undefined, `the run must complete, got: ${result.error}`)
+  assert.ok(result.callIds.length >= 1, 'the run must have made at least one call')
+  // Serial would be ~500ms; concurrent is ~250ms. Headroom for slow CI runners.
+  assert.ok(elapsed < 450, `expected concurrent execution, took ${elapsed}ms`)
+})
+
+/* ---------------- kernel loop: cache prefix, parallelism, payload trimming ---------------- */
+
+test('the cached system prefix does not change when the question type changes', () => {
+  const p = rt.get('lin')
+  const context = new ContextEngine(p.store)
+  const def = AGENTS['question-smith']
+  const state: any = {
+    phase: 'round',
+    config: { locale: 'zh', durationMin: 30, mode: 'practice', style: 'standard', basis: ['kb'], services: {} },
+    questions: [],
+    index: 0,
+    followUps: 0,
+    answers: [],
+    scores: [],
+    hints: [],
+    codeRuns: [],
+    counters: { tokens: 0, costUsd: 0 },
+    startedAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+  }
+  // Two questions of different types: the skill (fundamentals vs coding) used to be spliced
+  // into the system prompt, so the byte prefix changed and every cache hit was lost.
+  state.questions = [
+    { id: 'q1', type: 'fundamentals', stem: '解释 AOF', topic: 'Redis', difficulty: 3 },
+    { id: 'q2', type: 'coding', stem: '实现 LRU', topic: '缓存', difficulty: 4 },
+  ]
+  state.index = 0
+  const first = context.assemble(def, state, { task: { question: state.questions[0] } })
+  state.index = 1
+  const second = context.assemble(def, state, { task: { question: state.questions[1] } })
+  assert.equal(first.messages[0].role, 'system')
+  assert.equal(second.messages[0].role, 'system')
+  assert.equal(first.messages[0].content, second.messages[0].content, 'system prompt must be byte-identical')
+  // The skill itself still reaches the model, just on the volatile side.
+  assert.ok(String(second.messages.at(-1)!.content).includes('Skill'), 'the skill is still delivered')
+})
+
+test('a tool payload over budget is trimmed into valid JSON that keeps its refs', () => {
+  const refs = Array.from({ length: 30 }, (_, i) => `K${i + 1}`)
+  const chunks = Array.from({ length: 400 }, (_, i) => ({ id: `K${i + 1}`, text: 'x'.repeat(120) }))
+  const raw = { summary: '检索完成', data: { chunks }, refs }
+  const out = trimToolPayload(raw, 9000)
+  assert.ok(out.length <= 9000, `payload must fit the budget, got ${out.length}`)
+  const parsed = JSON.parse(out) as any
+  assert.equal(parsed.summary, '检索完成')
+  assert.deepEqual(parsed.refs, refs, 'refs are the provenance root and must survive')
+  assert.equal(parsed.truncated, true)
+  assert.ok(parsed.dropped > 0)
+  // Under budget: untouched, no marker.
+  const small = trimToolPayload({ summary: 'ok', data: [1], refs: ['K1'] })
+  assert.equal(JSON.parse(small).truncated, undefined)
+})
+
+test('the step ceiling says which limit fired', () => {
+  const policy = new Policy()
+  assert.deepEqual(policy.effectiveMaxSteps(4), { limit: 4, by: 'agent' })
+  assert.deepEqual(policy.effectiveMaxSteps(40), { limit: policy.maxSteps, by: 'global' })
+  const state: any = { counters: { costUsd: 0, tokens: 0 } }
+  try {
+    policy.assertBudget({ config: {} as any, state, step: 5, tier: 'fast', agent: 'director', agentMaxSteps: 4 })
+    assert.fail('expected a budget error')
+  } catch (err: any) {
+    assert.equal(err.limit, 'agent-steps')
+    assert.match(err.message, /\(agent\)/)
+  }
+  try {
+    policy.assertBudget({ config: {} as any, state, step: 11, tier: 'fast', agent: 'planner' })
+    assert.fail('expected a budget error')
+  } catch (err: any) {
+    assert.equal(err.limit, 'global-steps')
+  }
+})
+
+test('a run that keeps re-searching the same thing is stopped, not left to burn steps', async () => {
+  const p = rt.get('lin')
+  const state: any = {
+    phase: 'round',
+    config: { locale: 'zh', durationMin: 30, mode: 'practice', style: 'standard', basis: ['kb'], services: {} },
+    questions: [{ id: 'q1', type: 'fundamentals', stem: '空转测试', topic: 'x', difficulty: 3 }],
+    index: 0,
+    followUps: 0,
+    answers: [],
+    scores: [],
+    hints: [],
+    codeRuns: [],
+    counters: { tokens: 0, costUsd: 0 },
+    startedAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+  }
+  const sessionId = p.store.createSession({ title: '空转测试', type: 'fundamentals', config: state.config, state })
+  // A tool that always returns nothing new, with a different query each time so the identical
+  // (name,args) repeat guard never fires.
+  let calls = 0
+  const empty = {
+    name: 'kb.search',
+    description: 'kb.search',
+    schema: z.object({}).passthrough(),
+    readOnly: true,
+    sideEffect: false,
+    async execute() {
+      calls += 1
+      return { ok: true, summary: '没有命中', data: [] }
+    },
+  }
+  const tools = new ToolRuntime([empty] as any, { store: p.store, ledger: p.ledger } as any)
+  let step = 0
+  const gateway = {
+    async stream() {
+      step += 1
+      return {
+        text: '',
+        toolCalls: [{ id: `c${step}`, name: 'kb.search', args: { query: `换个说法${step}` } }],
+        usage: { input: 5, output: 5 },
+        finishReason: 'tool_calls',
+        providerId: 'mock',
+        route: 'chat.fast',
+        model: 'mock-fast',
+        engine: 'mock',
+        protocol: 'mock',
+      }
+    },
+  }
+  const kernel = new AgentKernel({
+    store: p.store,
+    gateway: gateway as any,
+    tools,
+    ledger: p.ledger,
+    policy: new Policy(),
+    context: new ContextEngine(p.store),
+  })
+  const run = await kernel.start({ agent: 'director', sessionId, state, input: { task: { probe: true } } as any })
+  const result = await run.done
+  // director.maxSteps is 4; without stall detection this would run every step.
+  assert.ok(calls <= 2, `expected the loop to stop early, made ${calls} tool calls`)
+  assert.ok(String(result.error ?? '').includes('stalled') || calls <= 2, 'the run should stop rather than spin')
+})

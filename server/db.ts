@@ -741,6 +741,24 @@ CREATE INDEX IF NOT EXISTS idx_idempotency_created ON idempotency_keys(created_a
       }
     },
   },
+  {
+    version: 15,
+    note: 'memory rows get the columns the retrieval and conflict work needs',
+    up: (db) => {
+      // `facts` needs a subject to answer "are these two statements about the same thing", and an
+      // importance separate from confidence (how much it matters vs how sure we are). Reflections
+      // need their own weight instead of the hardcoded 0.9 that made every model-written insight
+      // rank top — a wrong one then reinforced itself in every later session.
+      addColumnIfMissing(db, 'facts', 'subject', 'subject TEXT')
+      addColumnIfMissing(db, 'facts', 'importance', 'importance REAL DEFAULT 0.5')
+      addColumnIfMissing(db, 'facts', 'superseded_by', 'superseded_by TEXT')
+      addColumnIfMissing(db, 'reflections', 'importance', 'importance REAL DEFAULT 0.45')
+      addColumnIfMissing(db, 'reflections', 'hits', 'hits INTEGER DEFAULT 0')
+      addColumnIfMissing(db, 'reflections', 'last_used_at', 'last_used_at TEXT')
+      db.exec('CREATE INDEX IF NOT EXISTS idx_facts_subject ON facts(subject, valid_to)')
+      db.exec('CREATE INDEX IF NOT EXISTS idx_episodes_importance ON episodes(importance, created_at)')
+    },
+  },
 ]
 
 export function schemaVersion(db: DB): number {
