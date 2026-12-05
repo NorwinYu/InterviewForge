@@ -24,6 +24,7 @@ const { ContextEngine } = await import('../kernel/context')
 const { Policy, screenUntrusted } = await import('../kernel/policy')
 const { runStep, classifyFailure } = await import('../interview/run-step')
 const { AGENTS } = await import('../kernel/agents')
+const { buildTools } = await import('../kernel/tools')
 const { trimToolPayload } = await import('../kernel/tool-payload')
 
 const rt = new Runtime()
@@ -403,4 +404,37 @@ test('failures are classified, not string-matched at every call site', () => {
   assert.equal(classifyFailure(new Error('coach exceeded 90s')), 'timeout')
   assert.equal(classifyFailure(new Error('upstream 502')), 'provider')
   assert.equal(classifyFailure(new Error('unexpected shape')), 'error')
+})
+
+test('a tool call with malformed arguments tells the model which field is wrong', async () => {
+  const p = rt.get('lin')
+  const state: any = {
+    phase: 'round',
+    config: { locale: 'zh', durationMin: 30, mode: 'practice', style: 'standard', basis: ['kb'], services: {} },
+    questions: [],
+    index: 0,
+    followUps: 0,
+    answers: [],
+    scores: [],
+    hints: [],
+    codeRuns: [],
+    counters: { tokens: 0, costUsd: 0 },
+    startedAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+  }
+  const sessionId = p.store.createSession({ title: '参数校验', type: 'fundamentals', config: state.config, state })
+  const tools = new ToolRuntime(buildTools({ store: p.store, ledger: p.ledger } as any), { store: p.store, ledger: p.ledger } as any)
+  // kb.search requires `query: string` and `topK` within 1..12; the model sends neither correctly.
+  const out = await tools.execute(
+    { id: `c_schema_${Date.now()}`, name: 'kb.search', args: { query: '', topK: 99 } } as any,
+    { profileId: p.store.profileId, sessionId, runId: 'r1', agent: 'interviewer', services: {} } as any,
+  )
+  assert.equal(out.ok, false)
+  assert.equal((out.data as any)?.schemaRejected, true, 'the failure is identifiable, not a generic error')
+  assert.match(out.summary, /参数不符合 schema/, 'the summary says what to fix')
+  assert.match(out.summary, /query/, 'the offending field is named')
+  const evt = p.store.db
+    .prepare("SELECT COUNT(*) AS n FROM events WHERE session_id = ? AND type = 'tool.schema_rejected'")
+    .get(sessionId) as any
+  assert.equal(evt.n, 1, 'the rejection is recorded once')
 })

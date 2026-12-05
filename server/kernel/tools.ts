@@ -356,7 +356,32 @@ export class ToolRuntime {
       })
       result = await Promise.race([tool.execute(parsed, ctx), timeout])
     } catch (err: any) {
-      result = { ok: false, summary: `工具参数或执行错误：${String(err?.message ?? err).slice(0, 300)}`, isError: true }
+      // The model wrote the arguments; it is the one that can fix them. A raw Zod dump ("Expected
+      // number, received string" buried in a stack) is not actionable, so report the field paths
+      // and let the loop retry — this is the boundary that makes up for having no constrained
+      // decoding: the schema is enforced before execution, with a message the model can act on.
+      const issues = (err?.issues ?? []) as { path?: (string | number)[]; message?: string }[]
+      if (issues.length) {
+        const fields = issues
+          .slice(0, 4)
+          .map((i) => `${(i.path ?? []).join('.') || '(root)'}: ${String(i.message ?? '').slice(0, 120)}`)
+          .join('; ')
+        result = {
+          ok: false,
+          summary: `工具 ${call.name} 的参数不符合 schema，请修正后重试 —— ${fields}`,
+          isError: true,
+          data: { schemaRejected: true, fields: issues.slice(0, 4).map((i) => ({ path: i.path ?? [], message: i.message })) },
+        }
+        this.services.store.appendEvent({
+          sessionId: ctx.sessionId ?? '',
+          runId: ctx.runId,
+          audience: 'debug',
+          type: 'tool.schema_rejected',
+          data: { callId: call.id, name: call.name, fields: issues.slice(0, 4).map((i) => ({ path: i.path ?? [], message: i.message })) },
+        })
+      } else {
+        result = { ok: false, summary: `工具参数或执行错误：${String(err?.message ?? err).slice(0, 300)}`, isError: true }
+      }
     } finally {
       if (timer) clearTimeout(timer)
     }
