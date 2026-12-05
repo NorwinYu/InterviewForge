@@ -167,10 +167,21 @@ export class InterviewEngine {
     // cannot express.
     const cap = envNum('IFG_MAX_CONCURRENT_SESSIONS', 4)
     if (Number.isFinite(cap) && cap > 0 && this.busy.size >= cap) {
-      throw Object.assign(
-        new Error(`同时进行的面试已达上限（${cap} 场）。等其中一场完成后再开始，或调高 IFG_MAX_CONCURRENT_SESSIONS。`),
-        { status: 429, code: 'too_many_sessions', cap },
-      )
+      // A burst of requests used to fail immediately even when a slot was about to free up.
+      // Waiting briefly is what a caller actually wants; only a real queue is a refusal.
+      const queueMs = envNum('IFG_SESSION_QUEUE_MS', 8_000)
+      const queuedAt = Date.now()
+      while (this.busy.size >= cap && Date.now() - queuedAt < queueMs) {
+        await new Promise((resolve) => setTimeout(resolve, 100))
+      }
+      if (this.busy.size >= cap) {
+        throw Object.assign(
+          new Error(
+            `同时进行的面试已达上限（${cap} 场），排队 ${Math.round((Date.now() - queuedAt) / 1000)} 秒后仍无空位。等其中一场完成后再试，或调高 IFG_MAX_CONCURRENT_SESSIONS。`,
+          ),
+          { status: 429, code: 'too_many_sessions', cap, waitedSec: Math.round((Date.now() - queuedAt) / 1000) },
+        )
+      }
     }
     this.busy.add(sessionId)
     this.busySince.set(sessionId, Date.now())

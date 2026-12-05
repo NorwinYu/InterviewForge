@@ -2779,7 +2779,10 @@ test('concurrent sessions are capped, while one session keeps its own 409', asyn
   engine.busy = new Set()
   engine.busySince = new Map()
   const prev = process.env.IFG_MAX_CONCURRENT_SESSIONS
+  const prevQueue = process.env.IFG_SESSION_QUEUE_MS
   process.env.IFG_MAX_CONCURRENT_SESSIONS = '2'
+  // No queue for this test: it asserts the refusal path, not the waiting behaviour.
+  process.env.IFG_SESSION_QUEUE_MS = '0'
   try {
     engine.busy.add('a')
     engine.busy.add('b')
@@ -2798,6 +2801,32 @@ test('concurrent sessions are capped, while one session keeps its own 409', asyn
   } finally {
     if (prev === undefined) delete process.env.IFG_MAX_CONCURRENT_SESSIONS
     else process.env.IFG_MAX_CONCURRENT_SESSIONS = prev
+    if (prevQueue === undefined) delete process.env.IFG_SESSION_QUEUE_MS
+    else process.env.IFG_SESSION_QUEUE_MS = prevQueue
+  }
+})
+
+test('a full cap queues briefly instead of refusing a caller that only had to wait', async () => {
+  const { InterviewEngine } = await import('../interview/engine')
+  const engine = Object.create(InterviewEngine.prototype) as any
+  engine.busy = new Set(['a'])
+  engine.busySince = new Map()
+  const prevCap = process.env.IFG_MAX_CONCURRENT_SESSIONS
+  const prevQueue = process.env.IFG_SESSION_QUEUE_MS
+  process.env.IFG_MAX_CONCURRENT_SESSIONS = '1'
+  process.env.IFG_SESSION_QUEUE_MS = '2000'
+  try {
+    // Free the slot while the second caller is waiting: it must get through, not 429.
+    setTimeout(() => engine.busy.delete('a'), 150)
+    const started = Date.now()
+    assert.equal(await engine.exclusive('b', '出题', async () => 'ok'), 'ok')
+    assert.ok(Date.now() - started >= 100, 'it really waited for the slot')
+    assert.equal(engine.busy.has('b'), false, 'the slot is released afterwards')
+  } finally {
+    if (prevCap === undefined) delete process.env.IFG_MAX_CONCURRENT_SESSIONS
+    else process.env.IFG_MAX_CONCURRENT_SESSIONS = prevCap
+    if (prevQueue === undefined) delete process.env.IFG_SESSION_QUEUE_MS
+    else process.env.IFG_SESSION_QUEUE_MS = prevQueue
   }
 })
 
