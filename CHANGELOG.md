@@ -6,6 +6,7 @@
 
 ### Added
 
+- **SSE 从轮询改为事件通知**：两个 SSE 端点过去每 140ms 查一次 `events` 表——每个订阅者每秒 7 次查询，事件还要多等最多 140ms 才可见。新增 `server/events.ts`：`appendEvent` 提交后唤醒该会话的等待者，流改为「读到游标 → 等通知（15s 兜底再查）」。数据库仍是唯一真相，通知只是唤醒信号。实测端到端延迟 **140ms → 21ms**，空闲流不再产生查询。
 - **全部 agent 调用点统一到 `runStep`**：planner、interviewer（提问/追问）、提示、出题、题目修复、记忆沉淀、coach（首评/重评）、judge（面板与格式修正）都已迁移，`engine.ts` 与 `scoring.ts` 中不再有直接 `kernel.start`。judge 面板通过 `runSteps()` 并行启动 N 次采样（串行面板会让 3 次采样变成 3 倍墙钟时间）。
 - **Agent 失败策略统一**：每个调用点过去各自 `catch`——超时不取消 run（继续烧 token）、失败不一定留事件、错误类型靠字符串猜。新增 `server/interview/run-step.ts`：`runStep()` 收口「启动 → 截止 → 分类 → 取消 → 单条事件」，返回 `timeout / aborted / budget / provider / error` 的判别式结果。出题、题目修复、记忆沉淀已迁移；超时一律取消在飞 run，失败**恰好记一条**事件。
 - **后台出题支持断点续跑**：出题在后台逐题生成，进程崩溃后会话会永久缺题——plan 写的是 9 题，实际只有 3 题，界面上「已完成 3 / 9」永远停在那里。现在 boot 时扫描「有 plan、`prepare` 未完成、已有首题」的会话，按实际持久化的题数校正进度并继续生成；`prepareRemaining` 加了单飞锁避免同一会话被并行准备两次。恢复事件 `PrepareResumed` 每次恢复只记一条。

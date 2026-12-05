@@ -14,6 +14,7 @@ import type {
   SessionReport,
   SessionState,
 } from '../kernel/types'
+import { notifySessionEvent } from '../events'
 
 export interface SessionRow {
   id: string
@@ -76,6 +77,9 @@ export class ProfileStore {
     const info = this.db
       .prepare('INSERT INTO events(session_id, run_id, audience, type, at, payload) VALUES (?,?,?,?,?,?)')
       .run(input.sessionId, input.runId ?? null, input.audience, input.type, at, payload)
+    // Wake the streams waiting on this session. The row is already committed, so a woken reader
+    // that queries immediately sees it; the notification is a hint, never the data.
+    notifySessionEvent(this.profileId, input.sessionId)
     return {
       seq: Number(info.lastInsertRowid),
       at,

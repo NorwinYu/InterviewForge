@@ -48,9 +48,9 @@ server/
   api.ts           972 行 · 中间件、错误映射、健康检查、Profile 与 MCP 入口、挂载各路由
   http.ts         192 行 · 共享依赖：runtime、token 签发、profileOf、sessionDto、readJson
   routes/
-    sessions.ts     783 行 · 开始/作答/提示/暂停/代码/评分/报告/导出
+    sessions.ts     791 行 · 开始/作答/提示/暂停/代码/评分/报告/导出
     knowledge.ts    727 行 · 私有库、考点、共享库、评测集、导入、审计、后台重建索引
-    runs.ts         494 行 · run 检查点、重放、SSE
+    runs.ts     495 行 · run 检查点、重放、SSE
     providers.ts   334 行 · 供应商、能力路由、TTS/ASR 设置、端口
     provenance.ts  210 行 · 调用链、引用、谱系图、导出的脱敏 JSON
     memory.ts      225 行 · 记忆块、事实、反思、复习、简历
@@ -64,7 +64,7 @@ server/
     resume-structure.ts    · PDF 简历的模型结构化（失败不影响导入）
 ```
 
-拆分前 `api.ts` 是 2962 行。每个路由模块只依赖 `http.ts`，没有互相引用；`register*(app)` 在 `api.ts` 里按顺序挂载，路由行为与拆分前逐条一致（297 项测试覆盖）。
+拆分前 `api.ts` 是 2962 行。每个路由模块只依赖 `http.ts`，没有互相引用；`register*(app)` 在 `api.ts` 里按顺序挂载，路由行为与拆分前逐条一致（300 项测试覆盖）。
 
 ## 4. 会话生命周期（当前实现）
 
@@ -148,6 +148,8 @@ answer ─► 分析 ∥ 评分 ─► followup（上限随风格 2–3）│ ne
 | ㉔ | 覆盖度阈值（0.62）是手选的，没有回放依据 | **已完成（工具就绪）**：`scripts/calibrate-coverage.mjs` 从事件日志回放「阈值 → 追问增量 / 收尾方式」；首跑 mock 数据 33 轮最大覆盖度 0.42，**不可用于校准**，脚本会自己警告——需要真实供应商的会话 |
 | ㉖ | 后台出题被崩溃打断后，会话永久缺题：plan 说 9 题、实际只有 3 题，且没有任何机制发现 | **已完成**：`state.plan` + `state.prepare` + 已有题目足以续跑。boot 时 `resumeInterruptedPreparation()` 扫描 `active/paused` 且 `prepare` 未完成的会话，按**实际已持久化的题数**校正 `done` 后继续生成；`prepareRemaining` 加了单飞锁，同一会话不会并行准备两次。事件记 `PrepareResumed`（每次恢复一条，不是每题一条） |
 | ㉗ | 每个 agent 调用点各自 `catch`：超时不取消 run、失败不留事件、错误类型靠字符串猜 | **已完成**：`server/interview/run-step.ts` 收口「启动 → 截止 → 分类 → 取消 → 单条事件」，返回 `timeout / aborted / budget / provider / error` 判别式结果。**全部 agent 调用点已迁移**（planner / interviewer / hint / 出题 / 修复 / 记忆沉淀 / coach×2 / judge 面板与修正），`engine.ts` 与 `scoring.ts` 中不再有直接 `kernel.start`；judge 面板用 `runSteps()` 并行启动 N 次采样 |
+| ㉙ | SSE 靠 140ms 轮询 `events` 表：每个订阅者每秒查库 7 次，事件还要多等 140ms | **已完成**：新增 `server/events.ts` 进程内通知——`appendEvent` 提交后唤醒该会话的等待者，两个 SSE 端点改为「读表到游标 → 等通知（15s 兜底）」。数据库仍是唯一真相（`eventsSince(cursor)` 不会漏），通知只是唤醒信号。实测事件到达延迟 140ms → **21ms**；空闲流不再查库 |
+| ㉚ | `state.prepare` 与真实题数会漂移（老数据里 `done` 可能大于实际） | **已完成**：恢复时按实际持久化的题数校正；plan 已满足但标记残留时直接结算 |
 | ㉘ | 调度散落在 engine 9 处、scoring 1 处，没有声明式编排 | **部分**：所有步骤现在走同一原语（`runStep` / `runSteps`），调度点从 10 处收敛为 12 次原语调用且失败语义一致；仍未抽出声明式的编排器对象 |
 | ㉕ | 记忆删除无痕：「忘了」无法区分没记过 / 随会话删除 / 被取代 | **已完成**：迁移 17 建 `memory_evictions`，`purgeSession` 在删除前逐条记录 `kind/ref_id/reason/detail`；`GET /memory/evictions` 列出最近记录 |
 | ㉒ | `facts` 无 `subject`，无法判断两条是否同一件事 | **已完成**：迁移 15 加列；memory-curator 必须输出 `subject`（唯一需要改 prompt 的一条），校验拒绝超长值，缺失时用归一化文本兜底 |

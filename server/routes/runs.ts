@@ -24,6 +24,7 @@ import path from 'node:path'
 import { z } from 'zod'
 import type { Hono } from 'hono'
 import type { SessionState } from '../kernel/types'
+import { waitForSessionEvent } from '../events'
 
 export function registerRuns(app: Hono) {
 /* ---------------- runs ---------------- */
@@ -65,7 +66,7 @@ app.get('/api/v1/runs/:id/events', async (c) => {
       if (!events.length) idle += 1
       if (current?.status !== 'running' && idle > 4) break
       if (idle > 2400) break
-      await stream.sleep(140)
+      await waitForSessionEvent(p.store.profileId, run.session_id, 15_000)
     }
   })
 })
