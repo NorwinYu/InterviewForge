@@ -58,6 +58,34 @@ export function agentCard(baseUrl: string, version = '0.6.0'): AgentCard {
   }
 }
 
+/** Cards for the agents a Director may delegate to; the index is what an external caller reads. */
+export const DELEGATABLE_CARDS: { id: string; name: string; description: string; tags: string[] }[] = [
+  { id: 'planner', name: 'Planner', description: '把面试目标拆成题目计划（题型、考点、难度）。', tags: ['plan'] },
+  { id: 'question-smith', name: 'Question Smith', description: '按计划条目生成一道可评分的题。', tags: ['question'] },
+  { id: 'interviewer', name: 'Interviewer', description: '生成提问、追问与分级提示。', tags: ['dialogue'] },
+  { id: 'coach', name: 'Coach', description: '根据逐题评分生成总评与改进项。', tags: ['report'] },
+]
+
+export function agentCardFor(id: string, baseUrl: string, version = '0.6.0'): AgentCard | null {
+  const entry = DELEGATABLE_CARDS.find((a) => a.id === id)
+  if (!entry) return null
+  return {
+    name: `InterviewForge · ${entry.name}`,
+    description: entry.description,
+    url: `${baseUrl.replace(/\/$/, '')}/a2a`,
+    version,
+    protocolVersion: A2A_PROTOCOL_VERSION,
+    capabilities: { streaming: false, pushNotifications: false },
+    defaultInputModes: ['text/plain'],
+    defaultOutputModes: ['application/json'],
+    skills: [{ id: entry.id, name: entry.name, description: entry.description, tags: entry.tags }],
+  }
+}
+
+export function listAgentCards(baseUrl: string) {
+  return DELEGATABLE_CARDS.map((a) => agentCardFor(a.id, baseUrl)!)
+}
+
 export type A2ATaskState = 'submitted' | 'working' | 'input-required' | 'completed' | 'failed' | 'canceled'
 
 export interface A2ATaskRow {

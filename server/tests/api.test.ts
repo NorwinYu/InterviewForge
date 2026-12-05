@@ -2783,3 +2783,50 @@ test('an A2A client can discover the host and run an interview to a report', asy
   const unknown = await rpc('message/stream', {})
   assert.equal(unknown.body.error.code, -32601)
 })
+
+test('delegation travels as an A2A task, and the sub-agent cards are discoverable', async () => {
+  // The index lists exactly the agents a Director may reach.
+  const index = await req('/.well-known/agents', { token: null })
+  assert.equal(index.status, 200)
+  const ids = (index.body.agents as any[]).map((a) => a.name)
+  assert.ok(ids.length >= 4)
+  const planner = await req('/.well-known/agents/planner.json', { token: null })
+  assert.equal(planner.status, 200)
+  assert.equal(planner.body.skills[0].id, 'planner')
+  assert.equal((await req('/.well-known/agents/nope.json', { token: null })).status, 404)
+
+  // A delegation is a normal A2A message with metadata.agent, and it leaves a task behind.
+  const { runtime } = await import('../runtime')
+  const p = runtime().get('lin')
+  const started = await p.engine.start({ config: { type: 'fundamentals', mode: 'practice', counts: { fundamentals: 1, project: 0, coding: 0 }, durationMin: 20 } })
+  const res = await req('/a2a', {
+    method: 'POST',
+    body: JSON.stringify({
+      jsonrpc: '2.0',
+      id: 7,
+      method: 'message/send',
+      params: {
+        contextId: `ctx_delegate_${Date.now()}`,
+        message: { role: 'user', parts: [{ kind: 'text', text: JSON.stringify({ goal: 'plan' }) }] },
+        metadata: { agent: 'planner', sessionId: started.sessionId },
+      },
+    }),
+  })
+  assert.equal(res.body.result.status.state, 'completed', JSON.stringify(res.body))
+  const taskId = res.body.result.id
+  const fetched = await req('/a2a', { method: 'POST', body: JSON.stringify({ jsonrpc: '2.0', id: 8, method: 'tasks/get', params: { id: taskId } }) })
+  assert.equal(fetched.body.result.id, taskId, 'the delegated task is queryable like any other')
+  assert.ok(fetched.body.result.artifacts?.[0]?.parts?.[0]?.text, 'the sub-agent output is the artifact')
+
+  // An agent outside the allowlist is refused, not silently run.
+  const bad = await req('/a2a', {
+    method: 'POST',
+    body: JSON.stringify({
+      jsonrpc: '2.0',
+      id: 9,
+      method: 'message/send',
+      params: { contextId: 'ctx_bad', message: { role: 'user', parts: [{ kind: 'text', text: '{}' }] }, metadata: { agent: 'memory-curator', sessionId: started.sessionId } },
+    }),
+  })
+  assert.equal(bad.body.error.code, -32602)
+})
