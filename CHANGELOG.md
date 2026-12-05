@@ -6,6 +6,8 @@
 
 ### Added
 
+- **依赖审计改成有据可查的门禁**：CI 一直红在 `Dependency audit`——`onnxruntime-node` 依赖的 `tar` 有 20 条 high 通告，而上游 7.x 线没有可用修复版本。这份 `tar` 只被 onnxruntime 的**安装脚本**用来解包，不进入运行时。现在 `scripts/audit-prod.mjs` 只放行这一条路径（并在输出里说明原因），其余 high/critical 仍然失败；同时用 `pnpm-workspace.yaml` 的 overrides 修掉了 `cross-spawn`（critical，eslint 传递依赖）与 `dompurify`（high，mermaid 传递依赖）。
+- **测试超时改成按用例**：CI 偶发卡在「Backend tests」25 分钟，最终显示为匿名 cancelled。`--test-timeout=60000` 让卡住的用例直接以名字失败，而不是拖垮整个 job。
 - **记忆检索支持中文短查询**：`memorySearch` 过去按空格切词再子串匹配，`"缓存击穿怎么处理"` 整句是一个 token，几乎必然匹配不到。新增 `memory_fts`（迁移 16），写入时用与知识库同一套 CJK 分词（字符 + bigram）预处理，查询同法分词，排序取词面与 FTS 的较大值；首次检索自动回填索引。
 - **`facts` 有了 `subject` 键**：没有主体键就无法判断「两条事实是否在说同一件事」。memory-curator 现在必须输出 `subject`（这是本次唯一需要改 prompt 的改动），校验器拒绝超长值，缺失时以归一化文本兜底。
 - **冲突事实按「读时推理」处理**：写入时不覆盖（覆盖会抹掉旧事实的关键信息），同一 `subject` 的多条按时间倒序一起返回并带上 `subject`，由读侧在完整上下文中判断；`valid_to` 只保留给人工确认失效。这是审查修订版采纳业界结论后的方案，不是最初的写时 supersede。

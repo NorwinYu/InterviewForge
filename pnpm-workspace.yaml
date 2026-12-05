@@ -5,3 +5,10 @@ allowBuilds:
   esbuild: true
   better-sqlite3: false
   onnxruntime-node: true
+
+# Transitive-only fixes. pnpm 11 reads overrides here, not from package.json.
+#   cross-spawn  — critical, reached through eslint (dev only)
+#   dompurify    — high, reached through mermaid (docs site only)
+overrides:
+  cross-spawn: ^7.1.1
+  dompurify: ^3.5.0
