@@ -26,7 +26,7 @@ InterviewForge 是一个**本地优先、全程可溯源**的 AI 面试工作室
 
 想看它是怎么搭的：[`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) 有模块/存储/API 清单与隔离实测，[`docs/BACKEND.md`](docs/BACKEND.md) 有设计到代码的映射与「尚未生产就绪」的清单，[`docs/OPERATIONS.md`](docs/OPERATIONS.md) 有数据来源对照、落盘结构与真实操作步骤，[`docs/TESTING.md`](docs/TESTING.md) 记录验证过什么、还缺什么，[`docs/RESEARCH.md`](docs/RESEARCH.md) 记录检索与考点分层参考了哪些工作、实测了什么、否决了什么。想直接读排版好的版本：`website/` 下是双语文档站。
 
-**当前状态** —— 后端测试 305 项、前端单测 29 项、轨迹评测 30 项，`ifg doctor` 全绿，报告哈希与 HMAC 签名校验通过，`pnpm verify` 14 道门禁全绿。**未随仓库分发**：云端 Key 与向量模型——DeepSeek 一套 Key 即可驱动对话 / ASR / TTS / 搜索 / 视觉 / OCR，语义检索装 `bge-small-zh`（或更大的 bge）后重建索引。
+**当前状态** —— 后端测试 310 项、前端单测 29 项、轨迹评测 30 项，`ifg doctor` 全绿，报告哈希与 HMAC 签名校验通过，`pnpm verify` 14 道门禁全绿。**未随仓库分发**：云端 Key 与向量模型——DeepSeek 一套 Key 即可驱动对话 / ASR / TTS / 搜索 / 视觉 / OCR，语义检索装 `bge-small-zh`（或更大的 bge）后重建索引。
 
 界面亮点：
 
@@ -44,7 +44,7 @@ InterviewForge 是一个**本地优先、全程可溯源**的 AI 面试工作室
 
 - **内核**：智能体循环、确定性会话图、带上下文清单的组装、工具运行时、Hooks、Policy、检查点、逐角色运行。
 - **智能体**：Director、Planner、Question Smith、Interviewer、Turn Analyst、Judge、Coach、Memory Curator（共 8 个），上下文结构性隔离（面试官看不到参考答案）。
-- **工具**：共 15 个带 zod 校验的工具：`kb.search`、`kb.read`、`resume.read`、`memory.search`、`memory.propose`、`question.next`、`notes.write`、`round.close`、`code.run`、`session.query`、`web.search`、`web.fetch`、`mcp.list`、`mcp.call`、`ui.present`（已声明但尚未分配给任何智能体）。
+- **工具**：共 16 个带 zod 校验的工具：`kb.search`、`kb.read`、`resume.read`、`memory.search`、`memory.propose`、`question.next`、`notes.write`、`round.close`、`code.run`、`session.query`、`web.search`、`web.fetch`、`mcp.list`、`mcp.call`、`delegate`（Director 委派子智能体）、`ui.present`（已声明但尚未分配给任何智能体）。
 - **存储**：`system.db`、每个 Profile 一份 `app.db` 与 `lineage.db`；追加式事件；outbox 投影到溯源图。
 - **管理审计**：管理后台读取真实 `admin_audit` 记录（Profile、供应商/MCP、系统操作），支持按范围过滤、服务端搜索、日期范围、分页加载与 CSV 导出（同步或记录为后台作业，文件写入 `~/.interviewforge/exports`）。
 - **Profile 管理**：管理员可创建/修改/删除 Profile，并可通过系统设置允许成员创建 Profile；每个 Profile 自动初始化独立的 `app.db` 与 `lineage.db`；最后一个管理员不能被降级或删除。设置页展示最近 30 天按 Agent 聚合的用量与成本（对照预算），并可导出脱敏溯源 JSON（不含提示词、作答原文与简历正文）；管理后台可重置 Profile PIN（吊销其设备 Token）、导出当前 Profile 的 `.tar.gz` 备份，并在二次确认后删除其他 Profile；当前 Profile 可以在「设置」里重新输入 PIN 后删除自己。
@@ -115,7 +115,7 @@ flowchart TB
       policy["策略<br/>步数 · 追问次数 · 单场预算"]
       ctx["上下文装配 + KV-Cache 前缀"]
     end
-    tools["15 个工具<br/>kb.read · kb.search · web.search · web.fetch<br/>resume.read · memory.search · memory.propose<br/>notes.write · code.run · question.next<br/>round.close · session.query · ui.present<br/>mcp.list · mcp.call"]
+    tools["16 个工具<br/>kb.read · kb.search · web.search · web.fetch<br/>resume.read · memory.search · memory.propose<br/>notes.write · code.run · question.next<br/>round.close · session.query · ui.present<br/>mcp.list · mcp.call · delegate"]
     gateway["供应商网关<br/>DeepSeek · OpenAI · Anthropic · mock"]
     prove["溯源账本<br/>claim → citation → call"]
     runner["代码执行器<br/>Pyodide Worker · python3 · g++ · javac"]

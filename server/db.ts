@@ -795,6 +795,28 @@ CREATE INDEX IF NOT EXISTS idx_evictions_kind ON memory_evictions(kind, at);
 `)
     },
   },
+  {
+    version: 18,
+    note: 'A2A tasks: an external agent can discover this host and drive one interview',
+    up: (db) => {
+      // A2A is a task protocol: the caller sends a message, gets a task id back, and polls it.
+      // The row is the task; the session it points at holds the actual interview.
+      db.exec(`
+CREATE TABLE IF NOT EXISTS a2a_tasks (
+  id TEXT PRIMARY KEY,
+  context_id TEXT NOT NULL,
+  session_id TEXT,
+  state TEXT NOT NULL,
+  input TEXT,
+  output TEXT,
+  error TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_a2a_context ON a2a_tasks(context_id, created_at);
+`)
+    },
+  },
 ]
 
 export function schemaVersion(db: DB): number {

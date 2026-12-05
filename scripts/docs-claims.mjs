@@ -18,7 +18,8 @@ const screens = routed.size
 const agents = read('server/kernel/agents.ts')
 const agentIds = [...agents.matchAll(/^ {2}'?([a-z-]+)'?: \{/gm)].map((m) => m[1])
 const tools = read('server/kernel/tools.ts')
-const toolNames = [...new Set([...tools.matchAll(/name: '([a-z]+\.[a-z]+)'/g)].map((m) => m[1]))]
+// Tool names are mostly dotted (kb.search), but not all of them (delegate, present).
+const toolNames = [...new Set([...tools.matchAll(/name: '([a-z][a-z0-9]*(?:\.[a-z][a-z0-9]*)?)'/g)].map((m) => m[1]))]
 
 // Test total from the last coverage run is not available here; count `test(` declarations.
 const testFiles = readdirSync(path.join(ROOT, 'server/tests')).filter((f) => f.endsWith('.test.ts'))

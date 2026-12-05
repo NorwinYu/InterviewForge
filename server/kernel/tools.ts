@@ -18,6 +18,11 @@ export interface ToolServices {
   sharedKb?: SharedKbService
   mcp?: McpClient
   system?: SystemStore
+  /**
+   * Run another agent. Bound after the kernel exists (the kernel needs the tool registry), so it
+   * is optional here and the `delegate` tool reports that it is unavailable when unset.
+   */
+  delegate?: (input: { agent: string; task: Record<string, unknown>; sessionId?: string; runId?: string }) => Promise<{ ok: boolean; summary: string; data?: unknown }>
 }
 
 export function buildTools(services: ToolServices): ToolDef[] {
@@ -302,6 +307,23 @@ export function buildTools(services: ToolServices): ToolDef[] {
         return { ok: true, summary: `ui.present ${args.component}`, data: args }
       },
     },
+    {
+      name: 'delegate',
+      description:
+        '把一项子任务交给另一个智能体执行，并拿回它的结果。可选：planner（生成面试计划）、question-smith（生成一道题）、interviewer（生成提问或提示）、coach（生成总评）。总控自己不面试、不评分。',
+      readOnly: false,
+      sideEffect: false,
+      schema: z.object({
+        agent: z.enum(['planner', 'question-smith', 'interviewer', 'coach']),
+        task: z.record(z.string(), z.unknown()),
+        reason: z.string().optional(),
+      }),
+      async execute(args): Promise<ToolResult> {
+        if (!services.delegate) return { ok: false, summary: '委派不可用：宿主未绑定智能体运行时', isError: true }
+        return services.delegate({ agent: args.agent, task: args.task })
+      },
+    },
+
   ]
 }
 

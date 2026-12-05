@@ -10,8 +10,8 @@
 Web UI (Vite :5178，或由 Host 直接托管 dist)
    │  fetch + SSE（Bearer Profile Token）
 Agent Host (Hono :8787)
-   ├── API 层       210 条 /api/v1 路由（routes/* 按领域拆分，api.ts 只做装配）
-   ├── Agent Kernel  8 Agent · 15 工具 · 事件日志 · 检查点 · 中断 · 溯源
+   ├── API 层       212 条 /api/v1 路由（routes/* 按领域拆分，api.ts 只做装配）
+   ├── Agent Kernel  8 Agent · 16 工具 · 事件日志 · 检查点 · 中断 · 溯源
    ├── Capability   知识库/考点/简历/语音/代码/网页/记忆/重排/OCR/沙箱
    └── Store 层     system.db · shared.db · profiles/<id>/{app,lineage}.db
 ```
@@ -55,7 +55,7 @@ server/
     provenance.ts  210 行 · 调用链、引用、谱系图、导出的脱敏 JSON
     memory.ts      236 行 · 记忆块、事实、反思、复习、简历
   interview/
-    engine.ts        1582 行 · 会话状态机、逐题评分、结束与重评、暂停/继续、代码运行
+    engine.ts        1645 行 · 会话状态机、逐题评分、结束与重评、暂停/继续、代码运行
     scoring.ts             · 逐题评分的唯一入口（面板、修复、失败标 unavailable）
     report-builder.ts 92 行 · 报告的唯一组装点（首评与重评共用，签名前先装满派生字段）
   capabilities/
@@ -64,7 +64,7 @@ server/
     resume-structure.ts    · PDF 简历的模型结构化（失败不影响导入）
 ```
 
-拆分前 `api.ts` 是 2962 行。每个路由模块只依赖 `http.ts`，没有互相引用；`register*(app)` 在 `api.ts` 里按顺序挂载，路由行为与拆分前逐条一致（305 项测试覆盖）。
+拆分前 `api.ts` 是 2962 行。每个路由模块只依赖 `http.ts`，没有互相引用；`register*(app)` 在 `api.ts` 里按顺序挂载，路由行为与拆分前逐条一致（310 项测试覆盖）。
 
 ## 4. 会话生命周期（当前实现）
 
@@ -154,6 +154,8 @@ answer ─► 分析 ∥ 评分 ─► followup（上限随风格 2–3）│ ne
 | ㉝ | 上下文压缩是截断：只看得到最近 3 题，每题 260 字符，更早的整段消失 | **已完成**：最近 3 题保持原文（编号用绝对序号），更早的轮次改为**基于已有评分的结构化摘要**——`Q1（考点）：84 分 · 命中 3/4 · 未命中「重写期间的阻塞」`。不额外调用模型，确定性、可测试；信息是后续提问真正需要的（得分与缺口），而不是被切半的散文 |
 | ㉞ | 核心记忆块没有维护：被支撑的事实全过期了，块仍然常驻 prompt；高价值事实也永远不会被提升 | **已完成**：`reviewCoreBlocks()` 按**标题 token** 判断支撑（用正文会因 CJK bigram 把「候选人都说了」误判为支撑），标记 `stale` 并给出原因；`promotionCandidates()` 列出 importance ≥ 0.8 且未被任何块覆盖的事实。**只读**——退休一个常驻 prompt 的块该由人决定 |
 | ㊱ | 工具参数校验失败只给一句泛化错误，模型无法自我修正（且没有约束解码） | **已完成（边界强制 + 可行动反馈）**：schema 仍在执行前强制校验（`tool.schema.parse`），但失败时返回字段路径与原因（`query: String must contain at least 1 character(s)`），并记 `tool.schema_rejected` 事件。**没有做真正的约束解码**——只有 OpenAI 兼容供应商的 `json_object` 模式，`json_schema` 未接入；这是有意的取舍，不是遗漏 |
+| ㊳ | Director 名不副实：`AGENTS.director` 定义了却没有任何代码通过 kernel 调用它 | **已完成（可选路径）**：新增 `delegate` 工具（planner / question-smith / interviewer / coach），`IFG_DIRECTOR=1` 时 `prepare()` 先让总控编排、由它委派 planner，计划校验仍走同一套逻辑；总控返回散文或超时则回退到原有 planner 路径，并记 `DirectorFallback` / `PlanDeadline`。默认关闭：它多一次往返，确定性路径已经够用 |
+| ㊴ | 无 A2A：第三方系统只能靠私有 HTTP 调用 | **已完成（最小可用）**：`GET /.well-known/agent-card.json` 做发现，`POST /a2a` 提供 `message/send`、`tasks/get`、`tasks/cancel`；一个 A2A task 对应一场面试（`a2a_tasks`，迁移 18），首条消息返回 `input-required` + 第一题，之后每条消息视为作答，结束时任务 `completed` 并带报告产物。`capabilities.streaming` 声明为 false——不承诺没实现的东西 |
 | ㊲ | 模型连续空转（反复换措辞检索同一件事）无法识别 | **已解决（启发式）**：`stalledSteps` 统计「没有新增引用/结果」的步数，连续两步记 `no_progress`、三步强制收尾。它不是 LLM 判官，但覆盖了审查指出的场景，且零额外成本 |
 | ㉟ | 记忆质量没有可观测指标 | **已完成**：`GET /memory/quality` 返回各类计数、被真正使用过的反思数、有效事实平均重要性、同 subject 冲突数、陈旧核心块数 |
 | ㉚ | `state.prepare` 与真实题数会漂移（老数据里 `done` 可能大于实际） | **已完成**：恢复时按实际持久化的题数校正；plan 已满足但标记残留时直接结算 |

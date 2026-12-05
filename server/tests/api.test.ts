@@ -2739,3 +2739,47 @@ test('cleanup routes are reachable and never shadowed by /sessions/:id', async (
   const unknown = await req('/api/v1/sessions/s_missing/lock', { method: 'PATCH', body: JSON.stringify({ locked: true }) })
   assert.equal(unknown.status, 404)
 })
+
+test('an A2A client can discover the host and run an interview to a report', async () => {
+  // Discovery is public and describes real skills, not placeholders.
+  const card = await req('/.well-known/agent-card.json', { token: null })
+  assert.equal(card.status, 200)
+  const spec: any = card.body
+  assert.equal(spec.protocolVersion, '0.2.5')
+  assert.ok(spec.skills.some((s: any) => s.id === 'run-interview'))
+  assert.equal(spec.capabilities.streaming, false, 'the card must not promise streaming')
+
+  const rpc = async (method: string, params: any) => {
+    const res = await req('/a2a', { method: 'POST', body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }) })
+    return { status: res.status, body: res.body }
+  }
+
+  const started = await rpc('message/send', { contextId: 'ctx_a2a_test', message: { role: 'user', parts: [{ kind: 'text', text: '帮我面试一个后端候选人' }] } })
+  assert.equal(started.status, 200, JSON.stringify(started.body))
+  assert.ok(started.body.result?.id, 'a task id comes back')
+  assert.equal(started.body.result.status.state, 'input-required')
+  const taskId = started.body.result.id
+
+  const fetched = await rpc('tasks/get', { id: taskId })
+  assert.equal(fetched.body.result.id, taskId)
+  assert.equal(fetched.body.result.status.state, 'input-required')
+
+  // Answer until the interview ends; the task then completes with the report artifact.
+  let state = 'input-required'
+  for (let i = 0; i < 12 && state === 'input-required'; i += 1) {
+    const step = await rpc('message/send', {
+      contextId: 'ctx_a2a_test',
+      message: { role: 'user', parts: [{ kind: 'text', text: '我会先确认触发条件，再说明单飞与逻辑过期的取舍，最后给出验证与回滚方案。' }] },
+    })
+    state = step.body.result?.status?.state ?? 'failed'
+    if (state === 'failed') assert.fail(`task failed: ${JSON.stringify(step.body.result)}`)
+  }
+  assert.equal(state, 'completed', 'the interview runs to a report')
+  const done = await rpc('tasks/get', { id: taskId })
+  const artifact = done.body.result.artifacts?.[0]?.parts?.[0]?.text ?? ''
+  assert.match(artifact, /"score"/, 'the artifact carries the report, not a stub')
+
+  // Unknown methods are refused with the JSON-RPC error shape.
+  const unknown = await rpc('message/stream', {})
+  assert.equal(unknown.body.error.code, -32601)
+})

@@ -11,6 +11,7 @@ import { ProviderGateway } from './providers/gateway'
 import { ProvenanceLedger } from './kernel/provenance'
 import { budgetGuard } from './capabilities/budget'
 import { buildTools, ToolRuntime } from './kernel/tools'
+import type { ToolServices } from './kernel/tools'
 import { Policy } from './kernel/policy'
 import { ContextEngine } from './kernel/context'
 import { HookBus } from './kernel/hooks'
@@ -85,7 +86,8 @@ export class Runtime {
       .prepare("UPDATE runs SET status = 'interrupted', error = 'server restart' WHERE status = 'running'")
       .run()
     const ledger = new ProvenanceLedger(store)
-    const tools = new ToolRuntime(buildTools({ store, ledger, sharedKb: this.sharedKb, mcp: this.mcp, system: this.system }), { store, ledger })
+    const toolServices: ToolServices = { store, ledger, sharedKb: this.sharedKb, mcp: this.mcp, system: this.system }
+    const tools = new ToolRuntime(buildTools(toolServices), { store, ledger })
     const deps = {
       store,
       gateway: this.gateway,
@@ -98,6 +100,21 @@ export class Runtime {
     }
     const kernel = new AgentKernel(deps)
     const engine = new InterviewEngine(store, kernel, this.gateway, ledger, this.sharedKb)
+    // Bind delegation now that both exist: the Director runs sub-agents through the same kernel
+    // and therefore the same budgets, tools and provenance as a direct call.
+    toolServices.delegate = async ({ agent, task, sessionId, runId }) => {
+      if (!sessionId) return { ok: false, summary: '委派需要会话上下文' }
+      const row = store.getSession(sessionId)
+      if (!row) return { ok: false, summary: '会话不存在' }
+      const state = JSON.parse(row.state)
+      const handle = await kernel.start({ agent: agent as any, sessionId, state, input: { task, taskLabel: `委派 · ${agent}` } })
+      try {
+        const result = await handle.done
+        return { ok: true, summary: String(result.text ?? '').slice(0, 400) || `委派给 ${agent} 完成`, data: result.json ?? null }
+      } catch (err: any) {
+        return { ok: false, summary: `委派失败：${String(err?.message ?? err).slice(0, 200)}`, data: { runId: handle.runId, parentRunId: runId } }
+      }
+    }
     ledger.flush()
     const rt = { store, ledger, kernel, engine }
     this.profiles.set(profileId, rt)
