@@ -1,6 +1,6 @@
 # API Reference
 
-The HTTP API has **207 routes** (including the SPA fallback `GET *`), all under `/api/v1`, served on `127.0.0.1:8787`.
+The HTTP API has **214 routes** (including the SPA fallback `GET *`), all under `/api/v1`, served on `127.0.0.1:8787`.
 
 ## Conventions
 

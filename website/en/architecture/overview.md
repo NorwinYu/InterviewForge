@@ -11,7 +11,7 @@
   </div>
   <div class="layer api">
     <span class="layer-name">Agent Host · Hono 127.0.0.1:8787 · single process</span>
-    <div class="chips"><span>API + auth · 207 routes · PIN/scrypt · Idempotency-Key</span><span class="hot">Agent Kernel · 8 agents · 15 zod tools · event log / checkpoints / interrupts</span><span class="job">Background jobs · reindex worker · retention / inbox / audit</span></div>
+    <div class="chips"><span>API + auth · 214 routes · PIN/scrypt · Idempotency-Key</span><span class="hot">Agent Kernel · 8 agents · 16 zod tools · event log / checkpoints / interrupts</span><span class="job">Background jobs · reindex worker · retention / inbox / audit</span></div>
   </div>
   <div class="layer cap">
     <span class="layer-name">Capabilities</span>
@@ -132,7 +132,7 @@ The system is guarded by **14 `verify` gates**: file-system health, privacy scan
 | Lexical + semantic rescue retrieval | [Retrieval Pipeline](/en/architecture/retrieval) |
 | Local embeddings, pooling & vector index | [Embedding & Vector Index](/en/architecture/embedding) |
 | Topic extraction, clustering & merges | [Topic Graph](/en/architecture/topics) |
-| 8 agents / 15 tools / event sourcing | [Agent Kernel & Sessions](/en/architecture/agent-kernel) |
+| 8 agents / 16 tools / event sourcing | [Agent Kernel & Sessions](/en/architecture/agent-kernel) |
 | Judge panel, reports & signing | [Scoring & Reports](/en/architecture/scoring) |
 | Voice / vision / web / MCP | [Capabilities](/en/architecture/capabilities) |
 | Providers, routing & degradation | [Providers & Routing](/en/architecture/providers) |
@@ -142,4 +142,4 @@ The system is guarded by **14 `verify` gates**: file-system health, privacy scan
 | Multi-language sandbox & quotas | [Code Sandbox](/en/architecture/sandbox) |
 | Worker-based background rebuild | [Background Reindex](/en/architecture/reindex) |
 | Full-chain timing | [End-to-End Flow](/en/architecture/full-flow) |
-| All 207 routes | [API Reference](/en/reference/api) |
+| All 214 routes | [API Reference](/en/reference/api) |

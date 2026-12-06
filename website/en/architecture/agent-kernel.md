@@ -1,6 +1,6 @@
 # Agent Kernel & Session Lifecycle
 
-InterviewForge doesn't use "one giant prompt for everything". It's a custom Kernel: **8 single-responsibility agents + 15 zod-validated tools + an append-only event log + checkpoints + interrupts + provenance**. No fake UI or preset values — every number comes from a real run.
+InterviewForge doesn't use "one giant prompt for everything". It's a custom Kernel: **8 single-responsibility agents + 16 zod-validated tools + an append-only event log + checkpoints + interrupts + provenance**. No fake UI or preset values — every number comes from a real run.
 
 ## Orchestration overview
 
@@ -75,7 +75,7 @@ otherwise                                                →  followup
 
 The coverage threshold and follow-up cap come from the **interviewer style** (`roundPolicy`): calm 0.55 / 2, standard 0.62 / 2, sharp 0.75 / 3 — style only swaps constants; the guarantee that "one question is never followed up forever" is unchanged. **Difficulty** (1–5) applies on the generation side: low difficulty tests direct implementation and basic edges; high difficulty demands better complexity, hidden stress cases, and more edge-case traps.
 
-## The 15 tools
+## The 16 tools
 
 All zod-validated, authorized per agent whitelist:
 
@@ -84,7 +84,7 @@ kb.search   kb.read     resume.read   session.query
 memory.search  memory.propose         notes.write
 question.next  round.close            code.run
 web.search  web.fetch                 mcp.list   mcp.call
-ui.present
+ui.present   delegate
 ```
 
 - **Retrieval** (`kb.search` / `kb.read` / `memory.search` / `resume.read`) goes through the [retrieval pipeline](/en/architecture/retrieval).
