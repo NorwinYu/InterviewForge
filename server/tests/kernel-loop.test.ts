@@ -603,3 +603,22 @@ test('the close branch asks for the next question instead of finishing early', a
   const waited = p.store.db.prepare("SELECT COUNT(*) AS n FROM events WHERE session_id = ? AND type = 'WaitingForQuestion'").get(sessionId) as any
   assert.equal(waited.n, 1, 'the wait is visible in the event log, not a silent hang')
 })
+
+test('the configured difficulty reaches the questions when the planner is skipped', async () => {
+  const p = rt.get('lin')
+  // focusKps skips the planner, so the deterministic plan decides the topics — and it used to
+  // hardcode difficulty 3, quietly ignoring a session configured at 4 or 5.
+  const started = await p.engine.start({
+    config: {
+      type: 'fundamentals',
+      mode: 'practice',
+      difficulty: 5,
+      durationMin: 20,
+      counts: { fundamentals: 2, project: 0, coding: 0 },
+      focusKps: ['幂等与重试', '上下文压缩'],
+    } as any,
+  })
+  const plan = (started.state as any).plan
+  assert.ok(plan?.items?.length >= 1)
+  assert.equal(plan.items[0].difficulty, 5, 'the deterministic plan must carry the configured difficulty')
+})

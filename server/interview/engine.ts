@@ -589,6 +589,10 @@ export class InterviewEngine {
     let plan: InterviewPlan
     const planIssues = validatePlan(planResult.json)
     this.noteValidation(sessionId, 'planner', planIssues)
+    // The configured difficulty applies to plan items too. It used to be a literal 3 in the
+    // deterministic plan, so a session configured at difficulty 4 produced 3-level questions
+    // whenever the planner was skipped (for example with focusKps set).
+    const planDifficulty = Math.max(1, Math.min(5, Number(config.difficulty ?? 3)))
     try {
       if (planIssues.length) throw new Error(planIssues.join(','))
       plan = assertPlan(planResult.json) as InterviewPlan
@@ -603,7 +607,7 @@ export class InterviewEngine {
             type: 'project' as const,
             topic: '数据迁移',
             knowledgePointId: '项目经历 · 数据迁移',
-            difficulty: 3,
+            difficulty: planDifficulty,
           })),
           ...Array.from({ length: config.counts.fundamentals }, (_, i) => {
             const chosen = config.focusKps?.length ? config.focusKps : config.focusKp ? [config.focusKp] : []
@@ -614,14 +618,14 @@ export class InterviewEngine {
               type: 'fundamentals' as const,
               topic,
               knowledgePointId: jdFocus.length ? `JD · ${topic}` : 'Redis · AOF 重写',
-              difficulty: 3,
+              difficulty: planDifficulty,
             }
           }),
           ...Array.from({ length: config.counts.coding }, (_, i) => ({
             type: 'coding' as const,
             topic: ['两数之和', '区间求和', 'LRU 缓存', '排序输出'][i % 4],
             knowledgePointId: ['算法 · 哈希表', '算法 · 前缀和', '算法 · LRU', '算法 · 排序'][i % 4],
-            difficulty: 3,
+            difficulty: planDifficulty,
           })),
         ],
         rationale: 'fallback plan',
@@ -648,7 +652,7 @@ export class InterviewEngine {
           const k = key(topic)
           if (!k || used.has(k)) continue
           used.add(k)
-          unique.push({ type: 'fundamentals', topic, knowledgePointId: `KB · ${topic}`, difficulty: 3 })
+          unique.push({ type: 'fundamentals', topic, knowledgePointId: `KB · ${topic}`, difficulty: planDifficulty })
         }
         this.store.appendEvent({
           sessionId,
