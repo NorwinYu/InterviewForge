@@ -520,3 +520,76 @@ test('the director can delegate to another agent through the delegate tool', asy
   assert.equal(seen.value?.agent, 'planner', 'the delegate tool routes to the requested agent')
   assert.equal((out.data as any).items[0].topic, 'Redis 持久化', 'the sub-agent result comes back intact')
 })
+
+test('an interview does not end just because later questions are still being written', async () => {
+  const p = rt.get('lin')
+  const q1: any = { id: 'q1', type: 'fundamentals', topic: '线程池', stem: '讲讲 execute 的流程', keyPoints: [], difficulty: 3 }
+  const state: any = {
+    phase: 'round',
+    config: { type: 'fundamentals', mode: 'practice', counts: { fundamentals: 3, project: 0, coding: 0 }, durationMin: 20, services: {} },
+    questions: [q1],
+    plan: { title: 't', role: 'r', durationMin: 20, items: [{ type: 'fundamentals', topic: '线程池' }, { type: 'fundamentals', topic: 'GC' }, { type: 'fundamentals', topic: '索引' }] },
+    prepare: { done: 1, total: 3, startedAt: new Date().toISOString() },
+    index: 0,
+    followUps: 0,
+    answers: [],
+    scores: [],
+    hints: [],
+    codeRuns: [],
+    counters: { steps: 0, toolCalls: 0, tokens: 0, costUsd: 0 },
+    startedAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+  }
+  const sessionId = p.store.createSession({ title: '缺题', type: 'fundamentals', config: state.config, state })
+  const engine: any = p.engine
+
+  // The next question lands while the engine is waiting, as background preparation would.
+  setTimeout(() => {
+    const row = p.store.getSession(sessionId)
+    const live = JSON.parse(row!.state)
+    live.questions.push({ id: 'q2', type: 'fundamentals', topic: 'GC', stem: 'GC 分代', keyPoints: [], difficulty: 3 })
+    p.store.setSessionState(sessionId, live)
+  }, 250)
+
+  const hasNext = await engine.waitForNextQuestion(sessionId, state, 5_000)
+  assert.equal(hasNext, true, 'the wait must pick up a question that arrives after the answer')
+  assert.equal(state.questions.length, 2, 'the waited-for question is adopted into the live state')
+
+  // A session whose plan is fully generated (no pending preparation) is really over.
+  const finished: any = { ...state, questions: [q1, { ...q1, id: 'q2' }, { ...q1, id: 'q3' }], index: 2, plan: { items: [{}, {}, {}] } }
+  delete finished.prepare
+  assert.equal(await engine.waitForNextQuestion(sessionId, finished, 300), false, 'a complete plan ends without waiting')
+})
+
+test('the close branch asks for the next question instead of finishing early', async () => {
+  const p = rt.get('lin')
+  const sessionId = p.store.createSession({
+    title: '早停',
+    type: 'fundamentals',
+    config: { type: 'fundamentals', mode: 'practice', counts: { fundamentals: 3, project: 0, coding: 0 }, durationMin: 20, services: {} } as any,
+    state: {
+      phase: 'round',
+      config: { type: 'fundamentals', mode: 'practice', counts: { fundamentals: 3, project: 0, coding: 0 }, durationMin: 20, services: {} },
+      questions: [{ id: 'q1', type: 'fundamentals', topic: 'x', stem: 'x', keyPoints: [], difficulty: 3 }],
+      plan: { title: 't', role: 'r', durationMin: 20, items: [{}, {}, {}] },
+      prepare: { done: 1, total: 3, startedAt: new Date().toISOString() },
+      index: 0,
+      followUps: 0,
+      answers: [],
+      scores: [],
+      hints: [],
+      codeRuns: [],
+      counters: { steps: 0, toolCalls: 0, tokens: 0, costUsd: 0 },
+      startedAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    } as any,
+  })
+  // Nothing ever arrives: the wait times out and the caller may end — but it recorded why it waited.
+  const engine: any = p.engine
+  const row = p.store.getSession(sessionId)!
+  const state = JSON.parse(row.state)
+  const hasNext = await engine.waitForNextQuestion(sessionId, state, 400)
+  assert.equal(hasNext, false)
+  const waited = p.store.db.prepare("SELECT COUNT(*) AS n FROM events WHERE session_id = ? AND type = 'WaitingForQuestion'").get(sessionId) as any
+  assert.equal(waited.n, 1, 'the wait is visible in the event log, not a silent hang')
+})
