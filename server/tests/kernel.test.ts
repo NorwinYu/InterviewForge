@@ -3306,3 +3306,19 @@ test('an explicit embed command wins even when a local embedder is registered', 
     else process.env.IFG_EMBED_CMD = before
   }
 })
+
+test('an embed command that ignores stdin still yields its vector (EPIPE is not a failure)', async () => {
+  // printf never reads stdin, so the parent's write fails with EPIPE as the child exits. On Linux
+  // that race is reliable, which is why this only failed in CI — the TTS command already hit it.
+  const kb = await import('../capabilities/kb')
+  const prev = process.env.IFG_EMBED_CMD
+  process.env.IFG_EMBED_CMD = "printf '[0.5,0.5,0,0,0,0,0,0]'"
+  try {
+    const vec = kb.embed('AOF 重写')
+    assert.equal(vec.length, 8, `EPIPE must not discard a successful command: ${kb.lastEmbedCommandError}`)
+    assert.ok(Math.abs(vec[0] - Math.SQRT1_2) < 1e-6, 'the vector is the one the command printed, normalised')
+  } finally {
+    if (prev === undefined) delete process.env.IFG_EMBED_CMD
+    else process.env.IFG_EMBED_CMD = prev
+  }
+})

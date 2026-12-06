@@ -194,10 +194,17 @@ export function embed(text: string, dims = 256): Float32Array {
     lastEmbedCommandError = ''
     try {
       const out = spawnSync('sh', ['-c', command], { input: text, encoding: 'utf8', timeout: 20_000, maxBuffer: 4 * 1024 * 1024 })
-      if (out.error || out.status !== 0) {
-        lastEmbedCommandError = `spawn ${out.error ? String(out.error.message) : `exited ${out.status}`}: ${String(out.stderr ?? '').slice(0, 120)}`
+      // A command that never reads stdin (it embeds a fixed vector, say) makes our write fail
+      // with EPIPE once it exits. That is not a failure when the command succeeded and printed
+      // output — the same race the TTS command hit on Linux, and it fails every run there.
+      const epipe = (out.error as NodeJS.ErrnoException | undefined)?.code === 'EPIPE'
+      const usable = out.status === 0 && Boolean(String(out.stdout ?? '').trim())
+      if (out.error && !(epipe && usable)) {
+        lastEmbedCommandError = `spawn ${String(out.error.message)}`
+      } else if (out.status !== 0) {
+        lastEmbedCommandError = `exited ${out.status}: ${String(out.stderr ?? '').slice(0, 120)}`
       }
-      if (!out.error && out.status === 0) {
+      if ((!out.error || epipe) && out.status === 0) {
         const raw = String(out.stdout ?? '').trim()
         let values: number[] = []
         try {
