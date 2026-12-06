@@ -18,7 +18,7 @@ const a2aRequestSchema = z.object({
   params: z.record(z.string(), z.unknown()).optional(),
 })
 
-export function registerA2A(app: any, rt: Runtime) {
+export function registerA2A(app: any, _rt: Runtime) {
   // Discovery is public by design: a card says what this host can do, not who may call it — the
   // RPC below still requires a profile token.
   app.get('/.well-known/agent-card.json', (c: Context) => {
