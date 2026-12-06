@@ -330,6 +330,7 @@ Everything below is a deliberate boundary, not a roadmap promise.
 - **PIN-gated profiles are not an internet-facing auth system.** Tokens are signed, revocable and rotate, provider keys are encrypted at rest with AES-256-GCM (the key lives in `keys/master.key`, mode 0600, next to the databases), and unlock locks out after repeated misses — but the threat model is "other people using your laptop", not "public deployment".
 - **MCP** supports HTTP and stdio servers; there is no multiplexing of several stdio servers over one transport.
 - **A2A** has no streaming (`message/stream` returns `-32601`) and no push notifications; clients poll `tasks/get`. One `contextId` is one interview.
+- **The docs site's toolchain has three unfixable advisories.** VitePress 1.6 pins Vite 5, which pins esbuild ^0.21; the patched esbuild is 0.28.1 and no Vite release this project can use accepts it, so `Dependabot` reports `security_update_not_possible` for `esbuild`, `vite` and `vitepress` under `website/`. The advisories concern the dev server, which is never exposed here — CI only builds the site. The app itself is audited separately, and `pnpm audit --prod` is a CI gate.
 
 ## Next
 

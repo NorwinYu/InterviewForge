@@ -12,3 +12,5 @@ allowBuilds:
 overrides:
   cross-spawn: ^7.1.1
   dompurify: ^3.5.0
+  # eslint's minimatch chain: 11.0.6-11.0.9 are affected, 11.0.10 is patched.
+  minimatch: ^11.0.10
