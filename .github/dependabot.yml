@@ -19,8 +19,29 @@ updates:
       # ESLint 10 and mermaid 12 in one group. Patch and minor updates still arrive weekly.
       - dependency-name: '*'
         update-types: ['version-update:semver-major']
+      # esbuild's advisory is only patched at 0.28.1, but every Vite release we can use pins an
+      # older line (vite 6 -> ^0.25, vite 5 -> ^0.21). Dependabot reports
+      # `security_update_not_possible` and the job fails every week for something no version can
+      # fix. Revisit when a Vite/VitePress release accepts esbuild >= 0.28.1 — then delete this.
+      # The advisory concerns the esbuild dev server; we only run builds in CI, never serve it.
+      - dependency-name: esbuild
     commit-message:
       prefix: chore
+  - package-ecosystem: npm
+    directory: /website
+    schedule:
+      interval: monthly
+    open-pull-requests-limit: 3
+    ignore:
+      # VitePress 1.6 pins vite 5, which pins esbuild ^0.21 — neither the high vite advisory nor
+      # the esbuild one can be satisfied without a VitePress major. Tracked in README's
+      # limitations; revisit when VitePress 2 ships a stable release.
+      - dependency-name: vite
+      - dependency-name: esbuild
+      - dependency-name: vitepress
+        update-types: ['version-update:semver-major']
+    commit-message:
+      prefix: docs
   - package-ecosystem: github-actions
     directory: /
     schedule:
