@@ -183,18 +183,10 @@ export function embedWithLocalModel(texts: string[]): Promise<Float32Array[]> | 
 }
 
 export function embed(text: string, dims = 256): Float32Array {
-  if (syncEmbedder) {
-    try {
-      const [vec] = syncEmbedder.embed([text])
-      if (vec?.length) {
-        localDims = vec.length
-        return vec
-      }
-    } catch {
-      localFallbacks += 1
-      /* fall through to command/hash */
-    }
-  }
+  // An explicitly configured command is an override, and it wins over a registered ONNX model.
+  // It used to be checked after the model, so a session that had activated a local embedder —
+  // or one whose model file was missing and returned hashed vectors internally — silently
+  // ignored IFG_EMBED_CMD. That is why three embedding tests failed only on CI.
   const command = process.env.IFG_EMBED_CMD
   if (command) {
     try {
@@ -223,6 +215,18 @@ export function embed(text: string, dims = 256): Float32Array {
       }
     } catch {
       /* fall through to hashing */
+    }
+  }
+  if (syncEmbedder) {
+    try {
+      const [vec] = syncEmbedder.embed([text])
+      if (vec?.length) {
+        localDims = vec.length
+        return vec
+      }
+    } catch {
+      localFallbacks += 1
+      /* fall through to command/hash */
     }
   }
   const vec = new Float32Array(dims)

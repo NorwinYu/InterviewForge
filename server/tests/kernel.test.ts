@@ -3285,3 +3285,20 @@ test('earlier rounds survive as a score digest instead of disappearing', () => {
   assert.ok(text.includes('Q4（考点4）'), 'recent rounds keep their real index')
   assert.ok(!text.includes('<earlier_rounds>\nQ4'), 'a round cannot be in both the digest and the verbatim window')
 })
+
+test('an explicit embed command wins even when a local embedder is registered', async () => {
+  // The order used to be model-first, so a registered embedder — including one that internally
+  // fell back to hashing because its file was missing — swallowed IFG_EMBED_CMD. Three tests
+  // failed only on CI because of it.
+  const { activateLocalEmbedding, embed } = await import('../capabilities/kb')
+  const before = process.env.IFG_EMBED_CMD
+  try {
+    activateLocalEmbedding('/nonexistent-model-dir')
+    process.env.IFG_EMBED_CMD = "printf '[1,0,0,0,0,0,0,0]'"
+    assert.equal(embed('任意文本').length, 8, 'the command must override the registered embedder')
+  } finally {
+    activateLocalEmbedding('')
+    if (before === undefined) delete process.env.IFG_EMBED_CMD
+    else process.env.IFG_EMBED_CMD = before
+  }
+})
