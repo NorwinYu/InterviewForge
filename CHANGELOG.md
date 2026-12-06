@@ -6,6 +6,8 @@
 
 ### Added
 
+- **覆盖度阈值有了真实数据**：用真实 DeepSeek Key 跑了 6 场 23 轮。0.62 落在 0.08（答非所问）与 0.72/0.85（切题完整）之间的**空带**里——23 轮没有一轮在 ±0.05 内，0.50~0.70 在这批数据上决策完全相同。结论：常数的位置稳（小改不会改变行为），但不能说它最优（分布是合成的）。`calibrate-coverage.mjs` 现在会直接报告「阈值是否落在空带」，而不是只给一张表。
+- **`scripts/calibrate-live.mjs`**：用真实供应商跑完整面试并落库；作答取题目的 `referenceAnswer`/`keyPoints`，因为覆盖度是**针对这道题**衡量的。
 - **turn-analyst 也走统一步骤**：它是最后一个手写 `.catch` 的调用点（之前 grep 漏掉了多行写法）。行为不变——失败降级为追问而不是让整次作答失败——但补上了 60s 截止与超时取消。
 - **`scripts/calibrate-live.mjs`**：用真实供应商跑 N 场完整面试并落库，供 `calibrate-coverage.mjs` 使用。默认 `--dry-run` 只说明会做什么；真正运行会消耗真实 token。
 - **`prepare()` 声明化**：过去是 200 行顺序代码，失败语义由缩进决定。现在声明为五个步骤（plan / first-question / ask / remainder / settle），每步带 `policy`（abort / degrade / background）与 `when`；`runPhase()` 记录 completed / skipped / failed，被跳过的步骤也有记录。
