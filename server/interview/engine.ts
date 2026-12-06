@@ -1312,7 +1312,7 @@ export class InterviewEngine {
     state.followUps = 0
     // The plan may still owe questions that are being written right now; waiting is the
     // difference between a three-question interview and a one-question interview.
-    const hasNext = await this.waitForNextQuestion(sessionId, state, Math.max(1_000, envNum('IFG_NEXT_QUESTION_WAIT_MS', 60_000)))
+    const hasNext = await this.waitForNextQuestion(sessionId, state, Math.max(1_000, envNum('IFG_NEXT_QUESTION_WAIT_MS', 20_000)))
     if (hasNext) {
       state.index += 1
       this.store.setSessionState(sessionId, state)
