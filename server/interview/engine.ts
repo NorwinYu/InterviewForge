@@ -758,6 +758,13 @@ export class InterviewEngine {
       } catch (err) {
         softError('engine.prepareQuestion', err)
       }
+      if (this.busy.has(sessionId)) {
+        // Someone is answering; hand the questions to them and let them persist.
+        const queued = this.handedOff.get(sessionId) ?? []
+        this.handedOff.set(sessionId, [...queued, ...fresh])
+        this.store.appendEvent({ sessionId, audience: 'debug', type: 'PrepareHandoff', data: { count: fresh.length } })
+        continue
+      }
       await this.withSessionLock(sessionId, '出题', () => {
         const currentRow = this.store.getSession(sessionId)
         if (!currentRow) return
@@ -786,7 +793,48 @@ export class InterviewEngine {
         this.store.updateSession(sessionId, { state: current })
       })
     }
+
+    // Every planned item was attempted. If the plan still owes questions, say so instead of
+    // leaving `prepare` pending forever: the room would either wait out the deadline or end
+    // short with no explanation. A real run ended with plan=2 and one question, and nothing
+    // recorded why.
+    if (this.busy.has(sessionId)) return
+    await this.withSessionLock(sessionId, '出题结算', () => {
+      const row = this.store.getSession(sessionId)
+      if (!row) return
+      const current = JSON.parse(row.state) as SessionState
+      if (!current.prepare) return
+      if (current.prepare.done >= current.prepare.total) {
+        delete current.prepare
+      } else {
+        this.store.appendEvent({
+          sessionId,
+          audience: 'debug',
+          type: 'PrepareIncomplete',
+          data: {
+            planned: current.prepare.total,
+            generated: current.questions.length,
+            reason: '部分题目未能生成，报告会按实际题数标注为不完整',
+          },
+        })
+        // Settle the marker so nothing waits on it; the report's progress block already knows
+        // how to say "planned 3, scored 1".
+        delete current.prepare
+      }
+      current.updatedAt = nowIso()
+      this.store.updateSession(sessionId, { state: current })
+    })
   }
+
+  /**
+   * Questions generated while an answer holds the session lock.
+   *
+   * The lock serialises state writes, so background preparation cannot write while an answer is
+   * in flight — but the answer is exactly what is waiting for those questions. Writing through an
+   * in-memory hand-off breaks the cycle: preparation drops them here, the waiting answer adopts
+   * them, and the next lock holder persists them.
+   */
+  private handedOff = new Map<string, Question[]>()
 
   /** Sessions whose background preparation is currently running in this process. */
   private preparing = new Set<string>()
@@ -1262,7 +1310,10 @@ export class InterviewEngine {
 
     this.store.appendEvent({ sessionId, audience: 'debug', type: 'RoundClosed', data: { questionId: q.id, reason: 'coverage or follow-up limit', coverage: a.coverage } })
     state.followUps = 0
-    if (state.index + 1 < state.questions.length) {
+    // The plan may still owe questions that are being written right now; waiting is the
+    // difference between a three-question interview and a one-question interview.
+    const hasNext = await this.waitForNextQuestion(sessionId, state, Math.max(1_000, envNum('IFG_NEXT_QUESTION_WAIT_MS', 60_000)))
+    if (hasNext) {
       state.index += 1
       this.store.setSessionState(sessionId, state)
       await this.askCurrent(sessionId, state, { first: false })
@@ -1273,6 +1324,55 @@ export class InterviewEngine {
 
     await this.finish(sessionId, state)
     return { state, done: true, report: state.report, analysis: a, score }
+  }
+
+  /**
+   * Wait for the next question to arrive before deciding the interview is over.
+   *
+   * Questions are generated progressively: the room opens with Q1 while the rest are still being
+   * written. Ending is decided against `questions.length`, so a candidate who answers Q1 before
+   * Q2 exists ends the session after one question — the plan said three. That happened in real
+   * runs, not just in theory: three of six sessions finished with plan=3 and one answer.
+   *
+   * Returns true when another question is available, false when the plan is genuinely finished.
+   */
+  private async waitForNextQuestion(sessionId: string, state: SessionState, timeoutMs: number): Promise<boolean> {
+    if (state.index + 1 < state.questions.length) return true
+    const planned = state.plan?.items.length ?? 0
+    // Nothing owed: no plan, no pending preparation, and no more questions than we already have.
+    if (!state.prepare && planned <= state.questions.length) return false
+    this.store.appendEvent({
+      sessionId,
+      audience: 'candidate',
+      type: 'WaitingForQuestion',
+      data: { have: state.questions.length, planned },
+    })
+    const deadline = Date.now() + timeoutMs
+    while (Date.now() < deadline && !this.disposed) {
+      const handed = this.handedOff.get(sessionId)
+      if (handed?.length) {
+        this.handedOff.delete(sessionId)
+        state.questions = [...state.questions, ...handed]
+        if (state.index + 1 < state.questions.length) return true
+      }
+      const row = this.store.getSession(sessionId)
+      if (!row) return false
+      let live: SessionState
+      try {
+        live = JSON.parse(row.state) as SessionState
+      } catch {
+        return false
+      }
+      if ((live.questions?.length ?? 0) > state.questions.length) {
+        state.questions = live.questions
+        state.prepare = live.prepare
+        if (state.index + 1 < state.questions.length) return true
+      }
+      // Preparation finished and still no next question: it really is over.
+      if (!live.prepare && (live.plan?.items.length ?? 0) <= (live.questions?.length ?? 0)) return false
+      await new Promise((resolve) => setTimeout(resolve, 200))
+    }
+    return false
   }
 
   private noteValidation(sessionId: string, agent: string, issues: string[]) {
