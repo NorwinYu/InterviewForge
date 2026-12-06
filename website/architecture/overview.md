@@ -11,7 +11,7 @@
   </div>
   <div class="layer api">
     <span class="layer-name">Agent Host · Hono 127.0.0.1:8787 · 单进程</span>
-    <div class="chips"><span>API + 鉴权 · 207 路由 · PIN/scrypt · Idempotency-Key</span><span class="hot">Agent Kernel · 8 Agent · 15 zod 工具 · 事件日志 / 检查点 / 中断</span><span class="job">后台作业 · 重建索引 worker · 保留 / 收件箱 / 审计</span></div>
+    <div class="chips"><span>API + 鉴权 · 214 路由 · PIN/scrypt · Idempotency-Key</span><span class="hot">Agent Kernel · 8 Agent · 16 zod 工具 · 事件日志 / 检查点 / 中断</span><span class="job">后台作业 · 重建索引 worker · 保留 / 收件箱 / 审计</span></div>
   </div>
   <div class="layer cap">
     <span class="layer-name">能力层 Capabilities</span>
@@ -144,4 +144,4 @@ flowchart TB
 | 多语言沙箱与配额 | [代码沙箱](/architecture/sandbox) |
 | worker 化后台重建 | [后台重建索引](/architecture/reindex) |
 | 全链路时序 | [端到端全流程](/architecture/full-flow) |
-| 207 条路由清单 | [API 参考](/reference/api) |
+| 214 条路由清单 | [API 参考](/reference/api) |
