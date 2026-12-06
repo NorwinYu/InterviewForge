@@ -33,7 +33,7 @@ test.after(() => {
   fs.rmSync(dir, { recursive: true, force: true })
 })
 
-function slowTool(name: string, delayMs: number) {
+function slowTool(name: string, delayMs: number, spans?: { name: string; start: number; end: number }[]) {
   return {
     name,
     description: name,
@@ -41,7 +41,9 @@ function slowTool(name: string, delayMs: number) {
     readOnly: true,
     sideEffect: false,
     async execute() {
+      const start = Date.now()
       await new Promise((r) => setTimeout(r, delayMs))
+      spans?.push({ name, start, end: Date.now() })
       return { ok: true, summary: `${name} done` }
     },
   }
@@ -64,8 +66,9 @@ test('independent read-only tools run concurrently, not one after another', asyn
     updatedAt: new Date().toISOString(),
   }
   const sessionId = p.store.createSession({ title: '并行工具测试', type: 'fundamentals', config: state.config, state })
+  const spans: { name: string; start: number; end: number }[] = []
   const tools = new ToolRuntime(
-    [slowTool('kb.search', 250), slowTool('memory.search', 250)] as any,
+    [slowTool('kb.search', 250, spans), slowTool('memory.search', 250, spans)] as any,
     { store: p.store, ledger: p.ledger } as any,
   )
   let step = 0
@@ -115,8 +118,15 @@ test('independent read-only tools run concurrently, not one after another', asyn
   const elapsed = Date.now() - started
   assert.equal(result.error, undefined, `the run must complete, got: ${result.error}`)
   assert.ok(result.callIds.length >= 1, 'the run must have made at least one call')
-  // Serial would be ~500ms; concurrent is ~250ms. Headroom for slow CI runners.
-  assert.ok(elapsed < 450, `expected concurrent execution, took ${elapsed}ms`)
+
+  // Wall-clock bounds are flaky on a loaded runner (this failed at 562ms while another suite was
+  // running). Overlap is the actual claim: the two executions must have run at the same time.
+  assert.equal(spans.length, 2, 'both tools must have run')
+  const [a, b] = spans
+  assert.ok(
+    a.start < b.end && b.start < a.end,
+    `expected overlapping execution, got ${JSON.stringify(spans)} (elapsed ${elapsed}ms)`,
+  )
 })
 
 /* ---------------- kernel loop: cache prefix, parallelism, payload trimming ---------------- */

@@ -10,6 +10,9 @@ process.env.IFG_DATA_DIR = dir
 process.env.IFG_MOCK = '1'
 process.env.IFG_SEED_DEMO = '1'
 process.env.IFG_PORT = '0'
+// Ending an interview waits for a pending question; in tests that must be short, or a session
+// whose background generation never completes holds the file until the runner's 60s limit.
+process.env.IFG_NEXT_QUESTION_WAIT_MS = '800'
 
 const { Runtime } = await import('../runtime')
 const db = await import('../db')
