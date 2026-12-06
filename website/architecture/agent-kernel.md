@@ -1,8 +1,11 @@
 # Agent Kernel 与会话生命周期
 
-InterviewForge 不用「一个巨型 prompt 包打天下」，而是一套自研 Kernel：**8 个职责单一的 Agent + 15 个 zod 校验工具 + append-only 事件日志 + 检查点 + 中断 + 溯源**。没有假界面或预设值，每个数字来自真实运行。
+InterviewForge 不用「一个巨型 prompt 包打天下」，而是一套自研 Kernel：**8 个职责单一的 Agent + 16 个 zod 校验工具 + append-only 事件日志 + 检查点 + 中断 + 溯源**。没有假界面或预设值，每个数字来自真实运行。
 
 ## 编排总览
+
+Director 有两个角色：默认路径下它不参与，面试流程由 `InterviewEngine` 的**声明式阶段**驱动（准备 → 提问 → 分析/评分 → 收尾 → 记忆沉淀）；设置 `IFG_DIRECTOR=1` 时它先编排，用 `delegate` 工具把计划交给 Planner，失败自动回退。下面这张图是「谁可以被谁调用」，不是每一步的必经路径。
+
 
 ```mermaid
 flowchart TB
@@ -23,6 +26,12 @@ flowchart TB
   D --> MC
   Strong ~~~ Fast
 ```
+
+### 阶段是声明的，不是缩进出来的
+
+每个阶段是一组步骤，每步带失败策略：`abort`（整段失败）、`degrade`（记录后继续）、`background`（尽力而为）；`when` 可以让某步按条件跳过。执行器 `runPhase()` 返回 completed / skipped / failed，所以「哪一步被跳过了」是可查的，而不是靠读缩进猜。
+
+单个 agent 步骤统一走 `runStep()`：截止时间到了就**取消在飞 run**，失败按 `timeout / aborted / budget / provider / error` 分类，并且**恰好记一条事件**。这是审查里「每个调用点各自 catch，行为各不相同」的收口。
 
 ## 8 个 Agent
 
@@ -75,7 +84,7 @@ followUps ≥ 追问上限                →  next
 
 覆盖率阈值与追问上限由**面试官风格**（`roundPolicy`）决定：稳健 0.55 / 2 次，标准 0.62 / 2 次，犀利 0.75 / 3 次——风格只是换常量，「同一题不会无限追问」的保证不变。**难度**（1–5）则作用在出题侧：低难度考直接实现与基本边界，高难度要求更优复杂度、隐藏压力用例与更多边界陷阱。
 
-## 15 个工具
+## 16 个工具
 
 全部用 zod 校验入参，按 Agent 白名单授权：
 
@@ -84,8 +93,10 @@ kb.search   kb.read     resume.read   session.query
 memory.search  memory.propose         notes.write
 question.next  round.close            code.run
 web.search  web.fetch                 mcp.list   mcp.call
-ui.present
+delegate     ui.present
 ```
+
+- **委派**（`delegate`）只给总控（Director）用：把一个子任务交给 `planner` / `question-smith` / `interviewer` / `coach`，走标准 A2A `message/send`（见 [A2A](/architecture/a2a)）。
 
 - **检索类**（`kb.search` / `kb.read` / `memory.search` / `resume.read`）走 [检索管线](/architecture/retrieval)。
 - **代码类**（`code.run`）走 [沙箱](/architecture/sandbox)。
@@ -93,7 +104,9 @@ ui.present
 - **MCP 类**（`mcp.list` / `mcp.call`）接入外部 MCP 服务器，带工具开关、审批与审计。
 - **会话控制类**（`question.next` / `round.close` / `notes.write` / `session.query` / `ui.present`）驱动状态机与前端呈现。
 
-工具运行时（`ToolRuntime`）有三道护栏：**幂等缓存**（同参重复调用返回首次结果）、**20 秒超时**、**同工具重复 >3 次直接跳过**——防止模型陷入工具循环烧钱。
+工具运行时（`ToolRuntime`）有四道护栏：**参数 schema 校验**（失败时返回字段路径让模型自己改正，并记 `tool.schema_rejected`）、**幂等缓存**（同参重复调用返回首次结果）、**20 秒超时**、**同工具重复 >3 次直接跳过**——防止模型陷入工具循环烧钱。
+
+同一轮里，**只读且无副作用的工具并行执行**（`kb.search` + `memory.search` + `resume.read` 是一次往返的延迟，不是三次）；有副作用的按模型给出的顺序串行，结果消息也按原顺序回填，保证检查点可读。
 
 ## 事件溯源与检查点
 

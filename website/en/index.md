@@ -25,7 +25,7 @@ hero:
 features:
   - icon: 🧠
     title: A real Agent Kernel
-    details: 8 agents, 15 zod-validated tools, an append-only event log, checkpoints, interrupts and provenance. No fake UI or preset values — every number comes from a real run.
+    details: 8 agents, 16 zod-validated tools, an append-only event log, checkpoints, interrupts and provenance. No fake UI or preset values — every number comes from a real run.
   - icon: 🔎
     title: Hybrid retrieval
     details: Structure-aware chunking + FTS5 BM25 (10× heading weight) fused with local vectors via RRF; a lexical-confidence gate skips the vector leg. Heading-set recall@5 reaches 81%.

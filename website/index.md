@@ -25,7 +25,7 @@ hero:
 features:
   - icon: 🧠
     title: 真实 Agent Kernel
-    details: 8 个 Agent、15 个 zod 校验工具、append-only 事件日志、检查点恢复、中断与溯源。没有假界面或预设值，每个数字都来自真实运行。
+    details: 8 个 Agent、16 个 zod 校验工具、append-only 事件日志、检查点恢复、中断与溯源。没有假界面或预设值，每个数字都来自真实运行。
   - icon: 🔎
     title: 混合检索
     details: 结构感知切分 + FTS5 BM25（标题 10× 权重）与本地向量 RRF 融合；词面置信门控跳过向量腿。标题集 recall@5 达 81%。

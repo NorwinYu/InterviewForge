@@ -30,9 +30,12 @@ sequenceDiagram
   U->>W: 提交作答
   W->>H: POST /answers（Idempotency-Key）
   H->>E: answer()
-  E->>K: interviewer（必要时追问）
-  E->>K: judge × panel（取中位数）
+  E->>K: turn-analyst ∥ judge × panel（取中位数）
   Note over K: RoundDecision · ScoreSubmitted
+  alt 题目已收尾且后台还在写下一题
+    E->>E: waitForNextQuestion（最多 20s）
+    Note over E: WaitingForQuestion
+  end
   E-->>W: 下一题 / 追问 / 结束
   U->>W: 结束本场
   W->>H: POST /end
@@ -85,6 +88,8 @@ sequenceDiagram
 ## 第二步 · 面试间
 
 开始后**第一题先出，其余题目在后台补齐**——不需要等全部题目生成完。
+
+补齐期间有一件事必须说清楚：**答完当前题不等于面试结束**。如果计划里还欠题、而下一题正在生成，引擎会等你（最多 20 秒，`IFG_NEXT_QUESTION_WAIT_MS`），期间界面显示「正在准备下一题」并推一条 `WaitingForQuestion` 事件。后台出题与作答路径不争同一把锁：题目生成好就**在内存里交接**给正在等待的作答，由它落库。没有这层交接时，两者会互等到超时——真实运行里 6 场有 3 场因此只答了 1 题就收尾。
 
 ```mermaid
 flowchart LR

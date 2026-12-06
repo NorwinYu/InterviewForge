@@ -37,6 +37,7 @@ Agent Host (Hono :8787)
 | **溯源** | `lineage.db`: `calls` `claims` `nodes` `edges` `payloads` | `/lineage/*` | outbox → 投影；SAW/PRODUCED/CITES；引用校验；每条结论可回到原文 |
 | **模型** | `models` | `/models/catalog` `/models/:id/{download,pause,activate}` | 推荐清单；HF→镜像；断点续传；装完自动注册向量目录 |
 | **MCP** | `mcp_servers` | `/mcp/servers*` `/mcp`（服务端） | HTTP + stdio 长连接；工具开关；审批；审计 |
+| **A2A** | `a2a_tasks` | `/.well-known/agent-card.json` `/.well-known/agents*` `/a2a` | 卡片发现；`message/send` / `tasks/get` / `tasks/cancel`；一个 task 一场面试；内部委派共用同一 handler |
 | **作业 / 保留** | `job_runs` `retention_overrides` | `/admin/jobs*` `/settings/retention` | 每日清理 + 收件箱同步 + 审计导出；失败可重试 |
 | **可观测** | `usage` `egress` `audit` | `/usage` `/egress` `/system/storage` `/admin/runtime/info` | 成本/预算；外发记录；运行时探针 |
 | **CLI** | 同一套 DB（attached 或 `--standalone`） | — | `ifg doctor/sessions/verify/export/kb*/asr bench/judge calibrate/lineage gc` |
@@ -45,19 +46,30 @@ Agent Host (Hono :8787)
 
 ```text
 server/
-  api.ts           972 行 · 中间件、错误映射、健康检查、Profile 与 MCP 入口、挂载各路由
-  http.ts         192 行 · 共享依赖：runtime、token 签发、profileOf、sessionDto、readJson
+  api.ts            976 行 · 中间件、错误映射、健康检查、Profile 与 MCP 入口、挂载各路由
+  http.ts           190 行 · 共享依赖：runtime、token 签发、profileOf、sessionDto、readJson
+  events.ts         58 行 · 进程内事件通知：SSE 等待者按会话唤醒
+  a2a.ts            203 行 · A2A 协议对象：agent card、task、JSON-RPC 错误形状
+  a2a-handler.ts    147 行 · 与传输无关的 A2A RPC：message/send、tasks/get、tasks/cancel、委派
+  a2a-client.ts     60 行 · 进程内 A2A 客户端：委派走同一份 handler
+
   routes/
     sessions.ts     791 行 · 开始/作答/提示/暂停/代码/评分/报告/导出
     knowledge.ts    727 行 · 私有库、考点、共享库、评测集、导入、审计、后台重建索引
-    runs.ts     495 行 · run 检查点、重放、SSE
-    providers.ts   334 行 · 供应商、能力路由、TTS/ASR 设置、端口
-    provenance.ts  210 行 · 调用链、引用、谱系图、导出的脱敏 JSON
-    memory.ts      236 行 · 记忆块、事实、反思、复习、简历
+    runs.ts         495 行 · run 检查点、重放、SSE
+    providers.ts    336 行 · 供应商、能力路由、TTS/ASR 设置、端口
+    provenance.ts   210 行 · 调用链、引用、谱系图、导出的脱敏 JSON
+    memory.ts       236 行 · 记忆块、事实、反思、复习、质量与遗忘审计
+    a2a.ts          51 行 · A2A 发现与 RPC 入口
   interview/
     engine.ts        1825 行 · 会话状态机、逐题评分、结束与重评、暂停/继续、代码运行
-    scoring.ts             · 逐题评分的唯一入口（面板、修复、失败标 unavailable）
-    report-builder.ts 92 行 · 报告的唯一组装点（首评与重评共用，签名前先装满派生字段）
+    scoring.ts       275 行 · 逐题评分的唯一入口（面板、修复、失败标 unavailable）
+    run-step.ts      105 行 · agent 步骤：截止、失败分类、取消、单条事件
+    phase.ts         76 行 · 步骤 + 失败策略的声明式执行（abort/degrade/background/when）
+    concurrency.ts   19 行 · 并发的集中声明：出题池、评分面板、作答并行
+    report-builder.ts92 行 · 报告的唯一组装点（首评与重评共用，签名前先装满派生字段）
+  kernel/
+    tool-payload.ts  82 行 · 工具结果的结构化裁剪：保 refs，丢最长的数组
   capabilities/
     kb-topics.ts           · 考点抽取：过滤、归一化、聚类、技术/叙事的形态判定
     kb-topics-store.ts     · 考点的持久化、重建（幂等）、合并建议与撤销
