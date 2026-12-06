@@ -90,6 +90,8 @@ export async function embedBatchAsync(texts: string[]): Promise<Float32Array[]> 
 }
 let localDims = 0
 let localFallbacks = 0
+/** Why the last `IFG_EMBED_CMD` invocation did not produce a vector. Empty when it worked. */
+export let lastEmbedCommandError = ''
 
 /** Point the KB at a local ONNX embedding model directory (bge-m3 compatible). */
 export function activateLocalEmbedding(dir: string) {
@@ -189,8 +191,12 @@ export function embed(text: string, dims = 256): Float32Array {
   // ignored IFG_EMBED_CMD. That is why three embedding tests failed only on CI.
   const command = process.env.IFG_EMBED_CMD
   if (command) {
+    lastEmbedCommandError = ''
     try {
       const out = spawnSync('sh', ['-c', command], { input: text, encoding: 'utf8', timeout: 20_000, maxBuffer: 4 * 1024 * 1024 })
+      if (out.error || out.status !== 0) {
+        lastEmbedCommandError = `spawn ${out.error ? String(out.error.message) : `exited ${out.status}`}: ${String(out.stderr ?? '').slice(0, 120)}`
+      }
       if (!out.error && out.status === 0) {
         const raw = String(out.stdout ?? '').trim()
         let values: number[] = []
@@ -201,6 +207,7 @@ export function embed(text: string, dims = 256): Float32Array {
           values = raw.split(/[\s,]+/).filter(Boolean).map(Number)
         }
         const clean = values.filter((x) => Number.isFinite(x))
+        if (clean.length < 8) lastEmbedCommandError = `parsed ${clean.length} values, need >= 8 (output: ${raw.slice(0, 80)})`
         if (clean.length >= 8) {
           const vec = new Float32Array(clean.length)
           let norm = 0
