@@ -668,10 +668,11 @@ test('JD gaps are scheduled into the review queue', () => {
   p.store.db.prepare("DELETE FROM review_queue WHERE kp_id LIKE 'JD · %'").run()
 })
 
-test('local embedding command overrides the hashing fallback', () => {
+test('local embedding command overrides the hashing fallback', async () => {
   process.env.IFG_EMBED_CMD = "printf '[1,0,0,0,0,0,0,0]'"
+  const kb = await import('../capabilities/kb')
   const vec = embed('任意文本')
-  assert.equal(vec.length, 8)
+  assert.equal(vec.length, 8, `command did not produce a vector: ${kb.lastEmbedCommandError}`)
   assert.equal(vec[0], 1)
   delete process.env.IFG_EMBED_CMD
   const hash = embed('任意文本')
@@ -3139,7 +3140,7 @@ test('search stands the vector leg down while the index fingerprint is stale', a
     p.store.db
       .prepare("INSERT INTO settings(key,value) VALUES('embedding.index',?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
       .run(JSON.stringify({ kind, dims, pooling: null }))
-  process.env.IFG_EMBED_CMD = `touch ${marker}; printf '[0.1,0.2]'`
+  process.env.IFG_EMBED_CMD = `touch ${marker}; printf '[0.1,0.2,0.3,0.4,0.5,0.6,0.7,0.8]'`
   try {
     setFingerprint('onnx')
     kb.searchKb(p.store, query)
