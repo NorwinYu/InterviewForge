@@ -7,15 +7,26 @@ Memory is not "store the chat log": after each session the Memory Curator distil
 | Kind | Table | Semantics |
 | --- | --- | --- |
 | `core` | `memory_blocks` | user/role core blocks; retrieval hits score a fixed 0.75 |
-| `fact` | `facts` | facts with entity and **validity window** (`valid_from` / `valid_to`); retrieval only takes `valid_to IS NULL` |
+| `fact` | `facts` | facts with entity, a **subject key** and a **validity window** (`valid_from` / `valid_to`); retrieval only takes `valid_to IS NULL` |
 | `episode` | `episodes` | session summaries; retrieval takes the latest 40 |
-| `reflection` | `reflections` | review reflections; curator output tagged `curator` |
+| `reflection` | `reflections` | review reflections; curator output tagged `curator`, **weight grows with use** |
 
 Retrieval scoring (`scoreText`):
 
 ```text
 score = 0.55 × text relevance + 0.25 × importance + 0.2 × recency
+recency = exp(−ageDays / halfLife)
 ```
+
+**Half-life depends on the kind**: episode 45 days, fact 180, reflection 90. A two-week-old episode about one session should fade; "the candidate prefers backend" should not fade with it.
+
+**Text relevance** takes the better of two legs: literal matching and an **FTS5 index** (`memory_fts`), segmented the same way as the knowledge base (CJK characters + bigrams). Without the second leg, `"how do you handle cache breakdown"` is one token and almost never matches. The index backfills itself on first search.
+
+**A reflection's weight is earned**: a new one starts at 0.45 and gains 0.1 each time it is actually injected (cap 0.95), recorded by `markReflectionsUsed()`. Otherwise one written reflection stays authoritative forever, including a wrong one.
+
+## Two facts about one subject: side by side, never overwritten
+
+`facts.subject` is a normalised topic key (the curator must emit it; a normalised text fallback covers omissions). When two facts share a subject and disagree, the reader gets **both, newest first**, and decides — overwriting at write time loses the older statement's detail. `valid_to` stays for manual invalidation only.
 
 ## Memory Curator: post-session only, best-effort
 
@@ -25,6 +36,19 @@ score = 0.55 × text relevance + 0.25 × importance + 0.2 × recency
   - fact → `facts`, confidence default **0.7**, source = sessionId;
   - reflection → `reflections`, tags `['curator']`.
 - The same step also runs per-question `updateLearnerModel`, `consolidateSession` (with JD gaps top-2) and a `snapshotLearner` snapshot.
+
+## Forgetting must be explainable
+
+Memory rows only disappear when a session is deleted, and that leaves a trace: `purgeSession` writes each `episode` / `reflection` / `fact` into `memory_evictions` (migration 17) before deleting, and `GET /memory/evictions` answers "which session, when, what".
+
+Without that trail, "why don't I remember this" has three indistinguishable answers: never recorded, deleted with its session, or superseded.
+
+## Maintenance and quality
+
+- `reviewCoreBlocks()`: a core block (always in the prompt) with no valid supporting fact is marked `stale` with a reason. Support is matched on **title tokens** — the body is too loose, because CJK bigrams make two unrelated sentences sharing "candidate" look like support.
+- `promotionCandidates()`: facts at importance ≥ 0.8 that no core block covers.
+- Both are **read-only**: retiring always-on memory is a user decision, not a background job's.
+- `GET /memory/quality`: counts per kind, reflections actually used, mean fact importance, conflicting subjects, stale core blocks.
 
 ## Learner model: BKT-style mastery
 

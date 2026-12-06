@@ -22,8 +22,9 @@ flowchart TB
 
 ## Judge 面板：中位数而非平均
 
-- 面板大小 `clamp(1, 3, config.services.judgePanel)`，默认 1；每名评委是一次独立 run，`temperature: 0`。
+- 面板大小 `clamp(1, 3, config.services.judgePanel)`；**默认按题型**：`project` 与 `coding` 3 席，`fundamentals` 1 席——要点多、证据链长的题，一个评委的判断太不稳。每名评委是一次独立 run，`temperature: 0`，**并行启动**（串行会让 3 席变成 3 倍墙钟）。
 - **某个评委抛错（预算、断流）不沉没整场评分**：取实际回答者的中位数，`panelScored` 记录有效人数。
+- **分歧会触发一次追加采样**：极差 `spread > 15`，或主评委自评 `confidence: 'low'`，就再跑一席（最多 3 席），并记 `judge.disagreement`。这个信号过去算了却丢掉。
 - `median` 四舍五入为整数分；`spread = max − min` 暴露评委分歧，供 UI 与复核参考。
 - 量表版本固定 `backend-p6 v1.4`，prompt 版本 `judge.v1`，写入每条评分的 meta。
 

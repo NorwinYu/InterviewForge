@@ -15,7 +15,7 @@
   </div>
   <div class="layer cap">
     <span class="layer-name">能力层 Capabilities</span>
-    <div class="chips"><span>混合检索 · FTS5 BM25 + 向量 RRF</span><span>本地 ONNX 嵌入 · Sync / Local / Async</span><span>代码沙箱 · seatbelt · 进程组</span><span>语音 TTS/ASR · OCR / 识图</span><span>联网 search/fetch · MCP</span></div>
+    <div class="chips"><span>混合检索 · FTS5 BM25 + 向量 RRF</span><span>本地 ONNX 嵌入 · Sync / Local / Async</span><span>代码沙箱 · seatbelt · 进程组</span><span>语音 TTS/ASR · OCR / 识图</span><span>联网 search/fetch · MCP · A2A</span></div>
   </div>
   <div class="layer store">
     <span class="layer-name">本地存储 · 仅 SQLite + 文件</span>
@@ -51,6 +51,7 @@
 | **溯源** | `lineage.db`: `calls` `claims` `nodes` `edges` `payloads` | `/lineage/*` | outbox → 投影；SAW/PRODUCED/CITES；引用校验；每条结论可回到原文 |
 | **模型** | `models` | `/models/catalog` `/models/:id/{download,pause,activate}` | 推荐清单；HF→镜像；断点续传；装完自动注册向量目录 |
 | **MCP** | `mcp_servers` | `/mcp/servers*` `/mcp` | HTTP + stdio 长连接；工具开关；审批；审计 |
+| **A2A** | `a2a_tasks` | `/.well-known/agent-card.json` `/.well-known/agents*` `/a2a` | 卡片发现；`message/send` / `tasks/get` / `tasks/cancel`；一个 task 一场面试 |
 | **作业 / 保留** | `job_runs` `retention_overrides` | `/admin/jobs*` `/settings/retention` | 每日清理 + 收件箱同步 + 审计导出；失败可重试 |
 | **可观测** | `usage` `egress` `audit` | `/usage` `/egress` `/system/storage` `/admin/runtime/info` | 成本/预算；外发记录；运行时探针 |
 | **CLI** | 同一套 DB（attached 或 `--standalone`） | — | `ifg doctor/sessions/verify/export/kb*/asr bench/judge calibrate/lineage gc` |
@@ -135,6 +136,7 @@ flowchart TB
 | 8 Agent / 15 工具 / 事件溯源 | [Agent Kernel 与会话](/architecture/agent-kernel) |
 | Judge 面板、报告与签名 | [评分与报告](/architecture/scoring) |
 | 语音 / 识图 / 联网 / MCP | [能力层](/architecture/capabilities) |
+| 对外 agent 互操作 | [A2A](/architecture/a2a) |
 | 供应商、路由与降级 | [供应商与路由](/architecture/providers) |
 | 共享集合、ACL 与版本 | [共享库与 ACL](/architecture/shared-kb) |
 | 记忆沉淀、BKT 与间隔复习 | [记忆与复习](/architecture/memory) |
