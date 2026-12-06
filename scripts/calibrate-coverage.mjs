@@ -84,5 +84,17 @@ if (observed.at(-1) < current) {
   console.log('  With the mock provider that is expected (the analyst is deterministic and terse);')
   console.log('  calibrating against mock data would tune the constant to a fake distribution.')
   console.log('  Re-run this after real-provider sessions.')
+} else {
+  // The useful question is not "what is the mean" but "does the threshold sit somewhere stable".
+  // If no observation lands near it, small changes cannot change behaviour — that is a good place
+  // for a constant, and it is worth saying so instead of implying precision.
+  const near = observed.filter((c) => Math.abs(c - current) <= 0.05).length
+  const below = observed.filter((c) => c < current).length
+  const above = observed.filter((c) => c >= current).length
+  console.log(`\nthreshold sits between ${below} round(s) below and ${above} at/above it; ${near} observed within ±0.05`)
+  if (near === 0) {
+    console.log(`no round was ever observed near ${current}: the decision boundary falls in an empty band,`)
+    console.log('so ±0.05 changes would not have altered any decision on this data.')
+  }
 }
 console.log('\nchanging the constant without replaying this is guessing; changing it without new interviews is still guessing.')

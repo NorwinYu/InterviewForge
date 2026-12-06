@@ -24,8 +24,24 @@ const count = Math.max(1, Number(arg('count', 3)))
 const profile = arg('profile', 'lin')
 const dryRun = args.includes('--dry-run')
 
-// Substantive answers: short enough to be cheap, specific enough that a real analyst can find
-// coverage. They are generic on purpose — this measures the threshold, not the candidate.
+// A first attempt answered every question with the same canned text, and the analyst correctly
+// scored it zero: the questions were about ThreadPoolExecutor while the answers were about
+// caching. Coverage measures the answer against *this* question, so the answer has to be on
+// topic — otherwise the run only measures the cap, which is what happened.
+//
+// A good candidate answers with what the question itself says a good answer contains: the
+// reference answer when the generator produced one, otherwise its key points.
+function answerFor(question) {
+  const reference = String(question?.referenceAnswer ?? '').trim()
+  if (reference.length > 40) return reference
+  const points = (question?.keyPoints ?? []).map((k) => String(k.point ?? '').trim()).filter(Boolean)
+  if (points.length) {
+    return points.map((p, i) => `${i + 1}. ${p}：我会先说明它在整条链路里的位置，再给出触发条件、具体做法与取舍，并补上验证方式和回滚方案。`).join('\n')
+  }
+  return ''
+}
+
+// Used only when a question has neither a reference answer nor key points.
 const ANSWERS = [
   '我会先确认触发条件与影响面：看监控里的命中率、回源 QPS 和 P99 延迟，确认是缓存击穿而不是雪崩或穿透。处理上分两层：单飞（singleflight）让同一个 key 只回源一次；逻辑过期让热点 key 在后台异步刷新，前台继续读旧值。最后补上熔断与降级，并给出回滚方案和验证指标。',
   '先对齐目标：这个项目要把订单查询的 P99 从 800ms 降到 200ms。我做了三件事：把 N+1 查询合并成批量查询；给热点数据加两级缓存，并处理缓存与数据库的一致性（先更新库再删缓存，加延迟双删兜底）；把大事务拆小，减少锁持有时间。上线后按 5% 灰度，观察错误率与延迟，异常自动回滚。',
@@ -55,7 +71,7 @@ for (let i = 0; i < count; i += 1) {
     if (!state || state.phase === 'ended') break
     const question = state.questions?.[state.index]
     if (!question) break
-    const text = ANSWERS[answered % ANSWERS.length]
+    const text = answerFor(question) || ANSWERS[answered % ANSWERS.length]
     const result = await p.engine.answer(started.sessionId, { text })
     answered += 1
     if (result.done) break
