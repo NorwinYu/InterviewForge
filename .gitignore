@@ -31,3 +31,6 @@ coverage/
 
 # 本地个人数据黑名单（只在本机生效，绝不入库）
 .privacy-denylist
+
+# 从用户 JD 图谱派生的私人语料，绝不入库
+**/fundamentals-corpus.mjs

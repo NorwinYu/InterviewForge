@@ -16,7 +16,18 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { CORPUS, GAP_TOPICS, JD_MAP, TOPIC_POOL } from './fundamentals-corpus.mjs'
+// 语料（话题、答案、JD 覆盖映射）是从用户的 JD 图谱派生的私人材料，**不进仓库**。
+// 默认从题库目录加载，可用 --corpus 指定。
+const corpusPath = (() => {
+  const i = process.argv.indexOf('--corpus')
+  if (i >= 0 && process.argv[i + 1]) return path.resolve(process.argv[i + 1])
+  return path.join(os.homedir(), 'Desktop', 'ifg-bank', 'corpus.mjs')
+})()
+if (!fs.existsSync(corpusPath)) {
+  console.error(`corpus not found: ${corpusPath}\npass --corpus <path> (it is user data, kept outside the repo)`)
+  process.exit(1)
+}
+const { CORPUS, GAP_TOPICS, JD_MAP, TOPIC_POOL } = await import(`file://${corpusPath}`)
 
 const args = process.argv.slice(2)
 const arg = (name, fallback) => {
