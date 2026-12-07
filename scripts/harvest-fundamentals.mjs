@@ -27,7 +27,7 @@ if (!fs.existsSync(corpusPath)) {
   console.error(`corpus not found: ${corpusPath}\npass --corpus <path> (it is user data, kept outside the repo)`)
   process.exit(1)
 }
-const { CORPUS, GAP_TOPICS, JD_MAP, TOPIC_POOL } = await import(`file://${corpusPath}`)
+const { CORPUS, GAP_TOPICS, COVERAGE_MAP, TOPIC_POOL } = await import(`file://${corpusPath}`)
 
 const args = process.argv.slice(2)
 const arg = (name, fallback) => {
@@ -264,8 +264,8 @@ const byTopicNorm = new Map()
 for (const [t, items] of byTopic) byTopicNorm.set(normTopic(t), (byTopicNorm.get(normTopic(t)) ?? 0) + items.length)
 let jdTotal = 0
 let jdCovered = 0
-const cover = ['', '## JD 覆盖率', '', '| JD 条目 | 对应话题 | 题数 |', '| --- | --- | --- |']
-for (const [section, items] of Object.entries(JD_MAP)) {
+const cover = ['', '## 话题覆盖', '', '| JD 条目 | 对应话题 | 题数 |', '| --- | --- | --- |']
+for (const [section, items] of Object.entries(COVERAGE_MAP)) {
   cover.push(`| **${section}** | | |`)
   for (const [item, topic] of Object.entries(items)) {
     jdTotal += 1
