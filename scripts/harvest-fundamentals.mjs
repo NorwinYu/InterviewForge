@@ -16,7 +16,7 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { CORPUS, TOPIC_POOL } from './fundamentals-corpus.mjs'
+import { CORPUS, GAP_TOPICS, JD_MAP, TOPIC_POOL } from './fundamentals-corpus.mjs'
 
 const args = process.argv.slice(2)
 const arg = (name, fallback) => {
@@ -30,11 +30,14 @@ const profileId = arg('profile', 'p_mwww61hh91j3ne')
 const dryRun = args.includes('--dry-run')
 // mix：默认展开到要点；corpus：只用话题语料（覆盖率低，专门用来压追问路径）。
 const mode = arg('mode', 'mix')
+// --topics gaps：只跑 JD 覆盖缺口的 15 个话题；也可以用 | 分隔指定任意话题。
+const poolArg = arg('topics', '')
+const pool = poolArg === 'gaps' ? GAP_TOPICS : poolArg ? poolArg.split('|').map((t) => t.trim()).filter(Boolean) : TOPIC_POOL
 
 // --rebuild-only：中途也能把已有 JSONL 聚合成题库，不必等跑完。
 const rebuildOnly = args.includes('--rebuild-only')
 if (dryRun) {
-  console.log(`would run ${count} x ${perSession} fundamentals on ${TOPIC_POOL.length} topics → ${outDir}`)
+  console.log(`would run ${count} x ${perSession} fundamentals on ${pool.length} topics → ${outDir}`)
   process.exit(0)
 }
 
@@ -77,7 +80,7 @@ const p = rebuildOnly ? null : rt.get(profileId)
 /** 每场取 perSession 个话题，按轮转切片，保证 100 场下来每个话题都被覆盖多次。 */
 function topicsFor(round) {
   const picked = []
-  for (let i = 0; i < perSession; i += 1) picked.push(TOPIC_POOL[(round * perSession + i) % TOPIC_POOL.length])
+  for (let i = 0; i < perSession; i += 1) picked.push(pool[(round * perSession + i) % pool.length])
   return [...new Set(picked)]
 }
 
@@ -88,8 +91,15 @@ function topicsFor(round) {
  * 「泛泛而谈」在评分上是真的不够。展开到要点之后，回答仍然是我自己的话，但对着题目
  * 问的东西说，覆盖率能过线。
  */
+/**
+ * 引擎会把话题在「（」或「：」处截断（`Context 组装与压缩（摘要…）` 落库成 `Context 组装与压缩`），
+ * 所以查语料必须先归一化，否则带括号的话题永远命中不到，只能走兜底答案。
+ */
+const normTopic = (t) => String(t ?? '').split(/[（(：:]/)[0].trim()
+const CORPUS_BY_NORM = new Map(Object.entries(CORPUS).map(([k, v]) => [normTopic(k), v]))
+
 function answerFor(topic, question, mode) {
-  const base = CORPUS[topic] ?? `${topic}：我会先讲清机制与边界，再给实现与取舍，最后给验证方式。`
+  const base = CORPUS_BY_NORM.get(normTopic(topic)) ?? CORPUS[topic] ?? `${topic}：我会先讲清机制与边界，再给实现与取舍，最后给验证方式。`
   if (mode === 'corpus') return base
   const points = (question?.keyPoints ?? []).map((k) => String(k.point ?? '').trim()).filter(Boolean)
   if (!points.length) return base
@@ -238,6 +248,24 @@ for (const [topic, items] of byTopic) {
     md.push(`<sub>评分 ${it.score ?? '—'} · 覆盖度 ${it.coverage ?? '—'} · 难度 ${it.difficulty ?? '—'}</sub>`, '')
   }
 }
+/* 覆盖率：JD 图谱的每个条目对应到哪些话题、各有几题。 */
+const byTopicNorm = new Map()
+for (const [t, items] of byTopic) byTopicNorm.set(normTopic(t), (byTopicNorm.get(normTopic(t)) ?? 0) + items.length)
+let jdTotal = 0
+let jdCovered = 0
+const cover = ['', '## JD 覆盖率', '', '| JD 条目 | 对应话题 | 题数 |', '| --- | --- | --- |']
+for (const [section, items] of Object.entries(JD_MAP)) {
+  cover.push(`| **${section}** | | |`)
+  for (const [item, topic] of Object.entries(items)) {
+    jdTotal += 1
+    const n = byTopicNorm.get(normTopic(topic)) ?? 0
+    if (n > 0) jdCovered += 1
+    cover.push(`| ${item} | ${topic} | ${n > 0 ? n : '—'} |`)
+  }
+}
+cover.push('', `**覆盖 ${jdCovered}/${jdTotal} = ${Math.round((jdCovered / jdTotal) * 100)}%**`, '')
+md.push(...cover)
+
 fs.writeFileSync(bankPath, md.join('\n'))
 console.log(`\n题库：${bankPath}（${seen.size} 道去重题）\n原始记录：${qaPath}（${rows.length} 行）`)
 process.exit(0)
