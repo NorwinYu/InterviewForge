@@ -200,7 +200,20 @@ for (const r of rows) {
   byTopic.get(r.topic).push(r)
 }
 const seen = new Set()
-const md = ['# AI Agent 八股题库', '', `> 由 ${new Set(rows.map((r) => r.sessionId)).size} 场模拟面试生成 · 共 ${rows.length} 题 · ${byTopic.size} 个话题`, '']
+const scores = rows.map((r) => r.score).filter((n) => typeof n === 'number')
+const covered = rows.map((r) => r.coverage).filter((n) => typeof n === 'number')
+const median = (xs) => (xs.length ? [...xs].sort((a, b) => a - b)[Math.floor(xs.length / 2)] : null)
+const md = [
+  '# AI Agent 八股题库',
+  '',
+  `> ${new Set(rows.map((r) => r.sessionId)).size} 场模拟面试 · ${rows.length} 题 · ${byTopic.size} 个话题 · 难度 4`,
+  `> 评分中位 ${median(scores) ?? '—'} · 覆盖度中位 ${median(covered)?.toFixed(2) ?? '—'} · 话题来源：Agent 岗位 JD 知识图谱`,
+  '',
+  '## 目录',
+  '',
+  ...[...byTopic.keys()].map((t) => `- [${t}](#${t.replace(/[^\p{L}\p{N}]+/gu, '-').toLowerCase()})`),
+  '',
+]
 for (const [topic, items] of byTopic) {
   md.push(`## ${topic}`, '')
   for (const it of items) {
@@ -209,7 +222,8 @@ for (const [topic, items] of byTopic) {
     if (seen.has(dedupKey)) continue
     seen.add(dedupKey)
     md.push(`### ${q}`, '')
-    md.push(`**我的回答**：${it.answer}`, '')
+    const clean = String(it.answer).replace(/——具体我会这样做：把它落成可断言的机制，给出触发条件与边界，再用一次失败注入验证它确实生效。/g, '')
+    md.push(`**我的回答**：${clean}`, '')
     // 要点是评分依据，也是复习时最该背下来的东西。
     const points = it.keyPoints ?? []
     if (points.length) {
