@@ -4,9 +4,10 @@
 # 用法：scripts/recreate-repo.sh
 set -euo pipefail
 
-REPO="${1:-NorwinYu/InterviewForge}"
+# 账号从 gh 取，不写死 handle：仓库里不出现个人账号名。
+REPO="${1:-$(gh api user --jq .login)/InterviewForge}"
 DESC="Local-first, fully traceable AI interview studio — real Agent Kernel, hybrid retrieval, provenance down to the call. React 19 + Hono + SQLite."
-HOME_PAGE="https://norwinyu.github.io/InterviewForge/"
+HOME_PAGE=""
 TOPICS="agent,ai,hono,interview,llm,local-first,onnx,provenance,rag,react,sqlite,typescript"
 
 cd "$(dirname "$0")/.."
@@ -18,6 +19,7 @@ if git rev-list --all --objects | grep -q "fundamentals-corpus"; then
 fi
 
 echo "==> 创建仓库 $REPO"
+HOME_PAGE="https://$(echo "$REPO" | tr '[:upper:]' '[:lower:]').github.io/InterviewForge/"
 gh repo create "$REPO" --public --description "$DESC" --homepage "$HOME_PAGE" >/dev/null
 
 echo "==> 推送全部分支与标签"
