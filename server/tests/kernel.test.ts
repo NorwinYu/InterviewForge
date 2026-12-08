@@ -3415,3 +3415,28 @@ test('the curator gets a digest, not the whole report', async () => {
   assert.equal(task.report.questions[0].hitCount, 1)
   assert.equal(task.report.progress.planned, 5)
 })
+
+test('hybrid fusion: lexical leads, vector rescues when there is no lexical hit', async () => {
+  const { fuseHybrid } = await import('../capabilities/kb')
+  const id = (x: any) => x.id
+  // 词法命中的名次要压过向量相似：RRF 的 top-1 贡献是 w/(k+0)，k=20 时词法 0.03 > 向量 0.02。
+  const both = fuseHybrid(
+    [
+      { id: 'lex', bm25: 2, vector: 0.1, score: 0 },
+      { id: 'vec', bm25: 0, vector: 0.9, score: 0 },
+    ],
+    2,
+    id,
+  )
+  assert.equal(both[0].id, 'lex')
+  // 没有词法命中时（改写问法），向量腿必须能独自把结果排出来——这是它不可替代的地方。
+  const onlyVec = fuseHybrid(
+    [
+      { id: 'weak', bm25: 0, vector: 0.2, score: 0 },
+      { id: 'strong', bm25: 0, vector: 0.9, score: 0 },
+    ],
+    2,
+    id,
+  )
+  assert.equal(onlyVec[0].id, 'strong')
+})
