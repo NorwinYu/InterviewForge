@@ -3361,3 +3361,57 @@ test('coverage falls back to per-point hits when the model gives none', async ()
   const fallback = v.normalizeAnalystOutput({ hits: [{ verdict: 'hit' }, { verdict: 'hit' }], action: 'next' }, { keyPoints: points }, 0)
   assert.equal(fallback.coverage, 0.5)
 })
+
+test('the judge panel defaults to one seat and escalates with a different question', async () => {
+  const sc = await import('../interview/scoring')
+  // 三个完全相同的 prompt + temperature 0 = 三倍的钱换同一个分数。
+  assert.deepEqual(sc.JUDGE_DEFAULT_PANEL, { coding: 1, project: 1, fundamentals: 1 })
+
+  const task = { question: { id: 'q1', stem: '说明 AOF 重写', keyPoints: [] }, answer: '略', rubric: { version: 'v1' } }
+  const verdict = {
+    score: 62,
+    confidence: 'low',
+    keyPoints: [
+      { point: '机制', verdict: 'hit', evidence: '原文一' },
+      { point: '取舍', verdict: 'partial', evidence: '' },
+      { point: '验证', verdict: 'miss', evidence: '' },
+    ],
+  }
+  const verify = sc.verifyTaskFor(task, verdict)
+  assert.equal(verify.mode, 'verify', 'the escalation must change the question, not just repeat it')
+  assert.deepEqual(verify.focus.map((f: any) => f.point), ['取舍', '验证'], 'only the weak points are re-judged')
+  assert.equal(verify.previous.score, 62)
+  assert.equal(verify.previous.confidence, 'low')
+  // 原任务不被污染：同一份 judgeTask 还要用于记录与面板。
+  assert.equal((task as any).mode, undefined)
+})
+
+test('the curator gets a digest, not the whole report', async () => {
+  const { curatorTask } = await import('../interview/engine')
+  const report = {
+    score: 68,
+    verdict: '基本通过',
+    summary: '答到了 AOF 重写的 fork 与 COW，但没讲清 rewrite_buf。',
+    strengths: ['能说清 fork 与 COW'],
+    improvements: ['补 rewrite_buf 的增量回放'],
+    progress: { planned: 5, scored: 5 },
+    questions: Array.from({ length: 3 }, (_, i) => ({
+      topic: `话题 ${i}`,
+      type: 'fundamentals',
+      score: 60 + i * 5,
+      keyPoints: [
+        { point: '答到的要点：'.padEnd(300, '细'), verdict: 'hit' },
+        { point: `没答到的要点 ${i}：`.padEnd(300, '细'), verdict: 'miss' },
+      ],
+    })),
+  }
+  const task = curatorTask(report, 's_1')
+  const size = JSON.stringify(task).length
+  // 原报告里每条证据都是几行原文；投影后只留主题、分数与未命中的要点。
+  assert.ok(size < 3000, `digest too large: ${size}`)
+  assert.equal(task.report.questions.length, 3)
+  assert.equal(task.report.questions[0].missed.length, 1)
+  assert.ok(task.report.questions[0].missed[0].startsWith('没答到的要点'))
+  assert.equal(task.report.questions[0].hitCount, 1)
+  assert.equal(task.report.progress.planned, 5)
+})

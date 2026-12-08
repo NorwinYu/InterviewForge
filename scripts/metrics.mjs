@@ -108,6 +108,15 @@ const CATALOG = [
     source: 'usage',
   },
   {
+    id: 'llm.cache.ceiling',
+    group: 'llm',
+    name: '可缓存前缀占比（命中率的结构参照）',
+    unit: '%',
+    formula: 'sum(可缓存前缀层 token) / sum(全部输入层 token)，取自 context.assembled',
+    source: 'events:context.assembled',
+    note: '追加式上下文也会命中，所以实际命中可以高于该值；实际明显低于它才说明前缀不稳定',
+  },
+  {
     id: 'llm.repair_rate',
     group: 'llm',
     name: '输出修复率',
@@ -339,6 +348,36 @@ function collect() {
   const cache = one(`SELECT SUM(cache_hit) h, SUM(cache_miss) m FROM usage WHERE 1=1${w('at')}`)
   values['llm.cache_hit_ratio'] = cache.h + cache.m ? round((cache.h / (cache.h + cache.m)) * 100, 1) : null
   const judgeRuns = one(`SELECT COUNT(*) n FROM runs WHERE agent='judge'${w('started_at')}`).n
+  {
+    const assembled = all(`SELECT payload FROM events WHERE type='context.assembled'${w('at')}`)
+    let prefix = 0
+    let total = 0
+    const perAgent = new Map()
+    for (const row of assembled) {
+      let p
+      try {
+        p = JSON.parse(row.payload)
+      } catch {
+        continue
+      }
+      const pfx = (p.layers ?? [])
+        .filter((l) => ['L0+L1', 'L2m memory', 'L2m resume'].includes(l.name))
+        .reduce((n, l) => n + (l.tokens ?? 0), 0)
+      const sum = p.tokens ?? (p.layers ?? []).reduce((n, l) => n + (l.tokens ?? 0), 0)
+      if (!sum) continue
+      prefix += pfx
+      total += sum
+      const e = perAgent.get(p.agent) ?? { prefix: 0, total: 0 }
+      e.prefix += pfx
+      e.total += sum
+      perAgent.set(p.agent, e)
+    }
+    // 命中率的上限就是「可缓存前缀占输入的比例」：剩下的部分每次调用都不一样，缓存无从命中。
+    values['llm.cache.ceiling'] = total ? round((prefix / total) * 100, 1) : null
+    values['llm.cache.by_agent'] = [...perAgent.entries()]
+      .filter(([, e]) => e.total > 0)
+      .map(([agent, e]) => `${agent} ${(100 * e.prefix / e.total).toFixed(0)}%`)
+  }
   values['llm.repair_rate'] = judgeRuns ? round((one(`SELECT COUNT(*) n FROM events WHERE type='judge.repaired'${w('at')}`).n / judgeRuns) * 100, 1) : null
   // TTFT / 吞吐：每条 run 的第一条与最后一条 text.delta
   const deltas = all(`SELECT run_id, MIN(at) first_at, MAX(at) last_at, COUNT(*) n FROM events

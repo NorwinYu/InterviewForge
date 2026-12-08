@@ -15,6 +15,28 @@ import { runStep, runSteps } from './run-step'
 import { CONCURRENCY } from './concurrency'
 import { envNum } from '../config'
 
+/**
+ * 面板的 N 个席位发的是同一个 prompt，而 judge 的 temperature 是 0——它们必然给出同一个分数，
+ * 只是付 N 倍的钱（实测 judge 命中率 22%，因为并行发起连缓存都共享不到）。默认 1 席，分歧由
+ * 「针对弱项的复核」处理：换一个问法才有独立信息。services.judgePanel 仍可显式指定。
+ */
+export const JUDGE_DEFAULT_PANEL: Record<string, number> = { coding: 1, project: 1, fundamentals: 1 }
+
+/** 复核任务：只把被判 partial/miss 的要点拎出来重判，并要求给出原文证据。 */
+export function verifyTaskFor(task: Record<string, unknown>, verdict: unknown) {
+  const keyPoints = (verdict as any)?.keyPoints
+  const focus = (Array.isArray(keyPoints) ? keyPoints : [])
+    .filter((k: any) => String(k?.verdict ?? '').toLowerCase() !== 'hit')
+    .map((k: any) => ({ point: k?.point, verdict: k?.verdict, evidence: k?.evidence }))
+    .slice(0, 6)
+  return {
+    ...task,
+    mode: 'verify' as const,
+    focus,
+    previous: { score: Number((verdict as any)?.score ?? 0), confidence: String((verdict as any)?.confidence ?? '').toLowerCase() },
+  }
+}
+
 export function medianScore(values: number[]) {
   const sorted = [...values].sort((a, b) => a - b)
   const mid = Math.floor(sorted.length / 2)
@@ -37,7 +59,7 @@ export async function judgeQuestion(deps: JudgeDeps, sessionId: string, state: S
     // answers carry more judgement (design trade-offs, code quality), so they get a panel by
     // default; fundamentals stay at one sample to keep scoring affordable. An explicit
     // services.judgePanel always wins.
-    const DEFAULT_PANEL: Record<string, number> = { coding: 3, project: 3, fundamentals: 1 }
+    const DEFAULT_PANEL = JUDGE_DEFAULT_PANEL
     const configured = Number(state.config.services?.judgePanel)
     const panelSize = CONCURRENCY.judgePanel(configured, DEFAULT_PANEL[q.type] ?? 1)
     const judgeTask = {
@@ -123,10 +145,13 @@ export async function judgeQuestion(deps: JudgeDeps, sessionId: string, state: S
       const disagree = Boolean(panel && panel.spread > 15)
       const unsure = selfConfidence === 'low'
       if ((disagree || unsure) && (panel?.scores.length ?? 1) < 3) {
+        // 复核要换问法：把被判 partial/miss 的要点单独拎出来重判，并要求给出原文证据。
+        // 重发同一个 prompt 只是再掷一次骰子，temperature=0 时连骰子都不动。
+        const verifyTask = verifyTaskFor(judgeTask as Record<string, unknown>, result.json)
         const extra = await runStep({ kernel: deps.kernel, store: deps.store }, sessionId, state, {
           agent: 'judge',
-          task: judgeTask,
-          taskLabel: '逐题评分（分歧复核）',
+          task: verifyTask,
+          taskLabel: '逐题评分（针对弱项复核）',
           answer,
           timeoutMs: Math.max(30_000, envNum('IFG_JUDGE_TIMEOUT_MS', 180_000)),
           code: 'judge_escalation_failed',

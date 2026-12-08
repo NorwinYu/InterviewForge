@@ -1643,7 +1643,7 @@ export class InterviewEngine {
         run: async () => {
           const curator = await runStep({ kernel: this.kernel, store: this.store }, sessionId, state, {
             agent: 'memory-curator',
-            task: { report, sessionId },
+            task: curatorTask(report, sessionId),
             taskLabel: '记忆沉淀',
             timeoutMs: Math.max(20_000, envNum('IFG_CURATOR_TIMEOUT_MS', 90_000)),
             code: 'curator_failed',
@@ -1848,3 +1848,41 @@ export class InterviewEngine {
     return JSON.parse(this.store.getSession(sessionId)!.state)
   }
 }
+
+/**
+ * 记忆管理的输入只保留「这场面试发生了什么」，不保留原文。
+ *
+ * 整份报告（题目原文、作答原文、逐条证据）平均 12k token，而 curator 只做三件事：写一条
+ * episode、提炼几条 fact、给一条 reflection。原文对它没有增量，却让这个 agent 成为全系统
+ * 输入最大、缓存命中最低（6%）的一个。
+ */
+export function curatorTask(report: any, sessionId: string) {
+  const clip = (text: unknown, n: number) => {
+    const t = String(text ?? '').replace(/\s+/g, ' ').trim()
+    return t.length > n ? `${t.slice(0, n)}…` : t
+  }
+  const questions = Array.isArray(report?.questions) ? report.questions.slice(0, 12) : []
+  return {
+    sessionId,
+    report: {
+      score: report?.score,
+      verdict: clip(report?.verdict, 120),
+      summary: clip(report?.summary, 600),
+      strengths: (report?.strengths ?? []).slice(0, 3).map((x: string) => clip(x, 120)),
+      improvements: (report?.improvements ?? []).slice(0, 3).map((x: string) => clip(x, 120)),
+      progress: report?.progress,
+      questions: questions.map((q: any) => ({
+        topic: clip(q?.topic, 40),
+        type: q?.type,
+        score: q?.score,
+        // 只有「没答到的点」对记忆有价值：答到的点已经在经历了，重复记没有增量。
+        missed: (q?.keyPoints ?? [])
+          .filter((k: any) => String(k?.verdict ?? '').toLowerCase() !== 'hit')
+          .map((k: any) => clip(k?.point, 70))
+          .slice(0, 5),
+        hitCount: (q?.keyPoints ?? []).filter((k: any) => k?.verdict === 'hit').length,
+      })),
+    },
+  }
+}
+

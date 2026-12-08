@@ -455,7 +455,7 @@ ifg lineage gc --days 30
 | `scripts/calibrate-coverage.mjs` | 回放轮次阈值，报告「阈值是否落在空带」 |
 | `scripts/harvest-fundamentals.mjs --count N` | 按 JD 话题批量跑八股面试，产出题库；`--rebuild-only` 中途重建 |
 
-`pnpm verify`：15 道门禁全绿（后端测试 319 项、前端单测 29 项、eval 30/30、构建通过）
+`pnpm verify`：15 道门禁全绿（后端测试 321 项、前端单测 29 项、eval 30/30、构建通过）
 - `pnpm e2e`：10 项浏览器检查
 - 真实 DeepSeek 会话：题干、评分（88 分）、维度与改进建议均来自模型；调用链 17 次，单次 0.6–3.6s
 - 报告哈希与 HMAC 校验：`VALID`

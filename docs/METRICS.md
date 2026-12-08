@@ -34,6 +34,7 @@ pnpm metrics:check              # 校验本文件的指标清单与脚本一致
 | `llm.latency.p95` | 端到端延迟 p95 | s | p95(run.ended_at − run.started_at) | runs | — |
 | `llm.error_rate` | 调用失败率 | % | status≠finished 的 run / 全部 run | runs | ≤ 2% |
 | `llm.cache_hit_ratio` | 前缀缓存命中率 | % | cache_hit / (cache_hit + cache_miss) | usage | — |
+| `llm.cache.ceiling` | 可缓存前缀占比（命中率的结构参照） | % | sum(可缓存前缀层 token) / sum(全部输入层 token)，取自 context.assembled | events:context.assembled | — |
 | `llm.repair_rate` | 输出修复率 | % | judge.repaired 事件数 / judge 运行数 | events + runs | ≤ 10% |
 
 ## 2. 检索 / RAG
