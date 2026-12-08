@@ -8,6 +8,8 @@ import http from 'node:http'
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ifg-kernel-test-'))
 process.env.IFG_DATA_DIR = dir
 process.env.IFG_MOCK = '1'
+// 计划有截止时间；测试里的 stub gateway 有时不回应，留短一点免得整个文件被拖住。
+process.env.IFG_PLAN_DEADLINE_MS = '800'
 process.env.IFG_SEED_DEMO = '1'
 process.env.IFG_PORT = '0'
 // Ending an interview waits for a pending question; in tests that must be short, or a session
@@ -831,9 +833,10 @@ test('turn analyst output is validated and normalized', () => {
 test('memory curator output is validated and normalized', () => {
   assert.ok(validateCuratorOutput({ facts: [{ confidence: 3 }], importance: 2 }).length >= 2)
   const out = normalizeCuratorOutput({ facts: [{ text: '事实', confidence: 3 }, { nope: true }], importance: 2 })
-  assert.equal(out.importance, 1)
+  // 越界值按百分数解读：模型实测给的是 85 / 90 这类百分数，clamp 成 1 会让所有记忆一样重要。
+  assert.equal(out.importance, 0.02)
   assert.equal(out.facts.length, 1)
-  assert.equal(out.facts[0].confidence, 1)
+  assert.equal(out.facts[0].confidence, 0.03)
 })
 
 test('agent validation failures are counted per session', () => {
@@ -3321,4 +3324,25 @@ test('an embed command that ignores stdin still yields its vector (EPIPE is not 
     if (prev === undefined) delete process.env.IFG_EMBED_CMD
     else process.env.IFG_EMBED_CMD = prev
   }
+})
+
+test('analyst and curator outputs are normalised, not discarded, when the model varies the format', async () => {
+  const v = await import('../interview/validate')
+  // 同一件事模型有十几种说法；只有 next/followup 两个字面值会丢掉整段可用判断。
+  for (const word of ['probe', 'follow_up', 'redirect', 'advance', 'next_question', 'PASS']) {
+    assert.ok(v.coerceAction(word), `${word} must be understood`)
+  }
+  const analyst = v.normalizeAnalystOutput(
+    { coverage: 45, hits: [{ point: 'a', verdict: 'hit' }], action: 'probe', direction: '继续追问' },
+    { keyPoints: [{ point: 'a' }] },
+    0,
+    { coverageNext: 0.62, maxFollowUps: 2 },
+  )
+  assert.equal(analyst.coverage, 0.45, 'percent coverage is rescaled, not replaced by the 0.3 default')
+  assert.equal(analyst.action, 'followup')
+  assert.equal((analyst as any).direction, '继续追问', 'the model direction survives normalisation')
+
+  const curator = v.normalizeCuratorOutput({ episode: 'x', importance: 85, facts: [{ text: 'f', confidence: 90 }] })
+  assert.equal((curator as any).importance, 0.85)
+  assert.equal((curator as any).facts[0].confidence, 0.9)
 })

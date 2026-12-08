@@ -534,7 +534,9 @@ export class InterviewEngine {
     // topics were chosen by hand, so that case skips it entirely; otherwise it gets a deadline
     // and the deterministic plan below takes over.
     const curated = Boolean(config.focusKps?.length)
-    const planDeadlineMs = Math.max(4_000, envNum('IFG_PLAN_DEADLINE_MS', 12_000))
+    // 实测 planner 成功运行 p50 13.0s / p90 16.8s，原来的 12s 截止会把一半以上的计划杀掉，
+    // 然后静默回落到确定性计划——看起来像「planner 没用」，实际是被自己的截止时间砍掉的。
+    const planDeadlineMs = Math.max(4_000, envNum('IFG_PLAN_DEADLINE_MS', 20_000))
     let planResult: { json?: unknown } = { json: null }
     if (curated) {
       this.store.appendEvent({ sessionId, audience: 'debug', type: 'PlanSkipped', data: { reason: 'focusKps 已指定考点' } })
@@ -1615,7 +1617,10 @@ export class InterviewEngine {
     // Memory curation is best-effort: the report is already saved, and a curator outage must
     // not leave the session stuck in `consolidating` with no way to reach `ended`. The steps and
     // what happens when each fails are declared here instead of being implied by nesting.
-    const phase = await runPhase('consolidate', [
+    // 第一步的产出在运行期就要被后面的步骤使用，所以先放在局部变量里——不能引用正在被
+    // await 的 `phase`：那会让 `const phase` 在初始化前被读，抛 TDZ（实测 107 次静默失败）。
+    let curatorOutput: Record<string, unknown> = {}
+    const phase = await runPhase<unknown>('consolidate', [
       {
         name: 'curator',
         policy: 'background',
@@ -1630,7 +1635,8 @@ export class InterviewEngine {
           if (!curator.ok) throw new Error(curator.message)
           const curatorRaw = (curator.json ?? {}) as any
           this.noteValidation(sessionId, 'memory-curator', validateCuratorOutput(curatorRaw))
-          return normalizeCuratorOutput(curatorRaw)
+          curatorOutput = normalizeCuratorOutput(curatorRaw) as Record<string, unknown>
+          return curatorOutput
         },
       },
       {
@@ -1654,7 +1660,7 @@ export class InterviewEngine {
         name: 'memory-writes',
         policy: 'degrade',
         run: () => {
-          const cu = (phase.values.curator ?? {}) as any
+          const cu = curatorOutput as any
           if (cu.episode) {
             this.store.db
               .prepare('INSERT INTO episodes(id,session_id,summary,importance,created_at) VALUES (?,?,?,?,?)')

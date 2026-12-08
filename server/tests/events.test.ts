@@ -14,6 +14,8 @@ import path from 'node:path'
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ifg-events-'))
 process.env.IFG_DATA_DIR = dir
 process.env.IFG_MOCK = '1'
+// 计划有截止时间；测试里的 stub gateway 有时不回应，留短一点免得整个文件被拖住。
+process.env.IFG_PLAN_DEADLINE_MS = '800'
 process.env.IFG_SEED_DEMO = '1'
 
 const { Runtime } = await import('../runtime')

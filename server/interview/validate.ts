@@ -281,7 +281,9 @@ export function validateAnalystOutput(raw: any): string[] {
   if (!raw || typeof raw !== 'object') return ['analysis is not an object']
   const coverage = Number(raw.coverage)
   if (!Number.isFinite(coverage) || coverage < 0 || coverage > 1) issues.push('coverage out of range')
-  if (!['next', 'followup'].includes(raw.action)) issues.push('invalid action')
+  // 同一件事模型有十几种说法（probe / follow_up / redirect / advance / next_question），
+  // 只认两个字面值会把可用的分析整段丢掉。
+  if (!coerceAction(raw.action)) issues.push('invalid action')
   if (!Array.isArray(raw.hits)) issues.push('hits must be an array')
   if (raw.summary !== undefined && typeof raw.summary !== 'string') issues.push('summary must be a string')
   return issues
@@ -301,7 +303,7 @@ export function coerceAction(value: unknown): 'next' | 'followup' | undefined {
   ) {
     return 'followup'
   }
-  if (['next', 'nextquestion', 'advance', 'moveon', 'continue', 'done', 'close', 'finish', 'proceed', '下一题', '继续'].includes(v)) {
+  if (['next', 'nextquestion', 'advance', 'moveon', 'continue', 'done', 'close', 'finish', 'proceed', 'pass', 'ok', '下一题', '继续'].includes(v)) {
     return 'next'
   }
   return undefined
@@ -314,19 +316,22 @@ export function normalizeAnalystOutput(
   policy: { coverageNext: number; maxFollowUps: number } = { coverageNext: 0.62, maxFollowUps: 2 },
 ) {
   const issues = validateAnalystOutput(raw)
-  if (!issues.length) return raw
   const action = coerceAction(raw?.action)
-  const coverage = Number(raw?.coverage)
+  // 模型经常给百分数（45 表示 45%）。折回 0..1，而不是因为「超范围」把整段判断丢掉。
+  const rawCoverage = Number(raw?.coverage)
+  const coverage = Number.isFinite(rawCoverage) && rawCoverage > 1 && rawCoverage <= 100 ? rawCoverage / 100 : rawCoverage
+  // 没有校验问题时只把动作归一化：不返回 raw 会把 'follow_up' 原样透出，下游拿不到规范值。
+  if (!issues.length) return action ? { ...raw, action } : raw
   const hitsOk = Array.isArray(raw?.hits)
   // A wrong action word alone is not a reason to discard the analysis.
   if (action && hitsOk && Number.isFinite(coverage) && coverage >= 0 && coverage <= 1) {
-    return { ...raw, action, issues }
+    return { ...raw, action, coverage, issues }
   }
   // No usable action word at all. The coverage estimate is still the model's judgement of how
   // much the answer covered, so derive the step from it instead of defaulting to a follow-up:
   // a strong answer used to get two extra "补充失败路径" rounds it did not need.
   if (hitsOk && Number.isFinite(coverage) && coverage >= 0 && coverage <= 1) {
-    return { ...raw, action: coverage >= policy.coverageNext ? 'next' : followUps < policy.maxFollowUps ? 'followup' : 'next', issues }
+    return { ...raw, coverage, action: coverage >= policy.coverageNext ? 'next' : followUps < policy.maxFollowUps ? 'followup' : 'next', issues }
   }
   return {
     coverage: 0.3,
@@ -362,19 +367,27 @@ export function validateCuratorOutput(raw: any): string[] {
   return issues
 }
 
+/** 0..1 是契约；模型常给 0..100。折算而不是丢弃。 */
+export function toUnit(value: unknown, fallback: number): number {
+  const n = Number(value)
+  if (!Number.isFinite(n)) return fallback
+  const scaled = n > 1 && n <= 100 ? n / 100 : n
+  return Math.max(0, Math.min(1, scaled))
+}
+
 export function normalizeCuratorOutput(raw: any) {
   const issues = validateCuratorOutput(raw)
   if (!issues.length) return raw
   return {
     episode: typeof raw?.episode === 'string' ? raw.episode : undefined,
-    importance: Math.max(0, Math.min(1, Number(raw?.importance ?? 0.6))),
+    importance: toUnit(raw?.importance, 0.6),
     reflection: typeof raw?.reflection === 'string' ? raw.reflection : undefined,
     facts: Array.isArray(raw?.facts)
       ? raw.facts
           .filter((f: any) => f && typeof f.text === 'string')
           .map((f: any) => ({
             ...f,
-            confidence: Math.max(0, Math.min(1, Number(f.confidence ?? 0.7))),
+            confidence: toUnit(f.confidence, 0.7),
             // Without a subject two statements cannot be compared, so a missing one falls back to
             // the normalised text — imperfect, but better than every fact being its own island.
             subject: normaliseSubject(f.subject, f.text),

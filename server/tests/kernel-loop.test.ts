@@ -15,6 +15,8 @@ import { z } from 'zod'
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ifg-kloop-'))
 process.env.IFG_DATA_DIR = dir
 process.env.IFG_MOCK = '1'
+// 计划有截止时间；测试里的 stub gateway 有时不回应，留短一点免得整个文件被拖住。
+process.env.IFG_PLAN_DEADLINE_MS = '800'
 process.env.IFG_SEED_DEMO = '1'
 
 const { Runtime } = await import('../runtime')
@@ -621,4 +623,21 @@ test('the configured difficulty reaches the questions when the planner is skippe
   const plan = (started.state as any).plan
   assert.ok(plan?.items?.length >= 1)
   assert.equal(plan.items[0].difficulty, 5, 'the deterministic plan must carry the configured difficulty')
+})
+
+test('consolidation writes memory: the curator output is not lost to a TDZ', async () => {
+  const p = rt.get('lin')
+  const before = (p.store.db.prepare('SELECT COUNT(*) n FROM episodes').get() as any).n
+  const started = await p.engine.start({
+    config: { type: 'fundamentals', mode: 'practice', counts: { fundamentals: 1, project: 0, coding: 0 }, durationMin: 20 },
+  })
+  await p.engine.answer(started.sessionId, { text: '我会先确认触发条件，再给出单飞与逻辑过期的取舍，最后说明验证与回滚。' })
+  await p.engine.finish(started.sessionId)
+  const after = (p.store.db.prepare('SELECT COUNT(*) n FROM episodes').get() as any).n
+  // 之前 107 次会话的记忆写入全部因为 `phase` 的 TDZ 失败，episodes 一条也没写进去。
+  assert.ok(after > before, `consolidation must write memory (before ${before}, after ${after})`)
+  const failed = p.store.db
+    .prepare("SELECT COUNT(*) n FROM events WHERE session_id = ? AND json_extract(payload,'$.code')='consolidation'")
+    .get(started.sessionId) as any
+  assert.equal(failed.n, 0, 'no consolidation failure event')
 })
