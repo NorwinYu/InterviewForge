@@ -1,5 +1,16 @@
 # 运维手册
 
+## 检索评测
+
+融合参数、分块、嵌入模型任一变更都要重跑评测，否则指标会停在旧数字上：
+
+```bash
+node --import tsx scripts/kb-eval.mjs          # 跑全部评测集并写回 kb_eval_runs
+node --import tsx scripts/kb-sweep.mjs         # 融合参数网格搜索（wFts / k / bonus）
+```
+
+`pnpm metrics` 读的就是 `kb_eval_runs` 里最近一次的结果。
+
 ## 度量
 
 `pnpm metrics` 把运行情况变成可复算的数字：LLM 调用（TTFT、tokens/s、成本/千 token、缓存命中、修复率）、
