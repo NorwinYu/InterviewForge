@@ -76,19 +76,11 @@ export class Runtime {
     this.projector.unref?.()
   }
 
-  get(profileId: string): ProfileRuntime {
-    const existing = this.profiles.get(profileId)
-    if (existing) return existing
-    const profile = this.system.getProfile(profileId)
-    if (!profile) throw new Error(`unknown profile: ${profileId}`)
-    const { app, lineage } = openProfileDbs(profileId)
-    const store = new ProfileStore(profileId, app, lineage)
-    ensureProfileSeeded(store, profile.name)
-    // Recovery: runs that were mid-flight when the process died become interrupted.
-    app
-      .prepare("UPDATE runs SET status = 'interrupted', error = 'server restart' WHERE status = 'running'")
-      .run()
-    const ledger = new ProvenanceLedger(store)
+  /**
+   * 构造某 profile 的工具运行时。抽成方法是因为重排回调绑定在这里（它要用 gateway），
+   * 脚本和测试需要走与线上完全相同的路径，而不是各自复制一份接线。
+   */
+  toolsFor(profileId: string, store: ProfileStore, ledger: ProvenanceLedger): ToolRuntime {
     const toolServices: ToolServices = {
       store,
       ledger,
@@ -129,7 +121,22 @@ export class Runtime {
             }
           : undefined,
     }
-    const tools = new ToolRuntime(buildTools(toolServices), { store, ledger })
+    return new ToolRuntime(buildTools(toolServices), { store, ledger })  }
+
+  get(profileId: string): ProfileRuntime {
+    const existing = this.profiles.get(profileId)
+    if (existing) return existing
+    const profile = this.system.getProfile(profileId)
+    if (!profile) throw new Error(`unknown profile: ${profileId}`)
+    const { app, lineage } = openProfileDbs(profileId)
+    const store = new ProfileStore(profileId, app, lineage)
+    ensureProfileSeeded(store, profile.name)
+    // Recovery: runs that were mid-flight when the process died become interrupted.
+    app
+      .prepare("UPDATE runs SET status = 'interrupted', error = 'server restart' WHERE status = 'running'")
+      .run()
+    const ledger = new ProvenanceLedger(store)
+    const tools = this.toolsFor(profileId, store, ledger)
     const deps = {
       store,
       gateway: this.gateway,
@@ -146,11 +153,11 @@ export class Runtime {
     // just without the socket. The Director therefore cannot do anything through `delegate` that
     // an external A2A client could not do, and a regression in one shows up in the other.
     const a2a = inProcessA2A({ store, engine, kernel })
-    toolServices.delegate = async ({ agent, task, sessionId }) => {
+    tools.bindDelegate(async ({ agent, task, sessionId }: { agent: string; task: Record<string, unknown>; sessionId?: string }) => {
       if (!sessionId) return { ok: false, summary: '委派需要会话上下文' }
       if (!store.getSession(sessionId)) return { ok: false, summary: '会话不存在' }
       return a2a.send({ agent: agent as any, task, sessionId })
-    }
+    })
     ledger.flush()
     const rt = { store, ledger, kernel, engine }
     this.profiles.set(profileId, rt)

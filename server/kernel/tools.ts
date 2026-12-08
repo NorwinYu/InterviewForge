@@ -42,17 +42,22 @@ export function buildTools(services: ToolServices): ToolDef[] {
       sideEffect: false,
       async execute(args): Promise<ToolResult> {
         const topK = args.topK ?? 6
-        const shared = sharedKb?.search(store.profileId, args.query, { topK }) ?? []
-        let hits = [...searchKb(store, args.query, { topK }), ...shared].sort((a, b) => b.score - a.score).slice(0, topK)
+        // 重排要从更宽的池子里挑：只给 topK 个候选，模型只能换序，捞不回排在 6-20 的目标。
+        const reranker = services.rerank
+        const rerankOn = Boolean(reranker) && String(process.env.IFG_KB_RERANK ?? '0') === '1' && topK > 2
+        const poolK = rerankOn ? Math.min(24, Math.max(topK, Number(process.env.IFG_KB_RERANK_POOL ?? 12))) : topK
+        const shared = sharedKb?.search(store.profileId, args.query, { topK: poolK }) ?? []
+        let hits = [...searchKb(store, args.query, { topK: poolK }), ...shared].sort((a, b) => b.score - a.score).slice(0, poolK)
         // 重排只在明确开启时发生：它是每次检索多一次模型调用，不该成为默认成本。
-        if (services.rerank && hits.length > 2 && String(process.env.IFG_KB_RERANK ?? '0') === '1') {
+        if (rerankOn && hits.length > 2) {
           try {
-            const order = await services.rerank(args.query, hits)
+            const order = await reranker!(args.query, hits)
             if (order && order.length) hits = applyRerank(hits, order)
           } catch {
             /* 重排失败不影响检索本身 */
           }
         }
+        hits = hits.slice(0, topK)
         return {
           ok: true,
           summary: hits.length ? `命中 ${hits.length} 个片段：${hits.map((h) => h.id).join(' / ')}` : '没有命中片段',
@@ -354,6 +359,14 @@ export class ToolRuntime {
 
   list() {
     return [...this.tools.values()]
+  }
+
+  /**
+   * `delegate` 依赖 A2A，而 A2A 需要 kernel，构造顺序上只能后绑。
+   * 之前是直接改 services 对象，抽成方法后显式一点。
+   */
+  bindDelegate(fn: NonNullable<ToolServices['delegate']>) {
+    this.services.delegate = fn
   }
 
   /** Read-only and free of side effects: safe to run concurrently with its siblings. */
