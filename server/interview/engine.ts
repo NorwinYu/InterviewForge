@@ -759,10 +759,20 @@ export class InterviewEngine {
       if (!latest.prepare) return // cancelled or already complete
       const baseline = { ...latest.counters }
       let fresh: Question[] = []
-      try {
-        fresh = await this.generateQuestions(sessionId, latest, config, plan, batch)
-      } catch (err) {
-        softError('engine.prepareQuestion', err)
+      // 一次失败不值得让整场少一道题：真实数据里 5/118 场的计划没兑现，多是一次性生成错误。
+      // 重试只针对没生成出来的条目，且只重试一次。
+      for (let attempt = 0; attempt < 2 && fresh.length < batch.length; attempt += 1) {
+        const missing = batch.filter((b) => !fresh.some((q) => String(q.topic ?? '').trim() === String(b.item.topic ?? '').trim()))
+        if (!missing.length) break
+        try {
+          const got = await this.generateQuestions(sessionId, latest, config, plan, missing)
+          fresh = [...fresh, ...got]
+          if (got.length) {
+            this.store.appendEvent({ sessionId, audience: 'debug', type: 'PrepareRetry', data: { attempt: attempt + 1, wanted: missing.length, got: got.length } })
+          }
+        } catch (err) {
+          softError('engine.prepareQuestion', err)
+        }
       }
       if (this.busy.has(sessionId)) {
         // Someone is answering; hand the questions to them and let them persist.
@@ -1318,7 +1328,13 @@ export class InterviewEngine {
     state.followUps = 0
     // The plan may still owe questions that are being written right now; waiting is the
     // difference between a three-question interview and a one-question interview.
-    const hasNext = await this.waitForNextQuestion(sessionId, state, Math.max(1_000, envNum('IFG_NEXT_QUESTION_WAIT_MS', 20_000)))
+    // 还欠几道题就给几道题的时间：一道 p50 19s、p90 24.8s，固定等 20s 等于没等，早停就是这么来的。
+    const owed = Math.max(1, (state.prepare?.total ?? 0) - (state.prepare?.done ?? 0))
+    const hasNext = await this.waitForNextQuestion(
+      sessionId,
+      state,
+      Math.max(1_000, envNum('IFG_NEXT_QUESTION_WAIT_MS', Math.min(60_000, owed * 25_000))),
+    )
     if (hasNext) {
       state.index += 1
       this.store.setSessionState(sessionId, state)

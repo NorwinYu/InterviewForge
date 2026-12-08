@@ -3346,3 +3346,18 @@ test('analyst and curator outputs are normalised, not discarded, when the model 
   assert.equal((curator as any).importance, 0.85)
   assert.equal((curator as any).facts[0].confidence, 0.9)
 })
+
+test('coverage falls back to per-point hits when the model gives none', async () => {
+  const v = await import('../interview/validate')
+  const points = [{ point: '机制' }, { point: '取舍' }, { point: '验证' }, { point: '边界' }]
+  assert.equal(v.coverageFromHits([{ verdict: 'hit' }, { verdict: 'partial' }], points, 0.3), 0.375)
+  assert.equal(v.coverageFromHits([{ verdict: 'hit' }, { verdict: 'hit' }], points, 0.3), 0.5)
+  // 没有 hits 就没有可信依据，退回调用方给的兜底值。
+  assert.equal(v.coverageFromHits(undefined, points, 0.3), 0.3)
+  assert.equal(v.coverageFromHits([], points, 0.3), 0.3)
+  // 模型漏报了点位时，用 hits 硬算会系统性低估——所以只在没有自评值时才用。
+  const declared = v.normalizeAnalystOutput({ coverage: 0.8, hits: [{ verdict: 'hit' }], action: 'ok' }, { keyPoints: points }, 0)
+  assert.equal(declared.coverage, 0.8)
+  const fallback = v.normalizeAnalystOutput({ hits: [{ verdict: 'hit' }, { verdict: 'hit' }], action: 'next' }, { keyPoints: points }, 0)
+  assert.equal(fallback.coverage, 0.5)
+})

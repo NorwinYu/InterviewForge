@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-12-08 — 度量体系与真实运行暴露的四个缺陷
+
+- **记忆沉淀从未执行**：阶段声明化时在闭包里读取 `phase`，触发 TDZ；错误被 `degrade` 策略吞掉，107/118 场写零条记忆。curator 产出改存局部变量，并加回归测试断言 `episodes` 确实增加。
+- **planner 被自己的截止时间砍掉**：实测成功运行 p50 13.0s / p90 16.8s，而预算是 12s。默认改为 20s。
+- **模型格式方差被当成失败**：analyst 返回 probe / follow_up / redirect / advance 等 8 种说法，只认 2 种，86% 的分析因此被替换成默认值；curator 的百分数 importance 被 clamp 成 1。改为单一动作词表 + 百分数折算。
+- **覆盖率兜底写死 0.3**：降级时把「答了一半」判成「几乎没答」。兜底值改由逐点命中推算。
+- **出题失败不重试 / 等下一题窗口固定 20s**：计划兑现 96.3%、早停 10.2%。现在失败重试一次，等待窗口按欠题数计算。
+- **新增 `pnpm metrics`**：44 个指标，覆盖 LLM 调用（TTFT、tokens/s、成本/千 token、缓存命中、修复率）、检索（recall@k、MRR、分块规模、空结果率）、Agent 任务、记忆、可靠性与成本；定义与目标固化在 `docs/METRICS.md`，`metrics:check` 接入 `verify` 防止文档腐烂。
+
 本文件记录面向用户的可见变化。格式尽量贴近 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.0.0/)，版本遵循 [SemVer](https://semver.org/)。
 
 ## [Unreleased]

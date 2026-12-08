@@ -309,6 +309,27 @@ export function coerceAction(value: unknown): 'next' | 'followup' | undefined {
   return undefined
 }
 
+/**
+ * 覆盖率优先用「逐点命中的比例」算，而不是信任模型自评的那个数：hits 已经按 keyPoint 逐条
+ * 判了 verdict，用它算出来的值可复现、可解释，也避免「自评 0.8 但一个点都没答」这种互相矛盾。
+ * 只有在没有要点、或 hits 全是未知点时，才退回模型自评。
+ */
+export function coverageFromHits(
+  hits: unknown,
+  keyPoints: { point?: string }[] | undefined,
+  fallback: number,
+): number {
+  const total = Array.isArray(keyPoints) ? keyPoints.filter((k) => String(k?.point ?? '').trim()).length : 0
+  if (!total || !Array.isArray(hits) || !hits.length) return fallback
+  let hit = 0
+  for (const h of hits as any[]) {
+    const verdict = String(h?.verdict ?? '').toLowerCase()
+    if (verdict === 'hit' || verdict === 'partial') hit += verdict === 'hit' ? 1 : 0.5
+  }
+  const ratio = Math.max(0, Math.min(1, hit / total))
+  return ratio
+}
+
 export function normalizeAnalystOutput(
   raw: any,
   question: { keyPoints?: { point: string }[] },
@@ -319,7 +340,10 @@ export function normalizeAnalystOutput(
   const action = coerceAction(raw?.action)
   // 模型经常给百分数（45 表示 45%）。折回 0..1，而不是因为「超范围」把整段判断丢掉。
   const rawCoverage = Number(raw?.coverage)
-  const coverage = Number.isFinite(rawCoverage) && rawCoverage > 1 && rawCoverage <= 100 ? rawCoverage / 100 : rawCoverage
+  const declared = Number.isFinite(rawCoverage) && rawCoverage > 1 && rawCoverage <= 100 ? rawCoverage / 100 : rawCoverage
+  const coverage = Number.isFinite(declared) ? (declared as number) : Number.NaN
+  // 兜底分支没有可信的自评值：用逐点命中推算，比一律写死 0.3 更接近真实覆盖。
+  const derived = coverageFromHits(raw?.hits, question.keyPoints, 0.3)
   // 没有校验问题时只把动作归一化：不返回 raw 会把 'follow_up' 原样透出，下游拿不到规范值。
   if (!issues.length) return action ? { ...raw, action } : raw
   const hitsOk = Array.isArray(raw?.hits)
@@ -334,7 +358,7 @@ export function normalizeAnalystOutput(
     return { ...raw, coverage, action: coverage >= policy.coverageNext ? 'next' : followUps < policy.maxFollowUps ? 'followup' : 'next', issues }
   }
   return {
-    coverage: 0.3,
+    coverage: derived,
     action: followUps < policy.maxFollowUps ? 'followup' : 'next',
     hits: (question.keyPoints ?? []).map((kp) => ({ point: kp.point, verdict: 'miss' })),
     direction: '请补充失败路径、边界条件与对账闭环。',

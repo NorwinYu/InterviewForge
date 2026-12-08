@@ -1,5 +1,14 @@
 # 运维手册
 
+## 度量
+
+`pnpm metrics` 把运行情况变成可复算的数字：LLM 调用（TTFT、tokens/s、成本/千 token、缓存命中、修复率）、
+检索（recall@k、MRR、分块规模、延迟、空结果率）、Agent 任务（完成率、追问率、早停率、计划兑现率）、
+记忆（写入密度、召回命中率）、可靠性与成本。指标定义与目标在 [METRICS](METRICS.md)，
+`pnpm metrics:check` 会校验文档与脚本一致（已接入 `pnpm verify`）。
+
+数据来自 profile 库，只读；报告默认打印，`--json` 给看板，`--out` 存文件。
+
 ## 停机
 
 `SIGTERM` / `SIGINT` 会触发 drain，而不是立即退出：
@@ -446,7 +455,7 @@ ifg lineage gc --days 30
 | `scripts/calibrate-coverage.mjs` | 回放轮次阈值，报告「阈值是否落在空带」 |
 | `scripts/harvest-fundamentals.mjs --count N` | 按 JD 话题批量跑八股面试，产出题库；`--rebuild-only` 中途重建 |
 
-`pnpm verify`：14 道门禁全绿（后端测试 318 项、前端单测 29 项、eval 30/30、构建通过）
+`pnpm verify`：15 道门禁全绿（后端测试 319 项、前端单测 29 项、eval 30/30、构建通过）
 - `pnpm e2e`：10 项浏览器检查
 - 真实 DeepSeek 会话：题干、评分（88 分）、维度与改进建议均来自模型；调用链 17 次，单次 0.6–3.6s
 - 报告哈希与 HMAC 校验：`VALID`
