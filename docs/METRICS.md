@@ -7,6 +7,7 @@
 pnpm metrics                    # 打印人类可读的报告（含 SLO 判定）
 pnpm metrics -- --json          # 机器可读，便于接看板
 pnpm metrics -- --out ./m.md    # 存一份
+pnpm metrics -- --since 2026-12-08T00:00:00Z   # 只看某时刻之后（改动前后对比）
 pnpm metrics:check              # 校验本文件的指标清单与脚本一致
 ```
 

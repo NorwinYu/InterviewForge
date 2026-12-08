@@ -31,6 +31,7 @@ const arg = (name, fallback) => {
 const flag = (name) => args.includes(`--${name}`)
 const expand = (p) => p.replace(/^~(?=\/)/, os.homedir())
 
+const since = arg('since', '')
 const dataDir = expand(arg('data', path.join(os.homedir(), '.interviewforge')))
 const profilesDir = path.join(dataDir, 'profiles')
 const profileId = arg('profile', fs.existsSync(profilesDir) ? fs.readdirSync(profilesDir)[0] : '')
@@ -317,31 +318,33 @@ function collect() {
     process.exit(1)
   }
   const db = new Database(dbPath, { readonly: true })
+  // 时间窗口作用于会话、用量、运行、事件与工具调用；--since 用于「修复前后」对比。
+  const w = (col) => (since ? ` AND ${col} >= '${since.replace(/'/g, '')}'` : '')
   const all = (sql, ...a) => db.prepare(sql).all(...a)
   const one = (sql, ...a) => db.prepare(sql).get(...a)
   const values = {}
 
   // LLM
-  const u = one('SELECT COUNT(*) n, SUM(input_tokens) tin, SUM(output_tokens) tout, SUM(cost) c FROM usage')
+  const u = one(`SELECT COUNT(*) n, SUM(input_tokens) tin, SUM(output_tokens) tout, SUM(cost) c FROM usage WHERE 1=1${w('at')}`)
   values['llm.calls'] = u.n
   values['llm.tokens.in'] = u.tin ?? 0
   values['llm.tokens.out'] = u.tout ?? 0
   values['llm.cost'] = round(u.c ?? 0, 4)
   values['llm.cost.per_1k_out'] = u.tout ? round((u.c / u.tout) * 1000, 4) : null
-  const runs = all('SELECT id, started_at, ended_at, status FROM runs WHERE ended_at IS NOT NULL')
+  const runs = all(`SELECT id, started_at, ended_at, status FROM runs WHERE ended_at IS NOT NULL${w('started_at')}`)
   const durations = runs.map((r) => (new Date(r.ended_at) - new Date(r.started_at)) / 1000).filter((n) => n > 0)
   values['llm.latency.p95'] = round(pct(durations, 0.95), 1)
-  const totalRuns = one('SELECT COUNT(*) n FROM runs').n
-  values['llm.error_rate'] = totalRuns ? round((all("SELECT COUNT(*) n FROM runs WHERE status <> 'finished'")[0].n / totalRuns) * 100, 1) : 0
-  const cache = one('SELECT SUM(cache_hit) h, SUM(cache_miss) m FROM usage')
+  const totalRuns = one(`SELECT COUNT(*) n FROM runs WHERE 1=1${w('started_at')}`).n
+  values['llm.error_rate'] = totalRuns ? round((all(`SELECT COUNT(*) n FROM runs WHERE status <> 'finished'${w('started_at')}`)[0].n / totalRuns) * 100, 1) : 0
+  const cache = one(`SELECT SUM(cache_hit) h, SUM(cache_miss) m FROM usage WHERE 1=1${w('at')}`)
   values['llm.cache_hit_ratio'] = cache.h + cache.m ? round((cache.h / (cache.h + cache.m)) * 100, 1) : null
-  const judgeRuns = one("SELECT COUNT(*) n FROM runs WHERE agent='judge'").n
-  values['llm.repair_rate'] = judgeRuns ? round((one("SELECT COUNT(*) n FROM events WHERE type='judge.repaired'").n / judgeRuns) * 100, 1) : null
+  const judgeRuns = one(`SELECT COUNT(*) n FROM runs WHERE agent='judge'${w('started_at')}`).n
+  values['llm.repair_rate'] = judgeRuns ? round((one(`SELECT COUNT(*) n FROM events WHERE type='judge.repaired'${w('at')}`).n / judgeRuns) * 100, 1) : null
   // TTFT / 吞吐：每条 run 的第一条与最后一条 text.delta
   const deltas = all(`SELECT run_id, MIN(at) first_at, MAX(at) last_at, COUNT(*) n FROM events
-    WHERE type IN ('text.delta','reasoning.delta') AND run_id IS NOT NULL GROUP BY run_id`)
+    WHERE type IN ('text.delta','reasoning.delta') AND run_id IS NOT NULL${w('at')} GROUP BY run_id`)
   const startOf = new Map(runs.map((r) => [r.id, new Date(r.started_at).getTime()]))
-  const outTokens = new Map(all('SELECT run_id, SUM(output_tokens) t FROM usage WHERE run_id IS NOT NULL GROUP BY run_id').map((r) => [r.run_id, r.t]))
+  const outTokens = new Map(all(`SELECT run_id, SUM(output_tokens) t FROM usage WHERE run_id IS NOT NULL${w('at')} GROUP BY run_id`).map((r) => [r.run_id, r.t]))
   const ttft = []
   const tps = []
   for (const d of deltas) {
@@ -362,7 +365,7 @@ function collect() {
   values['kb.chunks'] = one('SELECT COUNT(*) n FROM kb_chunks').n
   const chunkTokens = all('SELECT tokens FROM kb_chunks WHERE tokens > 0').map((r) => r.tokens)
   values['kb.chunk_tokens.p50'] = round(pct(chunkTokens, 0.5), 0)
-  const kbCalls = all("SELECT result, duration_ms FROM tool_calls WHERE name='kb.search'")
+  const kbCalls = all(`SELECT result, duration_ms FROM tool_calls WHERE name='kb.search'${w('created_at')}`)
   values['kb.search.calls'] = kbCalls.length
   values['kb.search.latency.p95'] = round(pct(kbCalls.map((c) => c.duration_ms), 0.95), 0)
   let empty = 0
@@ -389,7 +392,7 @@ function collect() {
   values['kb.eval.hit_rate'] = wsum ? round((evalSets.reduce((n, x) => n + (x.run.hit_rate <= 1 ? x.run.hit_rate : x.run.hit_rate / 100) * x.n, 0) / wsum) * 100, 1) : null
 
   // 任务
-  const sessions = all('SELECT id, status, started_at, ended_at, state FROM sessions')
+  const sessions = all(`SELECT id, status, started_at, ended_at, state FROM sessions WHERE 1=1${w('started_at')}`)
   values['task.sessions'] = sessions.length
   const completed = sessions.filter((s) => s.status === 'completed').length
   values['task.completion_rate'] = sessions.length ? round((completed / sessions.length) * 100, 1) : null
@@ -399,7 +402,7 @@ function collect() {
   let plannedSum = 0
   let generatedSum = 0
   const scores = []
-  const coverages = all("SELECT json_extract(payload,'$.coverage') c FROM events WHERE type='RoundClosed' AND json_extract(payload,'$.coverage') IS NOT NULL").map((r) => Number(r.c))
+  const coverages = all(`SELECT json_extract(payload,'$.coverage') c FROM events WHERE type='RoundClosed' AND json_extract(payload,'$.coverage') IS NOT NULL${w('at')}`).map((r) => Number(r.c))
   for (const s of sessions) {
     let st
     try {
@@ -437,7 +440,7 @@ function collect() {
   values['memory.facts'] = one('SELECT COUNT(*) n FROM facts').n
   values['memory.reflections'] = one('SELECT COUNT(*) n FROM reflections').n
   values['memory.writes_per_session'] = ended ? round(values['memory.episodes'] / ended, 2) : null
-  const memCalls = all("SELECT result FROM tool_calls WHERE name='memory.search'")
+  const memCalls = all(`SELECT result FROM tool_calls WHERE name='memory.search'${w('created_at')}`)
   values['memory.search.calls'] = memCalls.length
   let memHit = 0
   for (const c of memCalls) {
@@ -452,24 +455,26 @@ function collect() {
   values['memory.search.hit_rate'] = memCalls.length ? round((memHit / memCalls.length) * 100, 1) : null
 
   // 可靠性
-  const errs = one("SELECT COUNT(*) n FROM events WHERE type='error'").n
+  const errs = one(`SELECT COUNT(*) n FROM events WHERE type='error'${w('at')}`).n
   values['reliability.error_rate'] = totalRuns ? round((errs / totalRuns) * 1000, 1) : null
-  const tools = one('SELECT COUNT(*) n, SUM(ok) ok FROM tool_calls')
+  const tools = one(`SELECT COUNT(*) n, SUM(ok) ok FROM tool_calls WHERE 1=1${w('created_at')}`)
   values['reliability.tool_success'] = tools.n ? round((tools.ok / tools.n) * 100, 1) : null
-  values['reliability.prepare_incomplete'] = sessions.length ? round((one("SELECT COUNT(*) n FROM events WHERE type='PrepareIncomplete'").n / sessions.length) * 100, 1) : null
-  values['reliability.judge_unavailable'] = judgeRuns ? round((one("SELECT COUNT(*) n FROM events WHERE json_extract(payload,'$.code')='judge_unavailable'").n / judgeRuns) * 100, 1) : null
+  values['reliability.prepare_incomplete'] = sessions.length ? round((one(`SELECT COUNT(*) n FROM events WHERE type='PrepareIncomplete'${w('at')}`).n / sessions.length) * 100, 1) : null
+  values['reliability.judge_unavailable'] = judgeRuns ? round((one(`SELECT COUNT(*) n FROM events WHERE json_extract(payload,'$.code')='judge_unavailable'${w('at')}`).n / judgeRuns) * 100, 1) : null
   values['cost.per_session'] = sessions.length ? round((u.c ?? 0) / sessions.length, 4) : null
   values['cost.per_question'] = questions ? round((u.c ?? 0) / questions, 4) : null
 
   db.close()
-  return { profileId, values, measuredAt: new Date().toISOString() }
+  return { profileId, values, measuredAt: new Date().toISOString(), since }
 }
 
-function render({ profileId, values, measuredAt }) {
+function render({ profileId, values, measuredAt, since }) {
   const lines = []
   lines.push(`# 度量快照`, '')
   lines.push(`- profile: \`${profileId}\``)
-  lines.push(`- 采集时间: ${measuredAt}`, '')
+  lines.push(`- 采集时间: ${measuredAt}`)
+  if (since) lines.push(`- 统计窗口: ${since} 之后`)
+  lines.push('')
   const groups = { llm: 'LLM 调用', kb: '检索 / RAG', task: 'Agent 任务', memory: '记忆', reliability: '可靠性与成本' }
   for (const [key, title] of Object.entries(groups)) {
     const rows = CATALOG.filter((m) => m.group === key)
@@ -521,6 +526,7 @@ function writeDoc() {
   lines.push('pnpm metrics                    # 打印人类可读的报告（含 SLO 判定）')
   lines.push('pnpm metrics -- --json          # 机器可读，便于接看板')
   lines.push('pnpm metrics -- --out ./m.md    # 存一份')
+  lines.push('pnpm metrics -- --since 2026-12-08T00:00:00Z   # 只看某时刻之后（改动前后对比）')
   lines.push('pnpm metrics:check              # 校验本文件的指标清单与脚本一致')
   lines.push('```', '')
   lines.push('## 口径的三个原则', '')
