@@ -3440,3 +3440,16 @@ test('hybrid fusion: lexical leads, vector rescues when there is no lexical hit'
   )
   assert.equal(onlyVec[0].id, 'strong')
 })
+
+test('rerank order parsing is tolerant and never invents candidates', async () => {
+  const { parseRerankOrder, applyRerank, rerankPrompt } = await import('../capabilities/kb-rerank')
+  assert.deepEqual(parseRerankOrder('7,2,15', 20), [6, 1, 14])
+  assert.deepEqual(parseRerankOrder('最相关的是 3 和 1。', 5), [2, 0], 'prose is fine, only the numbers matter')
+  assert.deepEqual(parseRerankOrder('9,9,0,99', 5), [8].filter((i) => i < 5).concat([]).slice(0, 0), 'out-of-range and duplicate ids are dropped')
+  assert.deepEqual(parseRerankOrder('9,9,4', 5), [3], 'dedupe + range check')
+  const hits = [{ id: 'a' }, { id: 'b' }, { id: 'c' }] as any
+  assert.deepEqual(applyRerank(hits, [2, 0]).map((h: any) => h.id), ['c', 'a', 'b'], 'unpicked candidates keep their order and are not dropped')
+  const prompt = rerankPrompt('为什么会有缓存穿透', hits, 2)
+  assert.match(prompt[1].content, /为什么会有缓存穿透/)
+  assert.equal((prompt[1].content.match(/\[/g) ?? []).length, 3, 'every candidate is listed')
+})

@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import type { ProfileStore } from '../store/profile-store'
 import type { ToolCall, ToolContext, ToolDef, ToolResult } from './types'
+import { applyRerank } from '../capabilities/kb-rerank'
 import { searchKb, getChunk, kbRef } from '../capabilities/kb'
 import type { SharedKbService } from '../capabilities/shared-kb'
 import type { McpClient } from '../mcp-client'
@@ -23,6 +24,11 @@ export interface ToolServices {
    * is optional here and the `delegate` tool reports that it is unavailable when unset.
    */
   delegate?: (input: { agent: string; task: Record<string, unknown>; sessionId?: string; runId?: string }) => Promise<{ ok: boolean; summary: string; data?: unknown }>
+  /**
+   * 可选的重排：给定查询与候选，返回重排后的顺序。未注入或未开启时检索走原路径。
+   * 绑定在 kernel 上（它持有 gateway），工具本身不碰 provider。
+   */
+  rerank?: (query: string, hits: unknown[]) => Promise<number[] | null>
 }
 
 export function buildTools(services: ToolServices): ToolDef[] {
@@ -37,7 +43,16 @@ export function buildTools(services: ToolServices): ToolDef[] {
       async execute(args): Promise<ToolResult> {
         const topK = args.topK ?? 6
         const shared = sharedKb?.search(store.profileId, args.query, { topK }) ?? []
-        const hits = [...searchKb(store, args.query, { topK }), ...shared].sort((a, b) => b.score - a.score).slice(0, topK)
+        let hits = [...searchKb(store, args.query, { topK }), ...shared].sort((a, b) => b.score - a.score).slice(0, topK)
+        // 重排只在明确开启时发生：它是每次检索多一次模型调用，不该成为默认成本。
+        if (services.rerank && hits.length > 2 && String(process.env.IFG_KB_RERANK ?? '0') === '1') {
+          try {
+            const order = await services.rerank(args.query, hits)
+            if (order && order.length) hits = applyRerank(hits, order)
+          } catch {
+            /* 重排失败不影响检索本身 */
+          }
+        }
         return {
           ok: true,
           summary: hits.length ? `命中 ${hits.length} 个片段：${hits.map((h) => h.id).join(' / ')}` : '没有命中片段',

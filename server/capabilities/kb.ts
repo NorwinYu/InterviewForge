@@ -184,6 +184,27 @@ export function embedWithLocalModel(texts: string[]): Promise<Float32Array[]> | 
   })
 }
 
+/**
+ * bge 系列推荐的检索指令前缀：**只加在查询侧**，文档侧保持原文。
+ * 官方模型卡把它列为检索任务的必需输入，漏掉会稳定损失召回（实测见 scripts/kb-sweep.mjs）。
+ */
+const BGE_QUERY_PREFIX = '为这个句子生成表示以用于检索相关文章：'
+// 实测：加了官方推荐前缀反而把改写题召回从 22% 打到 11%（这个量化导出可能没按指令微调过），
+// 所以默认关闭，只保留开关供换模型时复测。
+const queryPrefixOn = () => String(process.env.IFG_KB_QUERY_PREFIX ?? '0') !== '0'
+
+/** 查询向量：与文档向量走同一个编码器，但按 bge 的约定加指令前缀。 */
+export function embedQuery(text: string): Float32Array {
+  const q = queryPrefixOn() && embeddingIdentity().kind !== 'hashed' ? `${BGE_QUERY_PREFIX}${text}` : text
+  if (!syncEmbedder) return embed(q)
+  try {
+    const [vec] = syncEmbedder.embed([q])
+    return vec
+  } catch {
+    return embed(q)
+  }
+}
+
 export function embed(text: string, dims = 256): Float32Array {
   // An explicitly configured command is an override, and it wins over a registered ONNX model.
   // It used to be checked after the model, so a session that had activated a local embedder —
@@ -326,6 +347,20 @@ export interface KbHit extends KbChunk {
   vector: number
 }
 
+
+/**
+ * 片段嵌入的文本：标题 + 正文。
+ *
+ * 分块只有几十个 token 时，摘要性的标题往往比正文更能表达主题。检索时「线上换数据库怎么不停机」
+ * 这类改写问法与正文可能零字面重叠，但与「不停机迁移」的标题是对得上的。
+ */
+export function chunkEmbedText(heading: string, text: string): string {
+  const h = String(heading ?? '').trim()
+  const body = String(text ?? '').trim()
+  if (!h) return body
+  return `${h}\n${body}`
+}
+
 export function splitMarkdown(content: string): { heading: string; text: string }[] {
   const lines = content.replace(/\r\n/g, '\n').split('\n')
   const sections: { heading: string; text: string }[] = []
@@ -410,7 +445,7 @@ export function importDocument(
     chunks.push(chunk)
     store.db
       .prepare('INSERT INTO kb_chunks(id,document_id,collection_id,ordinal,heading,text,tokens,embedding) VALUES (?,?,?,?,?,?,?,?)')
-      .run(id, docId, input.collectionId, i, headingPath, sec.text, tokens(sec.text).length, Buffer.from(embed(sec.text).buffer))
+      .run(id, docId, input.collectionId, i, headingPath, sec.text, tokens(sec.text).length, Buffer.from(embed(chunkEmbedText(headingPath, sec.text)).buffer))
     store.db
       .prepare('INSERT INTO kb_fts(chunk_id,heading,text) VALUES (?,?,?)')
       .run(id, searchText(headingPath), searchText(sec.text))
@@ -564,7 +599,7 @@ export function searchKb(
   const pool = allChunks(store, opts.collectionIds)
   const byId = new Map(pool.map((c) => [c.id, c]))
   if (opts.vectorOnly) {
-    const qVec = embed(expanded)
+    const qVec = embedQuery(expanded)
     // Compact scan: score every row once, keep a bounded top list, hydrate only the winners.
     return topVectors(store, pool, qVec, topK).map((c) => ({ ...c, bm25: 0, vector: c.vector, score: c.vector }))
   }
@@ -608,7 +643,7 @@ export function searchKb(
   }
 
   // Vector leg: only when a real embedder is active AND the lexical leg is not confident.
-  const vecTop = vectorOn && !lexicalConfident ? topVectors(store, pool, embed(expanded), 200) : []
+  const vecTop = vectorOn && !lexicalConfident ? topVectors(store, pool, embedQuery(expanded), 200) : []
 
   // Union of the two legs, hydrated: at most 80 + 200 candidates instead of the whole corpus.
   const candidates: CachedChunk[] = []

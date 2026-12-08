@@ -23,6 +23,8 @@ import { McpClient } from './mcp-client'
 import { ModelManager } from './model-manager'
 import { JobScheduler } from './jobs'
 import { activateLocalEmbedding } from './capabilities/kb'
+import { parseRerankOrder, rerankPrompt } from './capabilities/kb-rerank'
+import { costOf } from './kernel/cost'
 
 interface ProfileRuntime {
   store: ProfileStore
@@ -87,7 +89,46 @@ export class Runtime {
       .prepare("UPDATE runs SET status = 'interrupted', error = 'server restart' WHERE status = 'running'")
       .run()
     const ledger = new ProvenanceLedger(store)
-    const toolServices: ToolServices = { store, ledger, sharedKb: this.sharedKb, mcp: this.mcp, system: this.system }
+    const toolServices: ToolServices = {
+      store,
+      ledger,
+      sharedKb: this.sharedKb,
+      mcp: this.mcp,
+      system: this.system,
+      // 检索重排：只在 IFG_KB_RERANK=1 时挂上。走 gateway 的 cheap 档，并如实记 usage，
+      // 这样这次额外调用和别的调用一样能被度量看到。
+      rerank:
+        String(process.env.IFG_KB_RERANK ?? '0') === '1'
+          ? async (query, hits) => {
+              const list = hits as { id: string; heading?: string; text?: string }[]
+              const keep = Math.min(5, list.length)
+              const started = Date.now()
+              const res = await this.gateway.stream(
+                {
+                  agent: 'interviewer',
+                  tier: 'cheap',
+                  messages: rerankPrompt(query, list as never, keep),
+                  json: false,
+                  maxTokens: 60,
+                  temperature: 0,
+                  meta: { profileId, runId: `rerank_${started}`, step: 0, streamText: false, chatService: 'kb-rerank' },
+                },
+                {},
+              )
+              store.recordUsage({
+                agent: 'kb-rerank',
+                engine: res.providerId,
+                model: res.model,
+                inputTokens: res.usage.input,
+                outputTokens: res.usage.output,
+                cost: costOf(res.model, res.usage),
+                cacheHit: res.usage.cacheHit ?? 0,
+                cacheMiss: res.usage.cacheMiss ?? 0,
+              })
+              return parseRerankOrder(res.text ?? '', list.length)
+            }
+          : undefined,
+    }
     const tools = new ToolRuntime(buildTools(toolServices), { store, ledger })
     const deps = {
       store,
